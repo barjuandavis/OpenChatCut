@@ -21,14 +21,13 @@ review_channels:                     # any subset, in priority order
 human_reviewer: barjuandavis
 roles:                               # single source of truth for model routing (never put IDs in AGENTS.md)
   lead: antigravity/gemini-4-neon    #   PM / orchestrator / synthesis
-  recon:                             #   YAML list: read-only exploration, doc extraction (free tiers allowed here only)
-    - antigravity/gemini-4-hydrogen
-    - claudeAgent/claude-haiku-5-5
-  builder:                           #   YAML list: implementation fallback chain (first healthy model wins)
-    - claudeAgent/claude-sonnet-5-5
-    - antigravity/gemini-4-neon
-  reviewer_code: claudeAgent/claude-opus-5-5  # independent adversarial code/guard review + 2-strikes escalation
-  reviewer_ux: claudeAgent/claude-opus-5-5    # design, accessibility, and two-way UX copy review
+  recon:                             #   YAML list: grunt work (thought_level: low)
+    - antigravity/gemini-4-neon (thought_level: low)
+  builder:                           #   YAML list: grunt work -> thought_level: low; heavy work -> thought_level: medium
+    - antigravity/gemini-4-neon (thought_level: low)
+    - antigravity/gemini-4-neon (thought_level: medium)
+  reviewer_code: antigravity/gemini-4-neon (thought_level: medium)  # heavy work: independent adversarial code/guard review + 2-strikes escalation
+  reviewer_ux: antigravity/gemini-4-neon (thought_level: medium)    # heavy work: design, accessibility, and two-way UX copy review
 gate_fast_command: "npm run lint && npx tsc -b"  # fast check per commit (typecheck/lint/unit)
 gate_full_command: "npm test && npm run build"   # full suite once per wave/PR, serially (e2e/db/build)
 prototype_storage: scratch           # scratch | committed (e.g. docs/specs/)
