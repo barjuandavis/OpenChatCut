@@ -50,6 +50,21 @@ const project = (timelines: Timeline[], activeTimelineId = timelines[0]!.id): Pr
   activeTimelineId,
 });
 
+{
+  const { items } = jianyingDraftPayload(project([timeline('mix', [
+    clip('video', 'video', 10, 30, { srcInFrame: 45, playbackRate: 2, volume: 0.4,
+      normalizedAudioSrc: 'norm.wav', processedAudioSrc: 'old.wav' }),
+    clip('voice', 'audio', 0, 30, { processedAudioSrc: 'mix.wav' }),
+  ])]));
+  const video = items.find((item) => item.kind === 'video')!;
+  assert.equal(video.volume, 0);
+  assert.equal(video.src, '/media/uploads/video.bin');
+  assert.deepEqual(items.find((item) => item.src === 'norm.wav'), {
+    ...video, kind: 'audio', src: 'norm.wav', volume: 0.4, trackName: `${video.trackName} Audio`,
+  });
+  assert.ok(items.some((item) => item.src === 'mix.wav'));
+}
+
 // ── flat timeline: every media clip carries its source window ─────────────────
 {
   const words = [

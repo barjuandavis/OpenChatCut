@@ -35,7 +35,7 @@ const tooMany = await readProjectDocumentFiles(Array.from(
   (_, index) => new File(['ok'], `${index}.txt`, { type: 'text/plain' }),
 ));
 assert.equal(tooMany.blocks.length, PROJECT_DOCUMENT_MAX_COUNT);
-assert.match(tooMany.errors[0] ?? '', /最多读取 8 个文档/);
+assert.match(tooMany.errors[0] ?? '', /Read up to 8 documents/);
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => new Response('shot list', { headers: { 'content-type': 'text/plain' } });
 const assetDocuments = await readProjectAssetDocuments([{

@@ -170,9 +170,9 @@ async function verify(): Promise<void> {
       }) as typeof fs.statfs;
       syncBuiltinESMExports();
       try {
-        await assert.rejects(relocation.previewStorageRelocation(f.plan, async () => required - 1), /空间不足/);
+        await assert.rejects(relocation.previewStorageRelocation(f.plan, async () => required - 1), /Insufficient disk space/);
         assert.equal((await relocation.previewStorageRelocation(f.plan, async () => required)).requiredBytes, required);
-        await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /空间不足/);
+        await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /Insufficient disk space/);
       } finally { fs.lstat = actualLstat; fs.statfs = actualStatfs; syncBuiltinESMExports(); }
       assert.equal(existsSync(f.plan.destinationMedia), false, 'space refusal precedes staging');
       assert.equal((await relocation.readPendingRelocation(f.home))?.error, 'STORAGE_RELOCATION_LOW_SPACE');
@@ -192,8 +192,8 @@ async function verify(): Promise<void> {
       await fs.writeFile(pending, JSON.stringify(record));
       await fs.writeFile(dataDirPointerPath(f.home), pointer);
       const config = await fs.readFile(f.config, 'utf8'), saved = await fs.readFile(pending, 'utf8');
-      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /指针损坏/);
-      assert.throws(() => readDataDirPointer(f.home), /指针损坏/, 'runtime must not fall back to stale default data');
+      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /pointer is corrupt/);
+      assert.throws(() => readDataDirPointer(f.home), /pointer is corrupt/, 'runtime must not fall back to stale default data');
       assert.equal(await fs.readFile(dataDirPointerPath(f.home), 'utf8'), pointer);
       assert.equal(await fs.readFile(f.config, 'utf8'), config);
       assert.equal(await fs.readFile(pending, 'utf8'), saved);
@@ -205,19 +205,19 @@ async function verify(): Promise<void> {
       const record = { ...f.plan, state: 'committing', previousMediaLines: ['MEDIA_DIR=before'] };
       const saved = JSON.stringify(record), config = await fs.readFile(f.config, 'utf8');
       await fs.writeFile(pending, saved);
-      await assert.rejects(relocation.cancelStorageRelocation(f.home), /先恢复/);
-      await assert.rejects(relocation.queueStorageRelocation(f.plan, f.home), /先恢复/);
+      await assert.rejects(relocation.cancelStorageRelocation(f.home), /Recover the migration first/);
+      await assert.rejects(relocation.queueStorageRelocation(f.plan, f.home), /Recover the migration first/);
       assert.equal(await fs.readFile(pending, 'utf8'), saved);
       // Missing pointer and an unrelated valid pointer are both indeterminate.
       for (const dir of [null, join(f.root, 'unrelated')]) {
         await writeDataDirPointer(dir, f.home);
-        await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /无法确认/);
+        await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /Could not confirm/);
         assert.equal(await fs.readFile(pending, 'utf8'), saved);
         assert.equal(await fs.readFile(f.config, 'utf8'), config);
       }
       // Matching id alone does not authorize an inconsistent pointer.
       await writeDataDirPointer(f.plan.source, f.home, f.plan.id);
-      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /回执与工程位置不符/);
+      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /receipt does not match the project location/);
       assert.equal(await fs.readFile(pending, 'utf8'), saved);
     }
     {
@@ -226,7 +226,7 @@ async function verify(): Promise<void> {
       const record = { ...f.plan, state: 'committing', previousMediaLines: ['  MEDIA_DIR=before'] };
       await fs.writeFile(pending, JSON.stringify(record));
       await fs.writeFile(f.config, '# comment\r\n\r\nUNRELATED_SETTING=after\r\nMEDIA_DIR=changed\r\n');
-      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /中断/);
+      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /interrupted/);
       assert.equal(await fs.readFile(f.config, 'utf8'), '# comment\r\n\r\nUNRELATED_SETTING=after\r\n  MEDIA_DIR=before\r\n');
       assert.equal((await relocation.readPendingRelocation(f.home))?.error, 'STORAGE_RELOCATION_RECOVERY_REQUIRED');
     }
@@ -239,7 +239,7 @@ async function verify(): Promise<void> {
       const written = await fs.readFile(f.config, 'utf8');
       assert.ok(written.endsWith('\r\n'));
       assert.equal(written.replaceAll('\r\n', '').includes('\n'), false, 'commit preserves CRLF even when it replaces the only original line');
-      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /中断/);
+      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /interrupted/);
       assert.equal(await fs.readFile(f.config, 'utf8'), original, 'rollback does not append blank lines');
     }
     console.log('storage-relocation-recovery.verify: conservative publication space, malformed/missing/mismatched pointer guards, committing cancel/queue guards and CRLF rollback passed');
@@ -262,8 +262,8 @@ async function verify(): Promise<void> {
         ? linkInfo : actualLstat(path, options)) as typeof fs.lstat;
       syncBuiltinESMExports();
       try {
-        if (kind !== 'staging-link') await assert.rejects(relocation.previewStorageRelocation(f.plan), /目标已有文件/);
-        await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /目标已有不同文件|暂存位置被占用/);
+        if (kind !== 'staging-link') await assert.rejects(relocation.previewStorageRelocation(f.plan), /destination file already exists/);
+        await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /A different file exists at the destination|staging location is occupied/);
         assert.equal((await fs.lstat(occupied)).isSymbolicLink(), kind !== 'directory');
       } finally { fs.lstat = actualLstat; syncBuiltinESMExports(); }
       assert.equal(readDataDirPointer(f.home), f.plan.source);
@@ -387,12 +387,12 @@ async function verify(): Promise<void> {
       await fs.writeFile(join(f.plan.source, name), 'original-project');
       await fs.writeFile(join(f.plan.sourceMedia, name), 'different-media');
       const originalConfig = await fs.readFile(f.config, 'utf8');
-      await assert.rejects(relocation.previewStorageRelocation(f.plan), /同一目标/);
-      await assert.rejects(relocation.queueStorageRelocation(f.plan, f.home), /同一目标/);
+      await assert.rejects(relocation.previewStorageRelocation(f.plan), /same destination/);
+      await assert.rejects(relocation.queueStorageRelocation(f.plan, f.home), /same destination/);
       assert.equal(await relocation.readPendingRelocation(f.home), null);
       // A job queued by an older build must be checked again before any copy.
       await fs.writeFile(join(f.home, '.openchatcut', 'pending-relocation.json'), JSON.stringify(f.plan));
-      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /同一目标/);
+      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /same destination/);
       assert.equal(existsSync(f.plan.destination), false, 'duplicate destinations rejected before writes');
       assert.equal(await fs.readFile(join(f.plan.source, name), 'utf8'), 'original-project');
       assert.equal(await fs.readFile(join(f.plan.sourceMedia, name), 'utf8'), 'different-media');
@@ -474,11 +474,11 @@ async function verify(): Promise<void> {
       await fs.writeFile(reference, referenceText);
       await fs.writeFile(physical, 'physical-media');
       const originalConfig = await fs.readFile(f.config, 'utf8');
-      await assert.rejects(relocation.previewStorageRelocation(f.plan), /实体与引用名称冲突/);
-      await assert.rejects(relocation.queueStorageRelocation(f.plan, f.home), /实体与引用名称冲突/);
+      await assert.rejects(relocation.previewStorageRelocation(f.plan), /media file and reference share a name/);
+      await assert.rejects(relocation.queueStorageRelocation(f.plan, f.home), /media file and reference share a name/);
       assert.equal(await relocation.readPendingRelocation(f.home), null);
       await fs.writeFile(join(f.home, '.openchatcut', 'pending-relocation.json'), JSON.stringify(f.plan));
-      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /实体与引用名称冲突/);
+      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /media file and reference share a name/);
       assert.equal(existsSync(f.plan.destination), false);
       assert.equal(existsSync(f.plan.destinationMedia), false, 'logical name conflict rejected before copy');
       assert.equal(await fs.readFile(reference, 'utf8'), referenceText);
@@ -537,7 +537,7 @@ async function verify(): Promise<void> {
       assert.ok(committedConfig.includes(portable(f.plan.destinationMedia)));
       // Recovery restores only MEDIA_DIR; unrelated edits since the crash survive.
       await fs.writeFile(f.config, committedConfig.replace('UNRELATED_SETTING=before', 'UNRELATED_SETTING=after'));
-      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /中断/);
+      await assert.rejects(relocation.runPendingStorageRelocation(f.config, f.home), /interrupted/);
       const restored = await fs.readFile(f.config, 'utf8');
       assert.deepEqual(mediaLines(restored), originalMedia);
       assert.match(restored, /UNRELATED_SETTING=after/);

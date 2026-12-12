@@ -7,12 +7,12 @@ const topBarButton = await readFile(new URL('./TopBarIconButton.tsx', import.met
 
 assert.match(
   component,
-  /<TopBarIconButton[\s\S]*?icon="sparkles"[\s\S]*?label=\{t\('生成任务'\)\}/,
+  /<TopBarIconButton[\s\S]*?icon="sparkles"[\s\S]*?label=\{t\('Generation Tasks'\)\}/,
   '生成任务按钮应复用顶部栏图标按钮',
 );
 assert.doesNotMatch(
   component,
-  /title=\{t\('生成任务'\)\}/,
+  /title=\{t\('Generation Tasks'\)\}/,
   '生成任务按钮不应使用样式不可控的原生 title',
 );
 assert.match(topBarButton, /className="cc-tip cc-tip-r"/, '共享按钮应使用即时 tooltip');
@@ -22,36 +22,36 @@ assert.match(topBarButton, /onMouseLeave=/, '共享按钮应在离开 hover 后�
 assert.equal(component.match(/retryClassLabel\(job\.retryClass, t\)/g)?.length, 1, '每个任务应只计算一次重试标签');
 
 const generationActivityKeys = [
-  '生成任务',
-  '旧版参数摘要（不可安全重跑）',
-  '参数快照不可用',
-  '刷新后仍可继续检查、下载或重跑',
-  '恢复中…',
-  '继续任务',
-  '正在读取任务…',
-  '暂无生成任务',
-  'Provider 任务',
-  '打开结果',
-  '重试可恢复任务',
-  '检查进度',
-  '等待中',
-  '进行中',
-  '已完成',
-  '失败',
-  '未找到',
-  '可重试下载',
-  '可重试生成',
-  '重启后可恢复',
-  '不可重试',
-  '旧任务状态未知',
+  'Generation Tasks',
+  'Legacy parameter summary (cannot be safely rerun)',
+  'Parameter snapshot unavailable',
+  'Keep checking, downloading, or rerunning tasks after a refresh',
+  'Resuming…',
+  'Resume Tasks',
+  'Loading tasks…',
+  'No generation tasks',
+  'Provider task',
+  'Open Result',
+  'Retry Recoverable Tasks',
+  'Check Progress',
+  'Pending@@waiting',
+  'Running@@activity',
+  'Completed',
+  'Failed',
+  'Not Found',
+  'Download Retry Available',
+  'Generation Retry Available',
+  'Recoverable After Restart',
+  'Not Retryable',
+  'Legacy Task Status Unknown',
 ] as const;
 
 for (const key of generationActivityKeys) {
-  assert.notEqual(EN[key], undefined, `英文词典应包含“${key}”`);
+  assert.ok(Object.values(EN).includes(key.replace(/@@\w+$/, '')), `英文词典应包含“${key}”`);
 }
 
-assert.match(component, /t\('\{n\} 分钟前'/, '相对分钟数应通过 i18n 格式化');
-assert.match(component, /t\('\{n\} 小时前'/, '相对小时数应通过 i18n 格式化');
-assert.match(component, /t\('\{n\} 天前'/, '相对天数应通过 i18n 格式化');
+assert.match(component, /t\('\{n\} min ago'/, '相对分钟数应通过 i18n 格式化');
+assert.match(component, /t\('\{n\} hr ago'/, '相对小时数应通过 i18n 格式化');
+assert.match(component, /t\('\{n\} d ago'/, '相对天数应通过 i18n 格式化');
 
 console.log('generation activity hover and localization verified');

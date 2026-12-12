@@ -414,7 +414,7 @@ const [storeSource, poolSource, dialogsSource, timelineMediaActionsSource] = awa
 ]);
 assert.match(storeSource, /sourceAssetId:\s*asset\.id/, 'new timeline clips must retain their pool-master identity');
 assert.match(poolSource, /usedAssetIds/, 'the media pool must receive used-asset state');
-assert.match(dialogsSource, /此素材正在剪辑中，确定删除吗？/, 'deleting an in-use asset must explain the destructive cascade');
+assert.match(dialogsSource, /This media is used in the edit\. Delete it\?/, 'deleting an in-use asset must explain the destructive cascade');
 assert.match(
   timelineMediaActionsSource,
   /if\s*\(!result\.changed\)/,

@@ -61,6 +61,12 @@ interface DesktopInferenceApi {
 declare global {
   interface Window {
     openChatCutDesktop?: {
+      listVst3Effects(): Promise<Array<{
+        id: string;
+        name: string;
+        parameters: Array<{ key: string; label: string; value: number }>;
+      }>>;
+      processVst3Effect(id: string, wav: Uint8Array, parameters: Record<string, number>): Promise<Uint8Array>;
       getPathForFile(file: File): string | undefined;
       platform: NodeJS.Platform;
       selectDirectory(defaultPath?: string): Promise<string | null>;

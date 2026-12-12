@@ -32,8 +32,8 @@ try {
   const plan: StorageRelocation = { version: 1, id: randomUUID(), source, destination, sourceMedia: media,
     destinationMedia, dataDir: destination, previousDataDir: source, state: 'queued', mediaSetting: destinationMedia };
   assert.equal((await previewStorageRelocation(plan)).files, 3);
-  await assert.rejects(previewStorageRelocation(plan, async () => 1), /空间不足/);
-  await assert.rejects(previewStorageRelocation({ ...plan, destination: join(source, 'child') }), /互相包含/);
+  await assert.rejects(previewStorageRelocation(plan, async () => 1), /Insufficient disk space/);
+  await assert.rejects(previewStorageRelocation({ ...plan, destination: join(source, 'child') }), /cannot contain each other/);
   await queueStorageRelocation(plan, home);
   // WAL-only committed rows must survive the backup; fixtures intentionally hold a read/write connection.
   assert.equal(await runPendingStorageRelocation(config, home), true);
@@ -60,7 +60,7 @@ try {
   await queueStorageRelocation(conflict, home);
   await mkdir(conflict.destination, { recursive: true });
   await writeFile(join(conflict.destination, 'project-store-v1.sqlite3'), 'another project');
-  await assert.rejects(runPendingStorageRelocation(config, home), /目标已有不同文件/);
+  await assert.rejects(runPendingStorageRelocation(config, home), /A different file exists at the destination/);
   assert.equal(readDataDirPointer(home), destination);
   assert.equal((await readPendingRelocation(home))?.state, 'failed');
   assert.equal(await runPendingStorageRelocation(config, home), false, 'failed jobs never retry silently');

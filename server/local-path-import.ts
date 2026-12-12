@@ -1,3 +1,4 @@
+import { localized } from './ui-locale.ts';
 // Agent-initiated local-path import (issue #84 Feature B). Unlike directory
 // watches, which wait passively for files to appear, this runs a one-shot
 // scan/import of explicitly requested paths. Local access is enabled by default;
@@ -32,7 +33,7 @@ function parseAuthorizedRoots(raw: string): string[] {
 
 export function appendAgentImportRoot(raw: string, root: string): string {
   const clean = root.trim();
-  if (!clean || /[\r\n,]/.test(clean)) throw new Error('所选目录名称不能包含逗号或换行符');
+  if (!clean || /[\r\n,]/.test(clean)) throw new Error(localized({ en: 'Directory names cannot contain commas or line breaks', zh: '所选目录名称不能包含逗号或换行符' }));
   return [...new Set([...parseAuthorizedRoots(raw), clean])].join(',');
 }
 
@@ -64,7 +65,7 @@ function outsideRootsError(path: string, roots: readonly string[]): AgentPathImp
   return {
     path,
     code: 'PATH_OUTSIDE_IMPORT_ROOTS',
-    error: `该路径不在已添加的本地素材目录中。已添加的目录：${roots.join(', ')}`,
+    error: localized({ en: `This path is outside your local media directories. Added directories: ${roots.join(', ')}`, zh: `该路径不在已添加的本地素材目录中。已添加的目录：${roots.join(', ')}` }),
   };
 }
 

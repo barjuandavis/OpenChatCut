@@ -7,6 +7,17 @@ import {
 import { moveLockedItemIds, removeItemsWithGroups } from './linkGroups';
 import { clampMoveDeltaToTrackGaps } from './trackCollision';
 
+export function directionalSelection(state: TimelineState, direction: 'backward' | 'forward'): string[] {
+  const anchor = state.items.find((item) => item.id === state.selectedId);
+  if (!anchor) return [];
+  const ids = state.items.filter((item) => item !== anchor && !state.tracks?.[item.track]?.locked
+    && (direction === 'backward' ? item.startFrame <= anchor.startFrame : item.startFrame >= anchor.startFrame))
+    .map((item) => item.id);
+  // selectMany uses the last id as the primary selection.
+  if (!state.tracks?.[anchor.track]?.locked) ids.push(anchor.id);
+  return ids;
+}
+
 /** Ids that should move together when dragging `primaryId` (the grab handle). */
 export function groupMoveIds(state: TimelineState, primaryId: string): string[] {
   const ids = selectedIdsOf(state);

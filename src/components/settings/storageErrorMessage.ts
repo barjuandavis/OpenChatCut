@@ -4,14 +4,14 @@ import { t } from '../../i18n/locale';
 export function storageErrorMessage(code: string): string {
   switch (code) {
     case 'STORAGE_POINTER_INVALID':
-    case 'STORAGE_POINTER_UNREADABLE': return t('无法读取有效的工程目录记录。请保留原目录并检查 data-dir.json。');
-    case 'STORAGE_RELOCATION_INVALID': return t('迁移目录或任务无效，请重新选择绝对路径。');
-    case 'STORAGE_RELOCATION_UNAVAILABLE': return t('当前运行模式不支持迁移，请在未固定存储路径的桌面应用中重试。');
-    case 'STORAGE_RELOCATION_LOW_SPACE': return t('目标磁盘空间不足，请释放空间或选择其他目录。');
-    case 'STORAGE_RELOCATION_CONFLICT': return t('迁移目录存在冲突。请选择空目录，并避免路径重叠或符号链接。');
-    case 'STORAGE_RELOCATION_BUSY': return t('工程库或迁移任务正在使用中，请完成当前操作后重试。');
-    case 'STORAGE_RELOCATION_RECOVERY_REQUIRED': return t('目录切换尚未恢复。请保留原目录与迁移记录，检查恢复状态后重试。');
-    case 'STORAGE_RELOCATION_FAILED': return t('存储迁移失败，原目录已保留。请检查目标目录和应用日志。');
+    case 'STORAGE_POINTER_UNREADABLE': return t('The project location record is unreadable or invalid. Keep the original folder and check data-dir.json.');
+    case 'STORAGE_RELOCATION_INVALID': return t('The relocation path or task is invalid. Choose an absolute path again.');
+    case 'STORAGE_RELOCATION_UNAVAILABLE': return t('Relocation is unavailable in this runtime. Retry in the desktop app without an environment-pinned storage path.');
+    case 'STORAGE_RELOCATION_LOW_SPACE': return t('Not enough space on the destination drive. Free space or choose another folder.');
+    case 'STORAGE_RELOCATION_CONFLICT': return t('The relocation folders conflict. Choose an empty folder and avoid overlapping paths or symbolic links.');
+    case 'STORAGE_RELOCATION_BUSY': return t('The project store or relocation task is busy. Finish the current operation and retry.');
+    case 'STORAGE_RELOCATION_RECOVERY_REQUIRED': return t('Directory-switch recovery is incomplete. Keep the original folder and relocation records, then check recovery before retrying.');
+    case 'STORAGE_RELOCATION_FAILED': return t('Storage relocation failed; the original folder is retained. Check the destination folder and application logs.');
     default: return code;
   }
 }

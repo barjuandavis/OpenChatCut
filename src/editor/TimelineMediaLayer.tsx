@@ -51,6 +51,8 @@ function MixedRuntimeAudio({ item, browserRenderer, volume, ...props }: Omit<Bro
   item: TimelineItem;
   browserRenderer: boolean;
 }) {
+  const rendered = item.normalizedAudioSrc ?? item.processedAudioSrc;
+  if (rendered) return <RuntimeAudio browserRenderer={browserRenderer} {...props} src={rendered} volume={volume} />;
   if (!item.denoisedSrc) {
     return <RuntimeAudio browserRenderer={browserRenderer} {...props} src={item.src!} volume={volume} />;
   }
@@ -346,7 +348,7 @@ function PlainMediaFill({ props, trimBefore, volume }: {
     <VisualClipSurface item={item} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
       {still
         ? <Img src={item.src!} style={style} />
-        : item.denoisedSrc
+        : item.normalizedAudioSrc || item.processedAudioSrc || item.denoisedSrc
           ? <><RuntimeVideo browserRenderer={browserRenderer} src={item.src!} trimBefore={trimBefore}
               playbackRate={item.playbackRate ?? 1} volume={0} muted style={style} />
             {!groupedAudio && <MixedRuntimeAudio item={item} browserRenderer={browserRenderer} trimBefore={trimBefore}

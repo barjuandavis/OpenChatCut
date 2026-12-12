@@ -27,6 +27,28 @@ const mediaRepSrc = (xml: string, kind: 'original-media' | 'proxy-media'): strin
   xml.match(new RegExp(`<media-rep kind="${kind}" src="([^"]*)"`))?.[1]
 );
 
+{
+  const xml = timelineToFcpxml({
+    fps: 30, width: 1920, height: 1080, selectedId: null,
+    items: [
+      { id: 'v', track: 'V1', startFrame: 15, durationInFrames: 30, name: 'Picture', kind: 'video',
+        src: '/media/uploads/v.mp4', srcInFrame: 60, processedAudioSrc: '/media/uploads/mix.wav' },
+      { id: 'a', track: 'A1', startFrame: 0, durationInFrames: 30, name: 'Voice', kind: 'audio',
+        src: '/media/uploads/raw.wav', normalizedAudioSrc: '/media/uploads/norm.wav',
+        processedAudioSrc: '/media/uploads/old.wav', originalFilePath: '/tmp/raw.wav' },
+    ],
+  });
+  assert.deepEqual(fcpxmlDtdViolations(xml), []);
+  assert.match(xml, /norm\.wav/);
+  assert.match(xml, /mix\.wav/);
+  assert.doesNotMatch(xml, /(?:raw|old)\.wav/);
+  const picture = clipsOf(xml).filter((tag) => attr(tag, 'name') === 'Picture');
+  assert.equal(picture.length, 2);
+  assert.equal(attr(picture[0]!, 'srcEnable'), 'video');
+  assert.ok(Number(attr(picture[1]!, 'lane')) < 0);
+  for (const key of ['offset', 'start', 'duration']) assert.equal(attr(picture[0]!, key), attr(picture[1]!, key));
+}
+
 // Exact FCPXML times ("N/Ds") as bigint fractions.
 type Q = readonly [bigint, bigint];
 const q = (time: string): Q => {

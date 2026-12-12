@@ -37,11 +37,11 @@ function PackDetails({ pack, props }: { pack: InstalledPack; props: InstalledPro
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 9 }}>
         {confirming ? (
           <>
-            <button type="button" disabled={busy} onClick={() => props.onRemove(pack)} style={{ ...secondaryButton(busy), color: theme.danger }}>{t('确认卸载')}</button>
-            <button type="button" onClick={() => props.onConfirm(null)} style={secondaryButton()}>{t('取消')}</button>
+            <button type="button" disabled={busy} onClick={() => props.onRemove(pack)} style={{ ...secondaryButton(busy), color: theme.danger }}>{t('Confirm uninstall')}</button>
+            <button type="button" onClick={() => props.onConfirm(null)} style={secondaryButton()}>{t('Cancel')}</button>
           </>
         ) : (
-          <button type="button" onClick={() => props.onConfirm(pack.id)} style={{ ...secondaryButton(), color: theme.danger }}>{t('卸载')}</button>
+          <button type="button" onClick={() => props.onConfirm(pack.id)} style={{ ...secondaryButton(), color: theme.danger }}>{t('Uninstall')}</button>
         )}
       </div>
     </div>
@@ -61,16 +61,16 @@ function InstalledCard({ pack, props }: { pack: InstalledPack; props: InstalledP
             <span style={{ color: theme.textStrong, fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pack.name}</span>
             <span style={{ color: theme.textDim, fontSize: 10, whiteSpace: 'nowrap' }}>v{pack.version}</span>
           </div>
-          <div style={{ color: theme.textDim, fontSize: 10, marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pack.author || t('未知作者')} · <SourceLabel pack={pack} /> · {new Date(pack.installedAt).toLocaleDateString()}</div>
+          <div style={{ color: theme.textDim, fontSize: 10, marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pack.author || t('Unknown author')} · <SourceLabel pack={pack} /> · {new Date(pack.installedAt).toLocaleDateString()}</div>
         </div>
         <ExtensionToggle checked={pack.enabled} disabled={busy} onChange={() => props.onToggle(pack)} />
         <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', flex: '1 1 160px' }}>
             {packCounts(pack).map(([label, count]) => <ExtensionTag key={label}>{t(label)} ×{count}</ExtensionTag>)}
           </div>
-          <span style={{ color: theme.textDim, fontSize: 10, whiteSpace: 'nowrap' }}>{t(pack.enabled ? '已启用' : '已停用')}</span>
+          <span style={{ color: theme.textDim, fontSize: 10, whiteSpace: 'nowrap' }}>{t(pack.enabled ? 'Enabled' : 'Disabled')}</span>
           <button type="button" onClick={() => props.onExpand(expanded ? null : pack.id)} aria-expanded={expanded} style={secondaryButton()}>
-            {t(expanded ? '收起' : '查看内容')}
+            {t(expanded ? 'Collapse' : 'View contents')}
           </button>
         </div>
       </div>
@@ -84,8 +84,8 @@ export function ExtensionInstalled(props: InstalledProps) {
   if (!props.packs.length) {
     return (
       <div style={{ padding: 40, textAlign: 'center' }}>
-        <div style={{ color: theme.text, fontSize: 12, fontWeight: 650 }}>{t('还没有安装扩展')}</div>
-        <div style={{ color: theme.textDim, fontSize: 10.5, marginTop: 5 }}>{t('去“发现”安装扩展，内容会自动进入对应资源分类。')}</div>
+        <div style={{ color: theme.text, fontSize: 12, fontWeight: 650 }}>{t('No extensions installed yet')}</div>
+        <div style={{ color: theme.textDim, fontSize: 10.5, marginTop: 5 }}>{t('Install extensions from Discover. Their content will automatically appear in the matching resource categories.')}</div>
       </div>
     );
   }

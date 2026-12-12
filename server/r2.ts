@@ -1,3 +1,4 @@
+import { localized } from './ui-locale.ts';
 // Cloudflare R2 storage layer (S3 compatible, server-only). Architecture: Upload Write Through (local disk = cache,
 // R2 = true source) + read back to the source (when the disk is missing files, it is retrieved from R2 via the dev server and dropped to the disk) - asset src
 // Keep the same origin /media/uploads/... path unchanged, the bucket remains private, and the key is only in keystore/.env.local.
@@ -451,7 +452,7 @@ export async function r2Probe(get: Get): Promise<Response> {
     const status = (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
     const name = (err as { name?: string }).name ?? '';
     if (typeof status === 'number' && status > 0) {
-      const note = status === 404 ? `bucket「${cfg.bucket}」不存在` : name;
+      const note = status === 404 ? localized({ en: `Bucket “${cfg.bucket}” does not exist`, zh: `bucket「${cfg.bucket}」不存在` }) : name;
       return new Response(note, { status });
     }
     throw err; // Network layer (DNS/timeouts/proxy) → runProbe's networkMessage

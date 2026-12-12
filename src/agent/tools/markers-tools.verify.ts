@@ -165,7 +165,7 @@ const existing: Marker[] = [{ id: 'mk_a', scope: 'project', fromFrame: 30, durat
     assert.equal(m.note, '手写', 'explicit note wins');
   }
 
-  // 批量 markers[]:每项可独立用 transcriptSegments 或 fromFrame
+  // 批量 markers[]:每项可独立用 transcriptSegments or fromFrame
   {
     const { d, c } = mk();
     const r = execMarkersTool('manage_markers', { action: 'create', markers: [

@@ -51,7 +51,8 @@ export async function fcpxmlMediaLocations(
   fetcher: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<{ mediaDir?: string; mediaSources: ExportMediaSourceMap }> {
-  const sources = state.items.flatMap((item) => (item.src ? [item.src] : []));
+  const sources = state.items.flatMap((item) => [item.src, item.normalizedAudioSrc ?? item.processedAudioSrc]
+    .filter((src): src is string => !!src));
   const [mediaDir, mediaSources] = await Promise.all([exportMediaDir(), exportMediaSources(sources, fetcher, signal)]);
   return { mediaDir, mediaSources };
 }

@@ -3,6 +3,48 @@ import { captionTrackEntries, captionsOnTrack, DEFAULT_WATERMARK, defaultTrackId
 import { reconcileTimelineCaptionReferences } from '../captions/reconcileSources.js';
 import type { Action } from './reducerActions';
 import { placeTrack, withTrackCaptions } from './reducerTimelineHelpers';
+import { moveLockedItemIds } from './linkGroups';
+import { introducesTrackOverlap } from './trackCollision';
+
+function packTracks<T extends TimelineState>(state: T, tracks: string[], fromZero: boolean): T | null {
+  // Plan against one snapshot. Even a zero delta constrains linked members.
+  const shifts = new Map<string, number>();
+  for (const track of tracks) {
+    if (state.tracks?.[track]?.locked) continue;
+    const clips = state.items.filter((item) => item.track === track).sort((a, b) => a.startFrame - b.startFrame);
+    if (!clips.length) continue;
+    let cursor = fromZero ? 0 : clips[0].startFrame;
+    for (const clip of clips) {
+      shifts.set(clip.id, cursor - clip.startFrame);
+      cursor += clip.durationInFrames;
+    }
+  }
+  let moved = false;
+  for (const [id, delta] of shifts) {
+    if (!delta) continue;
+    moved = true;
+    for (const member of moveLockedItemIds(state, [id])) {
+      if (shifts.has(member) && shifts.get(member) !== delta) return null;
+      shifts.set(member, delta);
+    }
+  }
+  if (!moved) return state;
+  const items = [];
+  for (const item of state.items) {
+    const delta = shifts.get(item.id);
+    if (delta && (state.tracks?.[item.track]?.locked || item.startFrame + delta < 0)) return null;
+    items.push(delta ? { ...item, startFrame: item.startFrame + delta } : item);
+  }
+  const next = { ...state, items };
+  return introducesTrackOverlap(state, next) ? null : next;
+}
+
+export function magnetiseTracks<T extends TimelineState>(state: T): T | null {
+  const tracks = Object.entries(state.tracks ?? {})
+    .filter(([, config]) => config?.magnetise && config.kind !== 'caption')
+    .map(([track]) => track);
+  return packTracks(state, tracks, true);
+}
 
 export function applyTrackAction(
   s: TimelineState,
@@ -101,6 +143,8 @@ export function applyTrackAction(
       return { ...s, width, height, fit: a.fit ?? s.fit ?? 'contain' };
     }
     case 'toggleTrack': {
+      if (a.flag === 'magnetise' && !s.tracks?.[a.track]?.magnetise
+        && (s.tracks?.[a.track]?.locked || trackKind(s, a.track) === 'caption')) return s;
       const trackCaptions = captionsOnTrack(s, a.track);
       if (a.flag === 'hidden' && trackKind(s, a.track) === 'caption' && trackCaptions) {
         return withTrackCaptions(s, { ...trackCaptions, enabled: !trackCaptions.enabled }, a.track);
@@ -170,18 +214,8 @@ export function applyTrackAction(
       const primary = defaultTrackId(next, 'caption');
       return { ...next, captions: primary ? captionsOnTrack(next, primary) : null };
     }
-    case 'track.tighten': {
-      if (s.tracks?.[a.track]?.locked) return s;
-      const clips = s.items.filter((item) => item.track === a.track).sort((x, y) => x.startFrame - y.startFrame);
-      if (clips.length < 2) return s;
-      let cursor = clips[0].startFrame + clips[0].durationInFrames;
-      const starts = new Map<string, number>();
-      for (const clip of clips.slice(1)) {
-        starts.set(clip.id, cursor);
-        cursor += clip.durationInFrames;
-      }
-      return { ...s, items: s.items.map((item) => starts.has(item.id) ? { ...item, startFrame: starts.get(item.id)! } : item) };
-    }
+    case 'track.tighten':
+      return packTracks(s, [a.track], false) ?? s;
     case 'setCaptions':
       return withTrackCaptions(s, a.captions, a.track);
     case 'updateCaptions': {

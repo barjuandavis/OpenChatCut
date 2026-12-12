@@ -22,8 +22,8 @@ import { mediaViewToggleLabel } from './mediaView';
 import { DirectoryImportActions } from './DirectoryImportActions';
 
 export type MediaToolbarMenu = 'sort' | 'filter' | 'actions' | null;
-const SORT_OPTIONS = [['newest', '最新导入'], ['name', '名称 A–Z'], ['duration', '时长']] as const;
-const FILTER_OPTIONS = [['all', '全部'], ['video', '视频'], ['image', '图片'], ['gif', 'GIF'], ['svg', 'SVG'], ['audio', '音频'], ['document', '文档'], ['file', '其他文件']] as const;
+const SORT_OPTIONS = [['newest', "Newest first"], ['name', "Name A–Z"], ['duration', "Duration"]] as const;
+const FILTER_OPTIONS = [['all', "All"], ['video', "Video"], ['image', "Image"], ['gif', 'GIF'], ['svg', 'SVG'], ['audio', "Audio"], ['document', "Document"], ['file', "Other files"]] as const;
 
 interface MediaPoolToolbarProps {
   scopeId: string;
@@ -141,12 +141,12 @@ export function MediaPoolToolbar(props: MediaPoolToolbarProps) {
     <div className="cc-media-toolbar">
       <label className="cc-media-search">
         <Icon name="search" size={16} />
-        <input aria-label={t('搜索素材')} value={props.query} onChange={(event) => props.onQueryChange(event.target.value)} placeholder={t('搜索')} />
+        <input aria-label={t('Search media')} value={props.query} onChange={(event) => props.onQueryChange(event.target.value)} placeholder={t('Search')} />
       </label>
       <SemanticSearchControls scopeId={props.scopeId} assets={props.assets} onResultsChange={props.onSemanticResults} openRequest={props.semanticOpenRequest} />
-      <button className="cc-media-icon cc-tip" aria-label={t('上传素材')} data-tip={t('上传素材')} disabled={props.busy} onClick={props.onUpload}><Icon name="upload" size={19} /></button>
-      {props.busy && !props.watchBusy && props.onCancelImport && <button className="cc-media-icon cc-tip" aria-label={t('取消导入（已开始的文件将完成处理）')} data-tip={t('取消导入（已开始的文件将完成处理）')} onClick={props.onCancelImport}><Icon name="x" size={16} /></button>}
-      {props.busy && props.uploadRatio != null && <span className="cc-media-upload-pct" title={t('上传中')}>{Math.round(props.uploadRatio * 100)}%</span>}
+      <button className="cc-media-icon cc-tip" aria-label={t('Upload media')} data-tip={t('Upload media')} disabled={props.busy} onClick={props.onUpload}><Icon name="upload" size={19} /></button>
+      {props.busy && !props.watchBusy && props.onCancelImport && <button className="cc-media-icon cc-tip" aria-label={t('Cancel import (files already started will finish)')} data-tip={t('Cancel import (files already started will finish)')} onClick={props.onCancelImport}><Icon name="x" size={16} /></button>}
+      {props.busy && props.uploadRatio != null && <span className="cc-media-upload-pct" title={t('Uploading')}>{Math.round(props.uploadRatio * 100)}%</span>}
       <button className="cc-media-icon cc-tip" aria-label={t(mediaViewToggleLabel(props.view))} data-tip={t(mediaViewToggleLabel(props.view))} onClick={props.onViewChange}><Icon name={props.view === 'grid' ? 'list' : 'grid'} size={19} /></button>
       <SortMenu {...props} lifecycle={lifecycle} />
       <FilterMenu {...props} lifecycle={lifecycle} />
@@ -154,10 +154,10 @@ export function MediaPoolToolbar(props: MediaPoolToolbarProps) {
     </div>
     {(props.normalizationStatus || props.scanProgress || props.watchProgress) && <div className="cc-media-status" role="status">
       {props.normalizationStatus && <span title={props.normalizationStatus.message}>{props.normalizationStatus.message}</span>}
-      {props.scanProgress && <span>{t('已扫描 {n} 个条目，发现 {m} 个媒体文件', { n: props.scanProgress.scannedEntries, m: props.scanProgress.mediaFiles })}</span>}
+      {props.scanProgress && <span>{t('Scanned {n} entries; found {m} media files', { n: props.scanProgress.scannedEntries, m: props.scanProgress.mediaFiles })}</span>}
       {props.watchProgress && <span>{props.watchProgress.phase === 'scanning'
-        ? t('已扫描 {n} 个条目，发现 {m} 个媒体文件', { n: props.watchProgress.scannedEntries, m: props.watchProgress.mediaFiles })
-        : t('已处理 {n}/{total} 个媒体文件', { n: props.watchProgress.completedFiles, total: props.watchProgress.totalFiles })}</span>}
+        ? t('Scanned {n} entries; found {m} media files', { n: props.watchProgress.scannedEntries, m: props.watchProgress.mediaFiles })
+        : t('Processed {n}/{total} media files', { n: props.watchProgress.completedFiles, total: props.watchProgress.totalFiles })}</span>}
     </div>}
     </>
   );
@@ -175,7 +175,7 @@ function SortMenu(props: MenuProps) {
   const popover = open && <div
     ref={props.lifecycle.menuRef}
     role="dialog"
-    aria-label={t('素材排序')}
+    aria-label={t('Sort media')}
     className="cc-media-popover cc-media-sort-menu cc-media-toolbar-menu-fixed"
     style={props.lifecycle.actionsStyle}
   >
@@ -183,7 +183,7 @@ function SortMenu(props: MenuProps) {
   </div>;
   return (
     <div className="cc-media-menu-anchor">
-      <button className={`cc-media-icon cc-tip${open ? ' active' : ''}`} aria-label={t('素材排序')} data-tip={t('排序')} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => props.lifecycle.toggle('sort', event.currentTarget)}><Icon name="sort" size={19} /></button>
+      <button className={`cc-media-icon cc-tip${open ? ' active' : ''}`} aria-label={t('Sort media')} data-tip={t('Sort')} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => props.lifecycle.toggle('sort', event.currentTarget)}><Icon name="sort" size={19} /></button>
       {portalToolbarPopover(popover)}
     </div>
   );
@@ -195,16 +195,16 @@ function FilterMenu(props: MenuProps) {
   const popover = open && <div
     ref={props.lifecycle.menuRef}
     role="dialog"
-    aria-label={t('筛选素材')}
+    aria-label={t('Filter media')}
     className="cc-media-popover cc-media-filter-menu cc-media-toolbar-menu-fixed"
     style={props.lifecycle.actionsStyle}
   >
     {FILTER_OPTIONS.map(([value, label]) => <button aria-pressed={props.type === value} key={value} className={props.type === value ? 'selected' : ''} onClick={() => props.onTypeChange(value)}>{t(label)}</button>)}
-    <button aria-pressed={props.favoritesOnly} className={props.favoritesOnly ? 'selected' : ''} onClick={props.onFavoritesChange}><span className="cc-media-menu-label"><Icon name="star" size={13} filled={props.favoritesOnly} /> {t('收藏')}</span></button>
+    <button aria-pressed={props.favoritesOnly} className={props.favoritesOnly ? 'selected' : ''} onClick={props.onFavoritesChange}><span className="cc-media-menu-label"><Icon name="star" size={13} filled={props.favoritesOnly} /> {t('Favorite')}</span></button>
   </div>;
   return (
     <div className="cc-media-menu-anchor">
-      <button className={`cc-media-icon cc-tip${open || props.type !== 'all' || props.favoritesOnly ? ' active' : ''}`} aria-label={t('筛选素材')} data-tip={t('筛选')} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => props.lifecycle.toggle('filter', event.currentTarget)}><Icon name="filter" size={19} /></button>
+      <button className={`cc-media-icon cc-tip${open || props.type !== 'all' || props.favoritesOnly ? ' active' : ''}`} aria-label={t('Filter media')} data-tip={t('Filter')} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => props.lifecycle.toggle('filter', event.currentTarget)}><Icon name="filter" size={19} /></button>
       {portalToolbarPopover(popover)}
     </div>
   );
@@ -221,10 +221,10 @@ function ActionsMenu(props: MenuProps) {
     action(props.lifecycle.restoreFocus);
     props.lifecycle.close();
   };
-  const popover = open && <div ref={props.lifecycle.menuRef} role="dialog" aria-label={t('更多操作')} className="cc-media-popover cc-media-actions-menu cc-media-toolbar-menu-fixed" style={props.lifecycle.actionsStyle}>
-    <button onClick={() => runModal(props.onMobileUpload)}><Icon name="qrCode" size={15} />{t('手机传素材')}</button>
-    {props.canAddSolid && <button onClick={() => run(props.onAddSolid, true)}><span className="cc-media-solid-icon">{t('色')}</span>{t('添加纯色')}</button>}
-    <button onClick={() => runModal(props.onCreateFolder)}><Icon name="folderPlus" size={16} />{t('新建文件夹')}</button>
+  const popover = open && <div ref={props.lifecycle.menuRef} role="dialog" aria-label={t('More actions')} className="cc-media-popover cc-media-actions-menu cc-media-toolbar-menu-fixed" style={props.lifecycle.actionsStyle}>
+    <button onClick={() => runModal(props.onMobileUpload)}><Icon name="qrCode" size={15} />{t('Upload from phone')}</button>
+    {props.canAddSolid && <button onClick={() => run(props.onAddSolid, true)}><span className="cc-media-solid-icon">{t('C@@color')}</span>{t('Add solid color')}</button>}
+    <button onClick={() => runModal(props.onCreateFolder)}><Icon name="folderPlus" size={16} />{t('New folder')}</button>
     <DirectoryImportActions
       onPickFolder={props.busy ? undefined : props.onPickFolder}
       onWatchFolder={props.onWatchFolder}
@@ -237,7 +237,7 @@ function ActionsMenu(props: MenuProps) {
   </div>;
   return (
     <div className="cc-media-menu-anchor">
-      <button className={`cc-media-icon cc-tip cc-tip-r${open ? ' active' : ''}`} aria-label={t('更多操作')} data-tip={t('更多操作')} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => props.lifecycle.toggle('actions', event.currentTarget)}><Icon name="more" size={19} /></button>
+      <button className={`cc-media-icon cc-tip cc-tip-r${open ? ' active' : ''}`} aria-label={t('More actions')} data-tip={t('More actions')} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => props.lifecycle.toggle('actions', event.currentTarget)}><Icon name="more" size={19} /></button>
       {portalToolbarPopover(popover)}
     </div>
   );

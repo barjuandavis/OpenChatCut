@@ -1,3 +1,4 @@
+import { parseUiLocale } from '../ui-locale.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { editorCredentialAuthorized, trustedEditorRequest } from '../editor-auth.ts';
@@ -15,7 +16,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 type MobileUploadControls = Pick<MobileUploadService, 'createSession' | 'getSession' | 'closeSession'>;
 
 function mobilePageLocale(value: string | null): MobilePageLocale {
-  return value === 'en' || value === 'it' || value === 'ru' || value === 'ko' || value === 'th' ? value : 'zh';
+  return parseUiLocale(value) ?? 'en';
 }
 
 function mobileUploadControlAuthorized(req: IncomingMessage, res: ServerResponse): boolean {

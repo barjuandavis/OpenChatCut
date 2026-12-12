@@ -127,7 +127,7 @@ export function MediaListDialog({ title, detail, detailClassName = 'cc-media-lis
       role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={`${id}-detail`}>
       <header className="cc-media-list-dialog-header">
         <strong id={`${id}-title`}>{title}</strong>
-        <button type="button" className="cc-media-list-dialog-close" autoFocus aria-label={t('关闭')} onClick={onClose}><Icon name="x" size={18} /></button>
+        <button type="button" className="cc-media-list-dialog-close" autoFocus aria-label={t('Close')} onClick={onClose}><Icon name="x" size={18} /></button>
       </header>
       <p id={`${id}-detail`} className={detailClassName}>{detail}</p>
       {children}
@@ -147,7 +147,7 @@ function PromptDialog(props: Pick<MediaPoolDialogsProps,
     <form className="cc-modal" onSubmit={submit}>
       <strong>{t(props.prompt.title)}</strong>
       <input autoFocus aria-label={t(props.prompt.title)} value={props.promptValue} onChange={(event) => props.onPromptValue(event.target.value)} />
-      <div><button type="button" onClick={props.onClosePrompt}>{t('取消')}</button><button type="submit" className="primary">{t('确定')}</button></div>
+      <div><button type="button" onClick={props.onClosePrompt}>{t('Cancel')}</button><button type="submit" className="primary">{t('OK')}</button></div>
     </form>
   </div>;
 }
@@ -157,10 +157,10 @@ function FolderDeleteDialog(props: Pick<MediaPoolDialogsProps,
   const t = useT();
   const state = props.folderDelete;
   if (!state) return null;
-  return <div className="cc-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('删除空文件夹')}>
+  return <div className="cc-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Delete empty folder')}>
     <div className="cc-modal">
-      <strong>{t('删除空文件夹「{name}」？', { name: state.name })}</strong>
-      <div><button onClick={props.onCloseFolderDelete}>{t('取消')}</button><button className="danger" onClick={() => props.onDeleteFolder(state)}>{t('删除')}</button></div>
+      <strong>{t('Delete empty folder "{name}"?', { name: state.name })}</strong>
+      <div><button onClick={props.onCloseFolderDelete}>{t('Cancel')}</button><button className="danger" onClick={() => props.onDeleteFolder(state)}>{t('Delete')}</button></div>
     </div>
   </div>;
 }
@@ -171,16 +171,16 @@ function AssetDeleteDialog(props: Pick<MediaPoolDialogsProps,
   const state = props.assetDelete;
   if (!state) return null;
   const title = state.usedCount > 0
-    ? t(state.ids.length === 1 ? '此素材正在剪辑中，确定删除吗？' : '所选素材中有正在剪辑的内容，确定删除吗？')
-    : t('确定删除所选素材吗？');
+    ? t(state.ids.length === 1 ? 'This media is used in the edit. Delete it?' : 'Some selected media is used in the edit. Delete it?')
+    : t('Delete the selected media?');
   const detail = state.usedCount > 0
-    ? t('将删除 {count} 个素材，并从所有时间线移除其中 {used} 个素材对应的片段。', { count: state.ids.length, used: state.usedCount })
-    : t('将从素材池删除 {count} 个素材。', { count: state.ids.length });
+    ? t('Delete {count} media items and remove clips linked to {used} of them from every timeline.', { count: state.ids.length, used: state.usedCount })
+    : t('Delete {count} media items from the media pool.', { count: state.ids.length });
   return <MediaListDialog title={title} detail={detail} detailClassName="cc-asset-delete-detail" onClose={props.onCloseAssetDelete}>
       <div className="cc-media-list-dialog-list" tabIndex={0} role="region" aria-label={title}>
         <ul className="cc-media-delete-names">{state.names.map((name, index) => <li key={state.ids[index]}>{name}</li>)}</ul>
       </div>
-      <footer className="cc-media-list-dialog-footer"><button type="button" onClick={props.onCloseAssetDelete}>{t('取消')}</button><button type="button" className="danger" onClick={() => props.onDeleteAssets(state.ids)}>{t('确认删除')}</button></footer>
+      <footer className="cc-media-list-dialog-footer"><button type="button" onClick={props.onCloseAssetDelete}>{t('Cancel')}</button><button type="button" className="danger" onClick={() => props.onDeleteAssets(state.ids)}>{t('Confirm Delete')}</button></footer>
   </MediaListDialog>;
 }
 

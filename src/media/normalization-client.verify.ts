@@ -103,14 +103,14 @@ try {
       'the shared import formatter must preserve actionable space information');
     const privateProbe = 'video compatibility check failed: ffprobe failed /private/camera.mov';
     const probeText = mediaCompatibilityErrorMessage(new Error(privateProbe), t);
-    assert.equal(probeText, t('无法检查视频兼容性。请检查源文件及媒体工具后重试。'));
+    assert.equal(probeText, t('The video compatibility check failed. Check the source file and media tools, then retry.'));
     assert.equal(probeText?.includes('/private/'), false);
     assert.equal(mediaImportErrorMessage(new Error(privateProbe)), probeText);
     const watchText = mediaCompatibilityErrorMessage(new Error('unable to continue directory watch'), t);
     assert.ok(watchText);
     assert.equal(/[\u3400-\u9fff]/u.test(watchText), false);
     assert.equal(watchText.includes('unable to continue directory watch'), false);
-    const watchStatus = t('监听文件夹导入失败：{error}', { error: lowSpaceText });
+    const watchStatus = t('Watch folder import failed: {error}', { error: lowSpaceText });
     assert.ok(watchStatus.includes(lowSpaceText));
     if (locale === 'it') {
       assert.match(lowSpaceText, /Spazio insufficiente/);
@@ -118,7 +118,7 @@ try {
       assert.match(probeText!, /Controlla il file originale/);
     }
     const remuxStatus = normalizationMessage({ ...plan, mode: 'remux', reason: 'source container requires MP4 remux' });
-    assert.ok(remuxStatus.includes(t('源容器需要重新封装为 MP4')));
+    assert.ok(remuxStatus.includes(t('The source container needs to be remuxed to MP4')));
     assert.equal(remuxStatus.includes('source container requires MP4 remux'), false);
     assert.equal(/[\u3400-\u9fff]/u.test(remuxStatus), false);
     assert.equal(mediaCompatibilityErrorMessage(new Error('selected folder was not found'), t), null,

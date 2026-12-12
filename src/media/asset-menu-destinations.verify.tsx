@@ -89,19 +89,19 @@ try {
     onAddChat: () => undefined,
   }));
 
-  assert.match(markup, /添加到：/);
-  assert.match(markup, />时间线</);
-  assert.match(markup, />AI 对话框</);
-  assert.ok(markup.indexOf('>AI 对话框<') < markup.indexOf('>时间线<'), 'AI 对话框应位于左侧，时间线应位于右侧');
-  assert.match(markup, /aria-label="添加 7月7日.mp4 到时间线"/);
-  assert.match(markup, /aria-label="添加 7月7日.mp4 到 AI 对话框"/);
+  assert.match(markup, /Add to:/);
+  assert.match(markup, />Timeline</);
+  assert.match(markup, />AI chat</);
+  assert.ok(markup.indexOf('>AI chat<') < markup.indexOf('>Timeline<'), 'AI 对话框应位于左侧，时间线应位于右侧');
+  assert.match(markup, /aria-label="Add 7月7日.mp4 to timeline"/);
+  assert.match(markup, /aria-label="Add 7月7日.mp4 to AI chat"/);
 
   const documentMarkup = renderToStaticMarkup(createElement(AssetMenuDestinations, {
     assetName: 'script.md',
     onAddChat: () => undefined,
   }));
-  assert.match(documentMarkup, />AI 对话框</);
-  assert.doesNotMatch(documentMarkup, />时间线</);
+  assert.match(documentMarkup, />AI chat</);
+  assert.doesNotMatch(documentMarkup, />Timeline</);
 
   const blankMenuMarkup = renderToStaticMarkup(createElement(BlankMediaMenuActions, {
     clipboardCount: 2,
@@ -120,14 +120,14 @@ try {
     onSort: () => undefined,
     onType: () => undefined,
   }));
-  assert.match(blankMenuMarkup, /粘贴副本 \(2\)/);
-  assert.match(blankMenuMarkup, />全选</);
-  assert.match(blankMenuMarkup, />上传素材</);
-  assert.match(blankMenuMarkup, />本地语义搜索</);
-  assert.match(blankMenuMarkup, />手机传素材</);
-  assert.match(blankMenuMarkup, />新建文件夹</);
-  assert.match(blankMenuMarkup, /aria-label="素材排序"/);
-  assert.match(blankMenuMarkup, /aria-label="筛选素材"/);
+  assert.match(blankMenuMarkup, /Paste copies \(2\)/);
+  assert.match(blankMenuMarkup, />Select all</);
+  assert.match(blankMenuMarkup, />Upload media</);
+  assert.match(blankMenuMarkup, />Local semantic search</);
+  assert.match(blankMenuMarkup, />Upload from phone</);
+  assert.match(blankMenuMarkup, />New folder</);
+  assert.match(blankMenuMarkup, /aria-label="Sort media"/);
+  assert.match(blankMenuMarkup, /aria-label="Filter media"/);
 
   const overlaySource = await readFile(new URL('./MediaPoolOverlays.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(overlaySource, /className="cc-asset-menu-backdrop"/, '素材菜单不应使用全屏遮罩阻断直接右键另一素材');

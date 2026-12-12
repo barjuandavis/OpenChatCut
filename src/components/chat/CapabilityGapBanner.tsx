@@ -35,15 +35,15 @@ export function CapabilityBannerView({ t, missing, needsLocalModel, onOpenSettin
   );
   return <>
     {missing.length > 0 && <div className="cc-chat-capability-banner">
-      <span>{t('以下能力未配置，相关功能暂不可用：')}{names}</span>
-      <button type="button" onClick={() => onOpenSettings()}>{t('去设置配置')}</button>
-      <button type="button" className="cc-chat-capability-banner-close" aria-label={t('关闭')}
+      <span>{t('These capabilities are not configured; related features are unavailable: ')}{names}</span>
+      <button type="button" onClick={() => onOpenSettings()}>{t('Open settings')}</button>
+      <button type="button" className="cc-chat-capability-banner-close" aria-label={t('Close')}
         onClick={() => setDismissed(true)}>×</button>
     </div>}
     {needsLocalModel && <div className="cc-chat-capability-banner">
-      <span>{t('本地转写模型尚未下载：它免费、可离线使用，无需 API Key。')}</span>
-      <button type="button" onClick={() => onOpenSettings(LOCAL_ASR_SETTINGS_ROUTE)}>{t('去下载模型')}</button>
-      <button type="button" className="cc-chat-capability-banner-close" aria-label={t('关闭')}
+      <span>{t('Local transcription model not downloaded yet: free, offline, no API key.')}</span>
+      <button type="button" onClick={() => onOpenSettings(LOCAL_ASR_SETTINGS_ROUTE)}>{t('Download model')}</button>
+      <button type="button" className="cc-chat-capability-banner-close" aria-label={t('Close')}
         onClick={() => setDismissed(true)}>×</button>
     </div>}
   </>;

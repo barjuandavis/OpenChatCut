@@ -61,14 +61,14 @@ process.env.HTTPS_PROXY = 'http://127.0.0.1:7890';
 try {
   const proxied = unreachableImportError(withCode('ECONNRESET'), REMOTE);
   assert.ok(proxied);
-  assert.match(proxied.message, /代理也连不上/, 'a proxied failure points at the proxy rules');
-  assert.doesNotMatch(proxied.message, /配置 PROXY_URL/);
+  assert.match(proxied.message, /proxy could not reach this host/, 'a proxied failure points at the proxy rules');
+  assert.doesNotMatch(proxied.message, /set PROXY_URL/);
 } finally {
   delete process.env.HTTPS_PROXY;
 }
 
 // The message follows the interface language the browser mirrored into UI_LOCALE; unset
-// keeps the original Chinese, so nothing changes for existing installs.
+// and unknown locales use English.
 await setKeys({ UI_LOCALE: 'en' });
 try {
   const english = unreachableImportError(withCode('ETIMEDOUT'), REMOTE);
@@ -82,8 +82,10 @@ try {
   assert.match(englishProxied!.message, /proxy could not reach this host/);
   await setKeys({ UI_LOCALE: 'it' });
   assert.match(unreachableImportError(withCode('ENOTFOUND'), REMOTE)!.message, /Impossibile connettersi/);
+  await setKeys({ UI_LOCALE: 'zh' });
+  assert.match(unreachableImportError(withCode('ENOTFOUND'), REMOTE)!.message, /无法连接到/);
   await setKeys({ UI_LOCALE: 'nonsense' });
-  assert.match(unreachableImportError(withCode('ENOTFOUND'), REMOTE)!.message, /无法连接到/, 'an unknown locale falls back to Chinese');
+  assert.match(unreachableImportError(withCode('ENOTFOUND'), REMOTE)!.message, /Could not connect to/, 'an unknown locale falls back to English');
 } finally {
   await setKeys({ UI_LOCALE: '' });
 }

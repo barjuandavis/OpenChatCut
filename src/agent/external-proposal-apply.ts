@@ -145,7 +145,7 @@ export async function commitExternalProposal(
     projectId: input.projectId,
     before: currentDoc,
     result,
-    versionLabel: '外部 Agent 修改前',
+    versionLabel: 'Before external agent edits',
     signal: input.signal,
   }, {
     saveVersion: input.persistence.saveAutomaticVersion,

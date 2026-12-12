@@ -26,7 +26,7 @@ for (const origin of ['http://localhost:5199', 'http://127.0.0.1:5199', 'https:/
   assert.deepEqual(editorAccess(true, origin), { kind: 'allowed' }, `${origin} must open the editor`);
 }
 
-// The requirement screen names the remedy and the refused origin, in Chinese and in English.
+// The requirement screen names the remedy and the refused origin, as the raw key and through the legacy table.
 const usedKeys = new Set<string>();
 const chinese = (key: string, params?: Params) => {
   usedKeys.add(key);
@@ -53,8 +53,8 @@ boundary.state = EditorErrorBoundary.getDerivedStateFromError(failure);
 const fallback = renderToStaticMarkup(<>{boundary.render()}</>);
 assert.doesNotMatch(fallback, /<i>editor<\/i>/, 'the failed editor tree must not render');
 assert.ok(fallback.includes(failure.message), 'the fallback must say what failed');
-assert.match(fallback, />重新加载<\/button>/, 'the fallback must offer a reload');
-assert.match(fallback, />返回工程列表<\/button>/, 'the fallback must keep the project list reachable');
+assert.match(fallback, />Reload<\/button>/, 'the fallback must offer a reload');
+assert.match(fallback, />Back to projects<\/button>/, 'the fallback must keep the project list reachable');
 
 const reported: unknown[][] = [];
 const consoleError = console.error;
@@ -66,9 +66,10 @@ try {
 }
 assert.ok(reported.some((args) => args.includes(failure)), 'the boundary must still report the error');
 
-// Every string both screens render is translated in each non-Chinese locale.
-for (const [locale, dict] of [['en', EN], ['it', IT], ['ru', RU]] as const) {
-  for (const key of usedKeys) {
+// Every string both screens render is an English key, translated in Italian and Russian.
+for (const key of usedKeys) {
+  assert.ok(!CJK.test(key), `the key must be English: ${JSON.stringify(key)}`);
+  for (const [locale, dict] of [['it', IT], ['ru', RU]] as const) {
     assert.ok(dict[key] && !CJK.test(dict[key]), `${locale} translation missing for ${JSON.stringify(key)}`);
   }
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { ASR_MODELS } from '../../../shared/asr-models';
+import { keyAliases } from '../../i18n/aliases';
 import { EN } from '../../i18n/dict/en';
 import { IT } from '../../i18n/dict/it';
 import { RU } from '../../i18n/dict/ru';
@@ -34,9 +35,11 @@ assert.ok(
   'local ASR settings must offer Portuguese transcription',
 );
 
-// The Russian UI has no English fallback, so an untranslated language name would show in Chinese.
+// Option labels are canonical English keys.
+const ALIASES = keyAliases(EN);
 for (const option of transcriptionLanguageOptions(localAsrPage.fields)) {
-  for (const [locale, dict] of [['en', EN], ['it', IT], ['ru', RU]] as const) {
+  assert.ok(Object.values(ALIASES).includes(option.label), `Unknown key: ${option.label}`);
+  for (const [locale, dict] of [['it', IT], ['ru', RU]] as const) {
     assert.ok(dict[option.label], `${locale} dictionary must translate ${option.label}`);
   }
 }
@@ -48,11 +51,11 @@ for (const page of [...TRANSCRIPTION_SETTINGS_GROUP.vendors, localAsrPage]) {
   const field = page.fields.find((candidate) => candidate.name === 'TRANSCRIPTION_LANGUAGE');
   assert.equal(
     field?.defaultLabel,
-    '跟随界面语言',
+    EN['跟随界面语言'],
     `${page.key} must describe the runtime default as the UI language`,
   );
-  for (const [locale, dict] of [['en', EN], ['it', IT], ['ru', RU]] as const) {
-    assert.ok(dict['跟随界面语言'], `${locale} dictionary must translate the locale-following default`);
+  for (const [locale, dict] of [['it', IT], ['ru', RU]] as const) {
+    assert.ok(dict[EN['跟随界面语言']!], `${locale} dictionary must translate the locale-following default`);
   }
 }
 

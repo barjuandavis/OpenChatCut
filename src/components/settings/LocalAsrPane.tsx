@@ -178,18 +178,18 @@ export function LocalAsrPane({ fields, ctx }: { fields: readonly SettingsField[]
       const pct = (task.filesTotal ?? 0) > 0
         ? Math.min(100, Math.round((task.filesDone ?? 0) / (task.filesTotal ?? 1) * 100))
         : 0;
-      return { text: t('下载中 {pct}%', { pct }), color: theme.accent };
+      return { text: t('Downloading {pct}%', { pct }), color: theme.accent };
     }
-    if (task?.status === 'error') return { text: t('下载失败'), color: theme.danger };
-    if (row.ready) return { text: t('已下载'), color: theme.success };
-    return { text: t('未下载'), color: theme.textDim };
+    if (task?.status === 'error') return { text: t('Download failed'), color: theme.danger };
+    if (row.ready) return { text: t('Downloaded'), color: theme.success };
+    return { text: t('Not downloaded'), color: theme.textDim };
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <VendorIcon vendor="openai" size={16} />
-        <span style={{ fontSize: 12, fontWeight: 600 }}>{t('默认模型')}</span>
+        <span style={{ fontSize: 12, fontWeight: 600 }}>{t('Default model')}</span>
       </div>
       {fields.map((field) => <FieldRow key={field.name} field={field} ctx={ctx} />)}
       {hasDesktopInference && desktopInferenceSupported && (
@@ -204,9 +204,9 @@ export function LocalAsrPane({ fields, ctx }: { fields: readonly SettingsField[]
             style={{ marginTop: 2 }}
           />
           <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <span style={{ fontSize: 12, fontWeight: 600 }}>{t('桌面原生推理加速')}</span>
+            <span style={{ fontSize: 12, fontWeight: 600 }}>{t('Native desktop inference acceleration')}</span>
             <span style={{ fontSize: 11, color: theme.textDim, lineHeight: 1.45 }}>
-              {t('启用后，转写使用 macOS Metal 或原生 CPU；画面语义、节拍与音乐语义模型自动选择 Windows DirectML、Linux CUDA、macOS CoreML 或浏览器 WebGPU；失败时回退 CPU 或浏览器引擎。')}
+              {t('When enabled, transcription uses macOS Metal or native CPU. Visual-semantic, rhythm, and music-semantic models select Windows DirectML, Linux CUDA, macOS CoreML, or browser WebGPU. Failures fall back to CPU or the browser engine.')}
             </span>
           </span>
         </label>
@@ -222,7 +222,7 @@ export function LocalAsrPane({ fields, ctx }: { fields: readonly SettingsField[]
           style={{ marginTop: 2 }}
         />
         <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>{t('WebGPU 转写加速')}</span>
+          <span style={{ fontSize: 12, fontWeight: 600 }}>{t('WebGPU transcription acceleration')}</span>
         </span>
       </label>
       <label style={{
@@ -236,18 +236,18 @@ export function LocalAsrPane({ fields, ctx }: { fields: readonly SettingsField[]
           style={{ marginTop: 2 }}
         />
         <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>{t('删除静音（本地 VAD）')}</span>
+          <span style={{ fontSize: 12, fontWeight: 600 }}>{t('Remove silence (local VAD)')}</span>
           <span style={{ fontSize: 11, color: theme.textDim, lineHeight: 1.45 }}>
-            {t('启用后，Agent 的删除静音用本机 Silero VAD 判定语音区间，只删除确认无人说话的片段；关闭时不执行删除。模型随应用内置，无需下载。')}
+            {t('When enabled, the agent\'s silence removal uses the on-device Silero VAD to locate speech and only deletes spans confirmed to contain none; when disabled it deletes nothing. The model ships with the app, so there is no download.')}
           </span>
         </span>
       </label>
       <div style={{ fontSize: 11.5, color: theme.textDim }}>
-        {t('模型按需下载到本机，不随应用打包。首次使用或下载模型时自动加速下载。')}
+        {t('Models are downloaded to this machine on demand — they are not bundled with the app. Downloads use the accelerated pipeline automatically.')}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
-        {loadError && <div style={{ fontSize: 11.5, color: theme.danger }}>{t('无法读取模型列表：{err}', { err: loadError })}</div>}
-        {!loadError && !models && <div style={{ fontSize: 11.5, color: theme.textDim }}>{t('读取中…')}</div>}
+        {loadError && <div style={{ fontSize: 11.5, color: theme.danger }}>{t('Cannot load the model list: {err}', { err: loadError })}</div>}
+        {!loadError && !models && <div style={{ fontSize: 11.5, color: theme.textDim }}>{t('Loading…@@reading')}</div>}
         {(models ?? []).map((m) => {
           const row = localAsrModelRowState(m, engine);
           const status = statusLabel(m, row);
@@ -273,14 +273,14 @@ export function LocalAsrPane({ fields, ctx }: { fields: readonly SettingsField[]
                 <>
                   {row.canDownload && (
                     <button type="button" disabled={busy} onClick={() => void startDownload(m.id)}
-                      title={row.ready ? t('桌面引擎已就绪；补全浏览器引擎文件，供桌面推理失败时回退') : undefined}
+                      title={row.ready ? t('The desktop engine is ready. Download the browser-engine files too, as a fallback when desktop inference fails.') : undefined}
                       style={row.ready ? smallBtn : { ...smallBtn, ...primaryBtn }}>
-                      {row.ready ? t('补全') : t('下载')}
+                      {row.ready ? t('Complete') : t('Download')}
                     </button>
                   )}
                   {row.ready && (
                     <button type="button" disabled={busy} onClick={() => void deleteModel(m.id)}
-                      style={smallBtn}>{t('删除')}</button>
+                      style={smallBtn}>{t('Delete')}</button>
                   )}
                 </>
               )}

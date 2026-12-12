@@ -112,7 +112,7 @@ async function describedPart(
 ): Promise<UserPart> {
   try {
     const description = await describeImageWithVision(vision, image, 'user-attachment', signal);
-    return { type: 'text', text: `[图片内容] ${description}` };
+    return { type: 'text', text: `[Image contents] ${description}` };
   } catch {
     return { type: 'text', text: IMAGE_OMITTED_FALLBACK };
   }

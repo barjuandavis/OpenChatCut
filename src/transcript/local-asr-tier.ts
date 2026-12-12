@@ -63,6 +63,6 @@ export function assertAnyLocalAsrInstalled(models: readonly LocalAsrModelStatus[
   if (models.some(asrModelInstalled)) return;
   throw new TranscriptionError(
     'service-unavailable',
-    t('本地转写尚未安装任何模型：请到 设置 → 本地模型 → 本地转写 下载一个模型后再试。'),
+    t('No local transcription model is installed yet. Download one in Settings → Local models → Local transcription, then try again.'),
   );
 }

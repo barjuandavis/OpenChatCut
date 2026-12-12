@@ -45,7 +45,7 @@ try {
   const reasoningMarkup = (override?: CodexReasoningOverride, choice = model) =>
     renderToStaticMarkup(createElement(CodexReasoningPicker, { model: choice, override, onChange: () => undefined }));
   const inherited = reasoningMarkup();
-  assert.match(inherited, /<option value="" selected="">沿用设置（max）<\/option>/);
+  assert.match(inherited, /<option value="" selected="">Use setting \(max\)<\/option>/);
   assert.deepEqual([...inherited.matchAll(/value="effort:([^"]+)"/g)].map((match) => match[1]), ['low', 'high', 'max']);
   assert.match(reasoningMarkup({ modelId: model.id, effort: 'high' }), /value="effort:high" selected=""/);
   assert.match(reasoningMarkup({ modelId: model.id, effort: null }), /value="default" selected=""/);
@@ -112,7 +112,7 @@ assert.match(pickerMarkup, /长视频转短视频/);
 assert.match(pickerMarkup, /技能创作器/);
 assert.match(pickerMarkup, /新闻智能粗剪/);
 assert.match(pickerMarkup, /直播智能切片/);
-assert.match(pendingComposerMarkup, /请等待附件导入完成。/, 'pending attachment reason should be visible');
+assert.match(pendingComposerMarkup, /Wait for attachment imports to finish\./, 'pending attachment reason should be visible');
 assert.match(pendingComposerMarkup, /aria-describedby="cc-chat-composer-import-status"/, 'textarea should describe its pending gate');
 const pendingSubmitButton = pendingComposerMarkup.match(/<button[^>]*class="cc-chat-send-btn"[^>]*>/)?.[0];
 assert.ok(pendingSubmitButton, 'pending composer should render the submit button');

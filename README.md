@@ -162,6 +162,18 @@ Describe the goal → Agent reads the project → Produces verifiable edits → 
 | Publishing | Agent-driven publishing of finished renders to TikTok, Instagram, YouTube, LinkedIn, Facebook, X, Threads, Pinterest, and Bluesky via Upload-Post, with a preview and explicit confirmation first |
 | Agent | Built-in conversational agent, skills, proposal-based edits, and external Streamable HTTP MCP |
 
+### Added in this fork
+
+| Feature | Where | What it does |
+|---|---|---|
+| Normalize audio | Inspector → Audio tab, checkbox above Volume | Compresses the clip's audio and sets its peak to −1 dBFS. The Volume control still applies afterward. The checkbox unticks itself when the clip is extended, slipped, re-timed, or has words restored, so tick it again after such an edit. |
+| VST3 effects | Inspector → Audio tab, below Volume (Windows x64 desktop app) | Scans installed VST3 effects, exposes their parameters as sliders, and renders the effect offline onto the clip. Applying an effect starts from the original audio and clears normalization and voice isolation; normalize again afterward if needed. One-time setup: [desktop/VST3.md](desktop/VST3.md). VST2 is not supported. |
+| Select forward / backward | Timeline toolbar, or `]` and `[` | `]` selects the selected clip and every clip that starts at or after it; `[` selects every clip that starts at or before it. Clips on locked tracks are left out. |
+| Magnetise clips | Magnet button on each track header | Moves the track's first clip to time zero and closes every gap, and keeps gaps closed on later edits. Linked audio and video keep their offset. |
+| English-first interface | Whole app | English is the source language for UI text; other locales translate from it. |
+
+If preview playback stutters, set **Preview quality → Smooth**. It plays lightweight copies of the media and leaves the originals untouched for export.
+
 ---
 
 ## Community Resources

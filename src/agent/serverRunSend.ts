@@ -118,7 +118,7 @@ async function prepareServerRunPayload(
       && choice.backend !== 'copilot'
       && choice.backend !== 'claude-code'
       && choice.backend !== 'antigravity')) {
-    environment.appendMessage({ role: 'error', text: '服务端运行仅支持已配置的 API / Codex / Copilot / Claude Code / Antigravity 模型。' });
+    environment.appendMessage({ role: 'error', text: 'Server runs require a configured API, Codex, Copilot, Claude Code, or Antigravity model.' });
     return null;
   }
   return buildPreparedServerRun({
@@ -369,7 +369,7 @@ async function confirmUncertainAdmission(
       if (!active.abort.signal.aborted) {
         surfaceAdmissionFailure(
           environment,
-          `服务端任务未能启动：${error instanceof Error ? error.message : String(error)}`,
+          `Could not start the server task: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
       settleUnacceptedFailure(environment, active, true);
@@ -450,7 +450,7 @@ export async function sendServerRun(
   if (!await acquireServerRunOwnership(environment.projectId, prepared.payload.runId)) {
     environment.appendMessage({
       role: 'error',
-      text: '服务端任务已由另一个页面接管，本页不会重复执行。',
+      text: 'Another page took over this server task. It will only run there.',
     });
     return;
   }

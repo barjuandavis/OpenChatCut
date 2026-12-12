@@ -51,7 +51,7 @@ async function serveR2Media(
     // Hydration talks to R2: its failures are upstream faults, never a client
     // stream abort, so they must reach the 502 branch and the error log.
     const message = error instanceof Error ? error.message : String(error);
-    logger.error(`[R2 回源] ${name}: ${message}`);
+    logger.error(`[R2 origin fetch] ${name}: ${message}`);
     if (!res.headersSent) {
       if (error instanceof UploadTooLargeError) sendError(res, 413, message);
       else sendError(res, 502, `R2 read failed: ${message}`);
@@ -62,7 +62,7 @@ async function serveR2Media(
     sendError(res, 404, `media not found: ${name}`);
     return;
   }
-  if (!resolved.cached) logger.info(`[R2 回源] ${name} (${resolved.bytes} bytes)`);
+  if (!resolved.cached) logger.info(`[R2 origin fetch] ${name} (${resolved.bytes} bytes)`);
   res.setHeader(MEDIA_AUTHORITY_HEADER, 'server');
   try {
     await serveDiskFile(req, res, resolved.file);
@@ -70,11 +70,11 @@ async function serveR2Media(
     if (isClientStreamAbort(error)) {
       // The requester tore the connection down mid-stream (seek, preview
       // scrub, cancelled read) — expected during ASR/preview, not a fault.
-      logger.info(`[R2 回源] ${name}: client aborted mid-download`);
+      logger.info(`[R2 origin fetch] ${name}: client aborted mid-download`);
       return;
     }
     const message = error instanceof Error ? error.message : String(error);
-    logger.error(`[R2 回源] ${name}: ${message}`);
+    logger.error(`[R2 origin fetch] ${name}: ${message}`);
     if (!res.headersSent) {
       if (error instanceof UploadTooLargeError) sendError(res, 413, message);
       else sendError(res, 502, `R2 read failed: ${message}`);

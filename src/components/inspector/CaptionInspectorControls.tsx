@@ -135,37 +135,37 @@ export function CaptionInspectorControls({ selection, onUpdate }: CaptionInspect
 
   return (
     <div className="cc-insp-groups" data-caption-inspector="true">
-      <div className="cc-insp-section">{t('文字')}</div>
+      <div className="cc-insp-section">{t('Text')}</div>
       <textarea className="cc-cap-input cc-cap-textarea" value={target.cue.text}
-        aria-label={t('字幕文字')}
+        aria-label={t('Caption text')}
         onChange={(event) => {
           const patch = captionPreviewTextPatch(captions, target, event.target.value);
           if (patch) onUpdate(patch);
         }} />
 
       <div className="cc-insp-section">
-        <span>{t('样式')}</span>
+        <span>{t('Styles')}</span>
         <button type="button" className="cc-insp-group-reset" disabled={styleResetDisabled}
-          onClick={() => onUpdate(captionPreviewStyleResetPatch(captions, target))}>{t('重置')}</button>
+          onClick={() => onUpdate(captionPreviewStyleResetPatch(captions, target))}>{t('Reset')}</button>
       </div>
       <label className="cc-insp-mg-field">
-        <span>{t('字体')}</span>
+        <span>{t('Fonts')}</span>
         <FontFamilyPicker className="cc-insp-select cc-caption-font-select" value={target.preset.fontFamily}
           onChange={(fontFamily) => patchStyle({ fontFamily })} />
       </label>
       <label className="cc-insp-mg-field">
-        <span>{t('字体样式')}</span>
+        <span>{t('Font style')}</span>
         <select
           className="cc-insp-select"
           value={target.preset.fontStyle ?? 'normal'}
           onChange={(e) => patchStyle({ fontStyle: e.target.value as 'normal' | 'italic' })}
         >
-          <option value="normal">{t('常规')}</option>
-          <option value="italic">{t('斜体')}</option>
+          <option value="normal">{t('Regular')}</option>
+          <option value="italic">{t('Italic')}</option>
         </select>
       </label>
       <RangeRow
-        label={t('字间距')}
+        label={t('Letter spacing')}
         value={Number(target.preset.letterSpacing ?? 0)}
         min={-2}
         max={24}
@@ -174,7 +174,7 @@ export function CaptionInspectorControls({ selection, onUpdate }: CaptionInspect
         onChange={(value) => patchStyle({ letterSpacing: value })}
       />
       <RangeRow
-        label={t('行高')}
+        label={t('Line height')}
         value={Number(target.preset.lineHeight ?? 1.25)}
         min={0.8}
         max={2.5}
@@ -182,55 +182,55 @@ export function CaptionInspectorControls({ selection, onUpdate }: CaptionInspect
         display={`${Number(target.preset.lineHeight ?? 1.25).toFixed(2)}×`}
         onChange={(value) => patchStyle({ lineHeight: value })}
       />
-      <RangeRow label={t('字号')} value={target.preset.fontSize} min={0.02} max={0.14} step={0.001}
+      <RangeRow label={t('Font Size')} value={target.preset.fontSize} min={0.02} max={0.14} step={0.001}
         display={`${Math.round(target.preset.fontSize * 1000) / 10}%`} onChange={(value) => patchStyle({ fontSize: value })} />
-      <RangeRow label={t('字重')} value={target.preset.fontWeight} min={100} max={900} step={100}
+      <RangeRow label={t('Weight@@font')} value={target.preset.fontWeight} min={100} max={900} step={100}
         display={String(target.preset.fontWeight)} onChange={(value) => patchStyle({ fontWeight: value })} />
-      <RangeRow label={t('文字描边')} value={target.preset.strokeWidth} min={0} max={16} step={0.5}
+      <RangeRow label={t('Text outline')} value={target.preset.strokeWidth} min={0} max={16} step={0.5}
         display={`${Math.round(target.preset.strokeWidth * 10) / 10}px`} onChange={(value) => patchStyle({ strokeWidth: value })} />
-      <RangeRow label={t('文描透明度')} value={strokeOpacity} min={0} max={1} step={0.01}
+      <RangeRow label={t('Outline opacity')} value={strokeOpacity} min={0} max={1} step={0.01}
         display={`${Math.round(strokeOpacity * 100)}%`} onChange={(value) => patchStyle({ strokeOpacity: value })} />
-      <RangeRow label={t('文字阴影')} value={textShadowSize} min={0} max={48} step={1}
+      <RangeRow label={t('Text shadow')} value={textShadowSize} min={0} max={48} step={1}
         display={`${Math.round(textShadowSize)}px`} onChange={(value) => patchStyle({ textShadowSize: value })} />
-      <RangeRow label={t('边框描边')} value={boxBorderWidth} min={0} max={16} step={0.5}
+      <RangeRow label={t('Border stroke')} value={boxBorderWidth} min={0} max={16} step={0.5}
         display={`${Math.round(boxBorderWidth * 10) / 10}px`} onChange={(value) => patchStyle({ boxBorderWidth: value })} />
-      <RangeRow label={t('边描透明度')} value={boxBorderOpacity} min={0} max={1} step={0.01}
+      <RangeRow label={t('Border opacity')} value={boxBorderOpacity} min={0} max={1} step={0.01}
         display={`${Math.round(boxBorderOpacity * 100)}%`} onChange={(value) => patchStyle({ boxBorderOpacity: value })} />
-      <RangeRow label={t('边框圆角')} value={boxBorderRadius} min={0} max={48} step={1}
+      <RangeRow label={t('Border radius')} value={boxBorderRadius} min={0} max={48} step={1}
         display={`${Math.round(boxBorderRadius)}px`} onChange={(value) => patchStyle({ boxBorderRadius: value })} />
-      <RangeRow label={t('边框阴影')} value={boxShadowSize} min={0} max={48} step={1}
+      <RangeRow label={t('Border shadow')} value={boxShadowSize} min={0} max={48} step={1}
         display={`${Math.round(boxShadowSize)}px`} onChange={(value) => patchStyle({ boxShadowSize: value })} />
       <div className="cc-insp-color-row cc-caption-color-row">
-        <CaptionColorInput label={t('文字颜色')} value={textColor} fallback="#ffffff"
+        <CaptionColorInput label={t('Text color')} value={textColor} fallback="#ffffff"
           onChange={(value) => patchStyle({ color: value, highlightColor: value })} />
-        <CaptionColorInput label={t('文字描边')} value={target.preset.strokeColor} fallback="#000000"
+        <CaptionColorInput label={t('Text outline')} value={target.preset.strokeColor} fallback="#000000"
           onChange={(value) => patchStyle({ strokeColor: value })} />
-        <CaptionColorInput label={t('文字阴影')} value={shadowColor(target.preset.textShadow)} fallback="#000000"
+        <CaptionColorInput label={t('Text shadow')} value={shadowColor(target.preset.textShadow)} fallback="#000000"
           onChange={(value) => patchStyle({ textShadow: withShadowColor(target.preset.textShadow, value) })} />
       </div>
       <div className="cc-insp-color-row cc-caption-color-row">
-        <CaptionColorInput label={t('边框颜色')} value={backgroundColor} fallback="#000000"
+        <CaptionColorInput label={t('Border color')} value={backgroundColor} fallback="#000000"
           onChange={(value) => patchStyle(target.preset.wholeLine ? { background: value } : { highlightBackground: value })} />
-        <CaptionColorInput label={t('边框描边')} value={boxBorderColor} fallback="#000000"
+        <CaptionColorInput label={t('Border stroke')} value={boxBorderColor} fallback="#000000"
           onChange={(value) => patchStyle({ boxBorderColor: value })} />
-        <CaptionColorInput label={t('边框阴影')} value={shadowColor(boxShadow || target.preset.textShadow)} fallback="#000000"
+        <CaptionColorInput label={t('Border shadow')} value={shadowColor(boxShadow || target.preset.textShadow)} fallback="#000000"
           onChange={(value) => patchStyle({ boxShadow: withShadowColor(boxShadow, value) })} />
       </div>
 
       <div className="cc-insp-section">
-        <span>{t('变换')}</span>
+        <span>{t('Transform')}</span>
         <button type="button" className="cc-insp-group-reset" disabled={transformResetDisabled}
-          onClick={() => onUpdate(captionPreviewLayoutResetPatch(captions, target))}>{t('重置')}</button>
+          onClick={() => onUpdate(captionPreviewLayoutResetPatch(captions, target))}>{t('Reset')}</button>
       </div>
-      <RangeRow label={t('缩放')} value={scale} min={0.25} max={4} step={0.01}
+      <RangeRow label={t('Zoom')} value={scale} min={0.25} max={4} step={0.01}
         display={`${Math.round(scale * 100)}%`} onChange={(value) => patchLayout({ scale: value })} />
-      <RangeRow label={t('水平')} value={x} min={-1} max={1} step={0.01}
+      <RangeRow label={t('Horizontal')} value={x} min={-1} max={1} step={0.01}
         display={`${Math.round(x * 100)}%`} onChange={(value) => patchLayout({ offsetXRatio: value })} />
-      <RangeRow label={t('垂直')} value={y} min={-1} max={1} step={0.01}
+      <RangeRow label={t('Vertical')} value={y} min={-1} max={1} step={0.01}
         display={`${Math.round(y * 100)}%`} onChange={(value) => patchLayout({ offsetYRatio: storedY(layout, value) })} />
-      <RangeRow label={t('旋转')} value={rotation} min={-180} max={180} step={1}
+      <RangeRow label={t('Rotation')} value={rotation} min={-180} max={180} step={1}
         display={`${Math.round(rotation)}°`} onChange={(value) => patchLayout({ rotation: value })} />
-      <RangeRow label={t('透明')} value={opacity} min={0} max={1} step={0.01}
+      <RangeRow label={t('Opacity@@short')} value={opacity} min={0} max={1} step={0.01}
         display={`${Math.round(opacity * 100)}%`} onChange={(value) => patchLayout({ opacity: value })} />
     </div>
   );

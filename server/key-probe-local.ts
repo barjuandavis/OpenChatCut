@@ -1,3 +1,4 @@
+import { localized } from './ui-locale.ts';
 import { ProxyAgent } from 'undici';
 import { environmentProxyUrl } from './outbound-proxy.ts';
 import { getKey } from './keystore.ts';
@@ -17,7 +18,7 @@ function proxyProbeUrl(overrides: Record<string, unknown>): string {
 export async function runDataDirProbe(overrides: Record<string, unknown>): Promise<ProbeResult> {
   const profile = runtimeProfile();
   if (process.env[DATA_DIR_ENV]?.trim()) {
-    return { ok: false, message: `目录由 ${DATA_DIR_ENV} 固定，无法在设置中修改` };
+    return { ok: false, message: localized({ en: `The directory is set by ${DATA_DIR_ENV}. You cannot change it in Settings.`, zh: `目录由 ${DATA_DIR_ENV} 固定，无法在设置中修改` }) };
   }
   const raw = Object.hasOwn(overrides, DATA_DIR_ENV)
     ? String(overrides[DATA_DIR_ENV] ?? '')
@@ -26,19 +27,19 @@ export async function runDataDirProbe(overrides: Record<string, unknown>): Promi
   const body = await checkDataDir(raw, defaultRootDir(profile));
   const latencyMs = Date.now() - started;
   return body.ok
-    ? { ok: true, latencyMs, message: body.note ?? '目录可写' }
-    : { ok: false, latencyMs, message: body.error ?? '目录检查失败' };
+    ? { ok: true, latencyMs, message: body.note ?? localized({ en: 'Directory is writable', zh: '目录可写' }) }
+    : { ok: false, latencyMs, message: body.error ?? localized({ en: 'Directory check failed', zh: '目录检查失败' }) };
 }
 
 /** Test the saved proxy or the unsaved value currently shown in the settings field. */
 export async function runProxyProbe(overrides: Record<string, unknown>): Promise<ProbeResult> {
   const proxyUrl = proxyProbeUrl(overrides);
-  if (!proxyUrl) return { ok: false, message: '尚未填写代理地址，且未检测到系统代理环境变量' };
+  if (!proxyUrl) return { ok: false, message: localized({ en: 'No proxy address entered or detected in the system environment', zh: '尚未填写代理地址，且未检测到系统代理环境变量' }) };
   let dispatcher: ProxyAgent;
   try {
     dispatcher = new ProxyAgent(proxyUrl);
   } catch {
-    return { ok: false, message: '代理地址格式无效，请填写 http://host:port 或 https://host:port' };
+    return { ok: false, message: localized({ en: 'Invalid proxy address. Enter http://host:port or https://host:port', zh: '代理地址格式无效，请填写 http://host:port 或 https://host:port' }) };
   }
   const started = Date.now();
   try {
@@ -46,8 +47,8 @@ export async function runProxyProbe(overrides: Record<string, unknown>): Promise
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS), dispatcher,
     } as RequestInit);
     const latencyMs = Date.now() - started;
-    if (!response.ok) return { ok: false, status: response.status, latencyMs, message: `代理已连接，但外网探测返回 HTTP ${response.status}` };
-    return { ok: true, status: response.status, latencyMs, message: `代理连接成功 · 外网可达 · ${latencyMs}ms` };
+    if (!response.ok) return { ok: false, status: response.status, latencyMs, message: localized({ en: `Proxy connected, but the internet check returned HTTP ${response.status}`, zh: `代理已连接，但外网探测返回 HTTP ${response.status}` }) };
+    return { ok: true, status: response.status, latencyMs, message: localized({ en: `Proxy connected · Internet reachable · ${latencyMs}ms`, zh: `代理连接成功 · 外网可达 · ${latencyMs}ms` }) };
   } catch (error) {
     return { ok: false, latencyMs: Date.now() - started, message: proxyNetworkMessage(error) };
   } finally {
@@ -56,6 +57,6 @@ export async function runProxyProbe(overrides: Record<string, unknown>): Promise
 }
 
 function proxyNetworkMessage(error: unknown): string {
-  const message = networkMessage(error).replace(/，不代表 Key 错误$/, '');
-  return `代理连接失败 · ${message}`;
+  const message = networkMessage(error, false);
+  return localized({ en: `Proxy connection failed · ${message}`, zh: `代理连接失败 · ${message}` });
 }

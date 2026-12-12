@@ -109,7 +109,7 @@ const frozenPrompt = reconcileServerTool(base({
 }));
 assert.match(
   frozenPrompt.reason ?? '',
-  /无法确认对 .+ 的编辑是否已生效，已暂停后续写入/,
+  /Could not verify edits to .+\. Further writes are paused/,
   'the freeze message states which operation is unresolved and that writes are paused',
 );
 
@@ -144,7 +144,7 @@ assert.equal(
   'outcome-unknown',
   'even a matching revision cannot supply the missing result; the run stays blocked',
 );
-assert.match(landedVerified.reason ?? '', /没有收到结果/);
+assert.match(landedVerified.reason ?? '', /received no result/);
 
 const landedWithoutRevision = reconcileServerTool(base({
   durable: { toolCallId: 'call-1', argsDigest: 'digest-1', state: 'claimed' },
@@ -156,7 +156,7 @@ const landedWithoutRevision = reconcileServerTool(base({
 assert.equal(landedWithoutRevision.verdict, 'outcome-unknown');
 assert.match(
   landedWithoutRevision.reason ?? '',
-  /没有可核对的项目版本/,
+  /no project version/,
   'an unversioned landing marker is reported as unverifiable, not trusted',
 );
 
@@ -171,7 +171,7 @@ const projectMovedAfterLanding = reconcileServerTool(base({
 assert.equal(projectMovedAfterLanding.verdict, 'outcome-unknown');
 assert.match(
   projectMovedAfterLanding.reason ?? '',
-  /落地后工程又被修改过/,
+  /project changed after/,
   'a project edited after the landing cannot be assumed to still contain it',
 );
 

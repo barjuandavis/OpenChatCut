@@ -5,12 +5,12 @@ const exportHistory = await readFile(new URL('./ExportHistory.tsx', import.meta.
 
 assert.match(
   exportHistory,
-  /<TopBarIconButton[\s\S]*?icon="download"[\s\S]*?label=\{t\('导出历史'\)\}/,
+  /<TopBarIconButton[\s\S]*?icon="download"[\s\S]*?label=\{t\('Export History'\)\}/,
   '导出历史按钮应复用顶部栏图标按钮',
 );
 assert.doesNotMatch(
   exportHistory,
-  /<button title=\{t\('导出历史'\)\}/,
+  /<button title=\{t\('Export History'\)\}/,
   '导出历史按钮不应使用样式不可控的原生 title',
 );
 

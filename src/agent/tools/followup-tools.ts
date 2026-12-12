@@ -72,7 +72,7 @@ function isOtherOption(option: NormalizedOption): boolean {
   const value = option.value.toLowerCase();
   const display = option.display.toLowerCase();
   return value === '__other__' || value === 'other' || value === 'custom'
-    || display.startsWith('其他') || display.startsWith('other');
+    || display.startsWith('Other') || display.startsWith('other');
 }
 
 function attrs(values: Record<string, string | boolean | undefined>): string {

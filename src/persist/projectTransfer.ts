@@ -116,6 +116,8 @@ export function collectUploadSrcs(doc: ProjectDoc): string[] {
       push((item as { src?: unknown }).src);
       // The apply path of isolate_voice directly links the /media/uploads path to denoisedSrc without creating assets.
       // If you miss it, the separated audio track being played will be deleted as an orphan.
+      push((item as { normalizedAudioSrc?: unknown }).normalizedAudioSrc);
+      push((item as { processedAudioSrc?: unknown }).processedAudioSrc);
       push((item as { denoisedSrc?: unknown }).denoisedSrc);
     }
   }
@@ -196,19 +198,19 @@ export function parseProjectEnvelope(
   try {
     raw = JSON.parse(text);
   } catch {
-    return { error: '不是合法的 JSON 文件' };
+    return { error: 'Invalid JSON file' };
   }
-  if (!raw || typeof raw !== 'object') return { error: '文件内容不是对象' };
+  if (!raw || typeof raw !== 'object') return { error: 'File contents must be an object' };
   const r = raw as Record<string, unknown>;
   if (r.format !== PROJECT_EXPORT_FORMAT) {
-    return { error: `格式不识别(需要 ${PROJECT_EXPORT_FORMAT})` };
+    return { error: `Unknown format (expected ${PROJECT_EXPORT_FORMAT})` };
   }
-  if (typeof r.name !== 'string' || !r.name.trim()) return { error: '缺工程名' };
+  if (typeof r.name !== 'string' || !r.name.trim()) return { error: 'Missing project name' };
   const migratedDoc = migrateProjectDoc(r.doc, migrationOptions);
-  if (!migratedDoc) return { error: '工程数据(doc)校验不通过' };
+  if (!migratedDoc) return { error: 'Invalid project data (doc)' };
   const doc = sanitizePortableProjectDoc(migratedDoc);
-  if (!Array.isArray(r.media)) return { error: '工程包缺媒体清单' };
-  if (!r.media.every(isMediaEntry)) return { error: '工程包媒体条目校验不通过' };
+  if (!Array.isArray(r.media)) return { error: 'Missing media manifest in project package' };
+  if (!r.media.every(isMediaEntry)) return { error: 'Invalid media entry in project package' };
   const media = r.media;
   const chat = isPersistedChat(r.chat) ? sanitizePortableChat(r.chat) : undefined;
   const creativeMode = typeof r.creativeMode === 'string' && r.creativeMode ? r.creativeMode : undefined;
@@ -237,7 +239,7 @@ export interface ProjectExportResult {
 
 export async function buildProjectExport(id: string, name: string): Promise<ProjectExportResult> {
   const doc = await loadProject(id);
-  if (!doc) throw new Error('工程不存在或已损坏');
+  if (!doc) throw new Error('Project is missing or damaged');
   const exportDoc = sanitizePortableProjectDoc(doc);
   const loadedChat = await loadChat(id);
   const chat = loadedChat ? sanitizePortableChat(loadedChat) : undefined;
@@ -349,9 +351,9 @@ async function stageLegacyEnvelope(envelope: ProjectEnvelope): Promise<StagedPro
   let mediaRestored = 0;
   try {
     for (const entry of envelope.media) {
-      if (replacements.has(entry.src)) throw new Error(`工程包媒体 src 重复: ${entry.src}`);
+      if (replacements.has(entry.src)) throw new Error(`Duplicate media source in project package: ${entry.src}`);
       const bytes = base64ToBytes(entry.dataBase64);
-      if (bytes.byteLength !== entry.bytes) throw new Error(`工程包媒体大小不匹配: ${entry.name}`);
+      if (bytes.byteLength !== entry.bytes) throw new Error(`Media size mismatch: ${entry.name}`);
       const blob = new Blob([arrayBufferBlobPart(bytes)], { type: entry.mime });
       const staged = await stageMediaBlobImport(namespace, entry.src, blob, {
         name: entry.name,
@@ -362,7 +364,7 @@ async function stageLegacyEnvelope(envelope: ProjectEnvelope): Promise<StagedPro
       });
       const sameTarget = stagedByTarget.get(staged.src);
       if (sameTarget && sameTarget.sha256 !== staged.sha256) {
-        throw new Error(`工程包媒体安全名称冲突: ${staged.src}`);
+        throw new Error(`Conflicting media filenames after sanitization: ${staged.src}`);
       }
       if (!sameTarget) {
         stagedByTarget.set(staged.src, staged);
@@ -385,7 +387,7 @@ async function stageLegacyEnvelope(envelope: ProjectEnvelope): Promise<StagedPro
     try {
       await discardMediaBlobImport(namespace);
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], '工程包解析失败，临时媒体清理也失败');
+      throw new AggregateError([error, cleanupError], 'Project package parsing and temporary media cleanup both failed');
     }
     throw error;
   }
@@ -395,14 +397,14 @@ function streamManifest(
   value: unknown,
   migrationOptions?: ProjectMigrationOptions,
 ): ProjectStreamManifest {
-  if (!value || typeof value !== 'object') throw new Error('工程包 manifest 不是对象');
+  if (!value || typeof value !== 'object') throw new Error('Project package manifest must be an object');
   const manifest = value as Partial<ProjectStreamManifest>;
   if (manifest.format !== PROJECT_STREAM_FORMAT || manifest.type !== 'manifest') {
-    throw new Error(`格式不识别(需要 ${PROJECT_STREAM_FORMAT})`);
+    throw new Error(`Unknown format (expected ${PROJECT_STREAM_FORMAT})`);
   }
-  if (typeof manifest.name !== 'string' || !manifest.name.trim()) throw new Error('缺工程名');
+  if (typeof manifest.name !== 'string' || !manifest.name.trim()) throw new Error('Missing project name');
   const migratedDoc = migrateProjectDoc(manifest.doc, migrationOptions);
-  if (!migratedDoc) throw new Error('工程数据(doc)校验不通过');
+  if (!migratedDoc) throw new Error('Invalid project data (doc)');
   const doc = sanitizePortableProjectDoc(migratedDoc);
   const proposal = portableProposalRecord(manifest.proposal);
   return {
@@ -441,7 +443,7 @@ export async function applyProjectImport(
   options: ProjectImportOptions = {},
 ): Promise<ProjectImportResult> {
   const migratedDoc = migrateProjectDoc(envelope.doc, options.migrationOptions);
-  if (!migratedDoc) throw new Error('工程数据(doc)校验不通过');
+  if (!migratedDoc) throw new Error('Invalid project data (doc)');
   const staged = await stageLegacyEnvelope({
     ...envelope,
     doc: sanitizePortableProjectDoc(migratedDoc),
@@ -456,7 +458,7 @@ async function publishStreamProjectImport(
   options: ProjectImportOptions,
 ): Promise<ProjectImportResult> {
   const mediaImport = staged.mediaImport;
-  if (!mediaImport) throw new Error('工程包媒体临时清单缺失');
+  if (!mediaImport) throw new Error('Missing temporary media manifest');
   const mediaPublication = await publishMediaBlobImport(mediaImport.namespace, mediaImport.entries);
   let meta: ProjectMeta;
   try {
@@ -465,7 +467,7 @@ async function publishStreamProjectImport(
     try {
       await rollbackMediaBlobImport(mediaPublication);
     } catch (rollbackError) {
-      throw new AggregateError([error, rollbackError], '工程发布失败，媒体回滚或临时清理也失败');
+      throw new AggregateError([error, rollbackError], 'Project publication failed and media rollback or temporary cleanup also failed');
     }
     throw error;
   }

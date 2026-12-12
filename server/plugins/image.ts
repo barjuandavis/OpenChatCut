@@ -430,7 +430,7 @@ export function imageGenerationPlugin(options: ImagePluginOptions): Plugin {
               prompt, count, aspectRatio, imageSize, referencePaths,
             });
           } else if (model === 'image-01') {
-            if (!options.minimaxApiKey) throw new Error('MiniMax is not configured. Set MINIMAX_API_KEY in .env.local or 设置面板.');
+            if (!options.minimaxApiKey) throw new Error('MiniMax is not configured. Set MINIMAX_API_KEY in .env.local or Settings.');
             // aspect_ratio is passed straight through; imageSize/quality do not apply to MiniMax.
             // Actual MiniMax model id comes from settings (image-01 / image-01-live).
             images = await callMinimaxProvider(options.minimaxBaseUrl, options.minimaxApiKey, options.minimaxModel, {
@@ -452,7 +452,7 @@ export function imageGenerationPlugin(options: ImagePluginOptions): Plugin {
               prompt, count, aspectRatio, imageSize,
             });
           } else if (model === 'agnes-image') {
-            if (!options.agnesApiKey) throw new Error('Agnes is not configured. Set AGNES_IMAGE_API_KEY in .env.local or 设置面板.');
+            if (!options.agnesApiKey) throw new Error('Agnes is not configured. Set AGNES_IMAGE_API_KEY in .env.local or Settings.');
             images = await callAgnesImageProvider(options.agnesBaseUrl, options.agnesApiKey, options.agnesImageModel, {
               prompt, count, size: imageSize, ratio: aspectRatio, referencePaths,
             });

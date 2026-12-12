@@ -24,8 +24,8 @@ function ChoiceRetirement({ model }: { readonly model: string }) {
   return (
     <small style={{ display: 'block', color: theme.danger, fontSize: 10, lineHeight: 1.4 }}>
       {isRetiredModel(model)
-        ? t('该模型已于 {date} 停用', { date: retirement.retiredAt })
-        : t('该模型将于 {date} 停用', { date: retirement.retiredAt })}
+        ? t('This model was shut down on {date}', { date: retirement.retiredAt })
+        : t('This model will be shut down on {date}', { date: retirement.retiredAt })}
     </small>
   );
 }
@@ -62,7 +62,7 @@ export function CodexReasoningPicker({ model, override, onChange }: {
   const effort = codexReasoningOverrideFor(model, override);
   return (
     <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 8px', fontSize: 11.5, color: theme.text }}>
-      <span>{t('推理强度')}</span>
+      <span>{t('Reasoning effort')}</span>
       <select
         value={effort === undefined ? '' : effort === null ? 'default' : `effort:${effort}`}
         onChange={(event) => {
@@ -71,8 +71,8 @@ export function CodexReasoningPicker({ model, override, onChange }: {
         }}
         style={{ minWidth: 0, maxWidth: '70%', background: theme.panel, color: theme.text, border: `1px solid ${theme.border}`, borderRadius: 4, padding: '3px 5px', font: 'inherit' }}
       >
-        <option value="">{t('沿用设置（{name}）', { name: model.reasoningEffort || t('模型默认') })}</option>
-        <option value="default">{t('模型默认')}</option>
+        <option value="">{t('Use setting ({name})', { name: model.reasoningEffort || t('Model default') })}</option>
+        <option value="default">{t('Model default')}</option>
         {model.codexReasoningEfforts.map((value) => <option key={value} value={`effort:${value}`}>{value}</option>)}
       </select>
     </label>
@@ -95,9 +95,9 @@ export function ComposerModelPicker({
     choice.id === view.modelState.activeId || !isRetiredModel(choice.model)
   ));
   return (
-    <ComposerPopover width={278} anchor={anchor} onClose={onClose} role="dialog" ariaLabel={t('本条对话使用的模型')}>
+    <ComposerPopover width={278} anchor={anchor} onClose={onClose} role="dialog" ariaLabel={t('Model used for this chat')}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 10.5, color: theme.textDim, padding: '4px 8px 6px' }}>
-        <span>{t('本条对话使用的模型')}</span>
+        <span>{t('Model used for this chat')}</span>
         <span title={view.contextTitle} style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{view.contextLabel}</span>
       </div>
       <CodexReasoningPicker
@@ -107,7 +107,7 @@ export function ComposerModelPicker({
       />
       {view.modelState.choices.length === 0 && (
         <div style={{ padding: '7px 9px 9px', color: theme.textDim, fontSize: 11.5, lineHeight: 1.5 }}>
-          {view.modelState.loaded ? t('请先在设置中配置一个模型厂商。') : t('正在读取模型配置…')}
+          {view.modelState.loaded ? t('Configure at least one model provider in Settings first.') : t('Loading model configuration…')}
         </div>
       )}
       {choices.map((choice) => {

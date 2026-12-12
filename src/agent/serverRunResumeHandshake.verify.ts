@@ -100,7 +100,7 @@ assert.deepEqual(
 const tooOld = serverRunResumeCursor(withBaseline, 10);
 assert.equal(tooOld.adoptedBaseline, true);
 assert.equal(tooOld.cursor, 60, 'an unreplayable cursor resumes at the baseline watermark');
-assert.match(tooOld.reason ?? '', /超出可恢复窗口/);
+assert.match(tooOld.reason ?? '', /Events expired/);
 
 const aheadOfServer = serverRunResumeCursor(withBaseline, 99);
 assert.equal(aheadOfServer.adoptedBaseline, true);
@@ -109,7 +109,7 @@ assert.equal(
   60,
   'a cursor claiming events the server never wrote must not skip real work',
 );
-assert.match(aheadOfServer.reason ?? '', /超过了服务端水位/);
+assert.match(aheadOfServer.reason ?? '', /ahead of the server/);
 
 const boundary = serverRunResumeCursor(withBaseline, 39);
 assert.equal(

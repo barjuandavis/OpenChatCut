@@ -1,3 +1,4 @@
+import { localized } from './ui-locale.ts';
 // User-chosen storage root ("games-style save folder"): projects, versions and
 // media live where the user asks, so removing or reinstalling the app never
 // touches their work.
@@ -61,7 +62,7 @@ export function readDataDirPointerRecord(home: string = homedir()): { dataDir: s
         if ((missing as NodeJS.ErrnoException).code === 'ENOENT') return null;
       }
     }
-    throw new StorageError('STORAGE_POINTER_UNREADABLE', '无法读取工程位置指针，请保留原目录并检查 data-dir.json。', { cause: error });
+    throw new StorageError('STORAGE_POINTER_UNREADABLE', localized({ en: 'Could not read the project location pointer. Keep the original directory and check data-dir.json.', zh: '无法读取工程位置指针，请保留原目录并检查 data-dir.json。' }), { cause: error });
   }
   try {
     const parsed = JSON.parse(text);
@@ -73,7 +74,7 @@ export function readDataDirPointerRecord(home: string = homedir()): { dataDir: s
     return { dataDir: parsed.dataDir === null ? null : expandDataDir(parsed.dataDir, home),
       ...(parsed.relocationId === undefined ? {} : { relocationId: parsed.relocationId }) };
   } catch (error) {
-    throw new StorageError('STORAGE_POINTER_INVALID', '工程位置指针损坏，已停止加载以免打开旧工程库。请保留原目录并检查 data-dir.json。', { cause: error });
+    throw new StorageError('STORAGE_POINTER_INVALID', localized({ en: 'The project location pointer is corrupt. Loading stopped to avoid opening an outdated library. Keep the original directory and check data-dir.json.', zh: '工程位置指针损坏，已停止加载以免打开旧工程库。请保留原目录并检查 data-dir.json。' }), { cause: error });
   }
 }
 
@@ -99,17 +100,17 @@ export interface DataDirProbe { ok: boolean; note?: string; error?: string; }
 
 /** Writability probe for the settings "test" action and for save-time validation. */
 export async function checkDataDir(raw: string, currentDir: string): Promise<DataDirProbe> {
-  if (!raw.trim()) return { ok: true, note: `未设置 · 使用默认目录 ${currentDir}` };
+  if (!raw.trim()) return { ok: true, note: localized({ en: `Unset · Using default directory ${currentDir}`, zh: `未设置 · 使用默认目录 ${currentDir}` }) };
   const dir = expandDataDir(raw);
-  if (!dir) return { ok: false, error: '必须是绝对路径（可用 ~/ 开头）' };
+  if (!dir) return { ok: false, error: localized({ en: 'Enter an absolute path (you can start with ~/)', zh: '必须是绝对路径（可用 ~/ 开头）' }) };
   try {
     await mkdir(dir, { recursive: true });
     const probe = join(dir, `.cc-data-probe-${process.pid}`);
     await writeFile(probe, 'ok');
     await unlink(probe);
-    return { ok: true, note: `目录可写 · ${dir}` };
+    return { ok: true, note: localized({ en: `Directory is writable · ${dir}`, zh: `目录可写 · ${dir}` }) };
   } catch (err) {
-    return { ok: false, error: `目录不可写 · ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, error: localized({ en: `Directory is not writable · ${err instanceof Error ? err.message : String(err)}`, zh: `目录不可写 · ${err instanceof Error ? err.message : String(err)}` }) };
   }
 }
 

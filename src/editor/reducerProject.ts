@@ -12,7 +12,8 @@ import { introducesTrackOverlap } from './trackCollision';
 import { newTranscriptGeneration } from '../transcript/identity';
 import type { AnyAction, ProjectAction } from './reducerActions';
 import { isRelinkableMediaKind, relinkTiming, type RelinkableTimelineItem } from './reducerTimelineHelpers';
-import { reduce } from './reducerTimeline';
+import { reduceStep, settleMagnets } from './reducerTimeline';
+import { magnetiseTracks } from './reducerTrackActions';
 import { recountAssetDuration, recountDuration, withProjectFrameRate } from './timelineFrameRate';
 
 // ── project reducer (routes per-timeline actions to the active timeline) ───
@@ -26,9 +27,20 @@ const stamp = (next: TimelineState, id: string, name: string, order: number): Ti
   return { ...persisted, id, name, order };
 };
 
-export function projectReduce(p: ProjectDoc, a: AnyAction): ProjectDoc {
+export const projectReduce = (p: ProjectDoc, a: AnyAction): ProjectDoc => projectReduceStep(p, a, true);
+
+function projectReduceStep(p: ProjectDoc, a: AnyAction, magnetise: boolean): ProjectDoc {
   if (a.type === 'batch') {
-    return a.actions.reduce((doc, action) => projectReduce(doc, action), p);
+    const doc = a.actions.reduce((next, action) => projectReduceStep(next, action, false), p);
+    if (!magnetise || doc === p) return doc;
+    const timelines: Timeline[] = [];
+    for (const timeline of doc.timelines) {
+      const before = p.timelines.find((candidate) => candidate.id === timeline.id);
+      const settled = before && before !== timeline ? settleMagnets(before, timeline) : timeline;
+      if (!settled) return p; // unpackable: reject the whole batch
+      timelines.push(settled);
+    }
+    return timelines.every((timeline, index) => timeline === doc.timelines[index]) ? doc : { ...doc, timelines };
   }
   if (a.type === 'addAsset') {
     if (p.assets.some((asset) => asset.id === a.asset.id)) return p;
@@ -201,6 +213,8 @@ export function projectReduce(p: ProjectDoc, a: AnyAction): ProjectDoc {
           const timing = relinkTiming(item, durationInFrames, replacementKind);
           if (!timing) return item;
           const {
+            normalizedAudioSrc: _normalizedAudioSrc,
+            processedAudioSrc: _processedAudioSrc,
             denoisedSrc: _staleDenoisedSrc,
             denoiseStrength: _staleDenoiseStrength,
             sourceTimecode: _staleSourceTimecode,
@@ -224,12 +238,13 @@ export function projectReduce(p: ProjectDoc, a: AnyAction): ProjectDoc {
           });
         };
         const timelines = p.timelines.map((timeline) => {
-          const relinked = mapTimelineAssetItems(
+          const relinked = magnetiseTracks(mapTimelineAssetItems(
             timeline,
             asset,
             p.assets,
             (item) => usesRelinkedAsset(item) ? relinkTimelineItem(item) : item,
-          );
+          ));
+          if (!relinked) return null;
           const itemsChanged = relinked.items.some((item, index) => item !== timeline.items[index]);
           if (!itemsChanged || !relinked.transitions?.length) return relinked;
           return {
@@ -237,6 +252,7 @@ export function projectReduce(p: ProjectDoc, a: AnyAction): ProjectDoc {
             transitions: reconcileTransitions(relinked.items, relinked.transitions),
           };
         });
+        if (!timelines.every((timeline) => timeline !== null)) return p;
         if (timelines.some((timeline, index) => introducesTrackOverlap(p.timelines[index]!, timeline))) return p;
         return {
           ...p,
@@ -249,10 +265,12 @@ export function projectReduce(p: ProjectDoc, a: AnyAction): ProjectDoc {
       case 'pool.removeAsset': {
         const asset = p.assets.find((item) => item.id === a.id);
         if (!asset) return p;
+        const timelines = p.timelines.map((timeline) => magnetiseTracks(removeAssetFromTimeline(timeline, asset, p.assets)));
+        if (!timelines.every((timeline) => timeline !== null)) return p;
         return {
           ...p,
           assets: p.assets.filter((item) => item.id !== a.id),
-          timelines: p.timelines.map((timeline) => removeAssetFromTimeline(timeline, asset, p.assets)),
+          timelines,
         };
       }
       // Design style represents the project's brand.
@@ -269,7 +287,7 @@ export function projectReduce(p: ProjectDoc, a: AnyAction): ProjectDoc {
   if (!active) return p;
   // Hang up the asset table (the stamp will be removed again): When cropping, you need to know how much source asset is left.
   const withAssets = { ...active, assets: p.assets };
-  const next = reduce(withAssets, a);
+  const next = reduceStep(withAssets, a, magnetise);
   if (next === withAssets) return p;
   const stamped = stamp(next, active.id, active.name, active.order);
   const candidate = { ...p, timelines: p.timelines.map((t) => (t.id === active.id ? stamped : t)) };

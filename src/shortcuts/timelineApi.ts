@@ -15,6 +15,7 @@ export interface TimelineShortcutApi {
   splitAtPlayhead: () => void;
   nudgeSelected: (deltaFrames: number) => void;
   trimSelectedToPlayhead: (side: 'start' | 'end') => void;
+  selectDirection: (direction: 'backward' | 'forward') => void;
   selectAfterPlayhead: () => void;
   selectUnderPlayhead: () => void;
   gotoEdit: (dir: 1 | -1) => void;

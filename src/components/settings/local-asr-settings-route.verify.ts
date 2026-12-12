@@ -29,7 +29,7 @@ for (const page of pages) {
 }
 
 assert.doesNotMatch(localAsrPage.note ?? '', /见下方列表/, 'the note must not promise a list the page lacks');
-assert.match(localAsrPage.note ?? '', /本地模型 → 本地转写/, 'the note names the page with the buttons');
+assert.match(localAsrPage.note ?? '', /Local models → Local transcription/, 'the note names the page with the buttons');
 
 // Buttons that dispatch a global action keep doing so.
 let dispatched = 0;

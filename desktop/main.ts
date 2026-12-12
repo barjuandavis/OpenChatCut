@@ -1,4 +1,5 @@
 import './chdir-first.ts';
+import { createVst3Host } from './vst3.ts';
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -149,6 +150,9 @@ function installDesktopPageGuards(win: BrowserWindow, trustedOrigin: string): vo
 }
 
 function registerDesktopHandlers(trustedOrigin: string): void {
+  const vst3 = createVst3Host(app.isPackaged ? join(process.resourcesPath, 'vst3.py') : fileURLToPath(new URL('../desktop/vst3.py', import.meta.url)));
+  ipcMain.handle('openchatcut:vst3-list', trustedDesktopHandler(trustedOrigin, () => vst3.list()));
+  ipcMain.handle('openchatcut:vst3-process', trustedDesktopHandler(trustedOrigin, (_event, id, wav, parameters) => vst3.processEffect(id, wav, parameters)));
   ipcMain.handle('openchatcut:select-directory', trustedDesktopHandler(trustedOrigin, async (event, requestedPath: unknown) => {
     const parent = BrowserWindow.fromWebContents(event.sender);
     const requested = typeof requestedPath === 'string' && isAbsolute(requestedPath)

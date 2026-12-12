@@ -5,11 +5,13 @@
 //
 // Body: { src: '/media/uploads/…', strength?: 0..100 }
 // strength maps to afftdn nr (noise reduction dB): 0 → light, 100 → aggressive.
+import { voiceIsolationMix } from '../../src/audio/voiceMix.ts';
 import type { Plugin } from 'vite';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { constants, existsSync } from 'node:fs';
-import { copyFile, stat, unlink } from 'node:fs/promises';
+import { copyFile, readFile, stat, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { ffmpegBin } from '../media-binaries.ts';
 import { isSafeUploadName, resolveUploadFile, uploadDir } from '../media-dir.ts';
@@ -82,7 +84,7 @@ export function voiceIsolationArtifactName(
   return `${identity.join('.')}.m4a`;
 }
 
-function runFfmpeg(args: string[], timeoutMs: number): Promise<void> {
+function runFfmpeg(args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawnMediaProcess(ffmpegBin(), [...ffmpegThreadArgs(), ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
@@ -100,7 +102,7 @@ function runFfmpeg(args: string[], timeoutMs: number): Promise<void> {
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve();
+      if (code === 0) resolve(stderr);
       else reject(new Error(`ffmpeg exit ${code}: ${stderr.slice(-500)}`));
     });
   });
@@ -167,10 +169,109 @@ async function isolateToFile(
   throw lastErr ?? new Error('isolate-voice failed');
 }
 
+// Keep the full source clock so trims, splits and transcript jumps use the same
+// offsets as the picture. Measure only the current clip window after compression.
+export async function normalizeAudioFile(
+  input: string, output: string, start: number, end: number, wet?: string, strength?: number,
+  ranges: [number, number][] = [[start, end]],
+): Promise<void> {
+  const mix = voiceIsolationMix(strength);
+  const inputs = ['-hide_banner', '-nostats', '-i', input];
+  if (wet) inputs.push('-i', wet);
+  const source = wet
+    ? `[0:a:0][1:a:0]amix=inputs=2:duration=first:normalize=0:weights='${mix.dry} ${mix.wet}',`
+    : '[0:a:0]';
+  const chain = source + 'acompressor=threshold=0.125:ratio=3:attack=10:release=150:link=maximum';
+  // Bound filter graph size for Windows command lines. Each batch measures
+  // the same compressed source, with sample-accurate cuts before peak analysis.
+  let peak = -Infinity;
+  for (let offset = 0; offset < ranges.length; offset += 100) {
+    const batch = ranges.slice(offset, offset + 100);
+    const cuts = batch.map(([from, to]) => `atrim=start=${from}:end=${to}`);
+    const selection = cuts.length === 1 ? cuts[0] : [
+      `asplit=${cuts.length}` + cuts.map((_, i) => `[s${i}]`).join(''),
+      ...cuts.map((cut, i) => `[s${i}]${cut},asetpts=PTS-STARTPTS[c${i}]`),
+      cuts.map((_, i) => `[c${i}]`).join('') + `concat=n=${cuts.length}:v=0:a=1`,
+    ].join(';');
+    const log = await runFfmpeg([...inputs, '-filter_complex',
+      `${chain},${selection},astats=measure_perchannel=none:measure_overall=Peak_level[out]`,
+      '-map', '[out]', '-f', 'null', '-'], FFMPEG_TIMEOUT_MS);
+    const level = log.match(/Peak level dB: (-?inf|-?[\d.]+)/)?.[1];
+    if (!level || level === 'inf') throw new Error('No audio samples in clip');
+    if (level !== '-inf') peak = Math.max(peak, Number(level));
+  }
+  const gain = peak === -Infinity ? 0 : -1 - peak;
+  await runFfmpeg([...inputs, '-filter_complex', `${chain},volume=${gain}dB:precision=double[out]`,
+    '-map', '[out]', '-c:a', 'pcm_s24le', '-rf64', 'auto', '-n', output], FFMPEG_TIMEOUT_MS);
+}
+
+// Decode the original media with the same FFmpeg as export. This also works
+// for video containers that Chromium cannot decode via decodeAudioData.
+export async function vst3InputWav(input: string): Promise<Buffer> {
+  const output = join(tmpdir(), `occ-vst3-${randomUUID()}.wav`);
+  const limit = 128 * 1024 * 1024;
+  try {
+    await runFfmpeg(['-nostdin', '-loglevel', 'error', '-i', input, '-map', '0:a:0',
+      '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-fs', String(limit + 1), '-n', output], FFMPEG_TIMEOUT_MS);
+    if ((await stat(output)).size > limit) throw new RangeError('Decoded audio exceeds the 128 MiB VST3 limit.');
+    return await readFile(output);
+  } finally {
+    await unlink(output).catch(() => {});
+  }
+}
+
+async function vst3Input(req: IncomingMessage, res: ServerResponse) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST' });
+  try {
+    const { src } = await readJson(req) as { src: string };
+    const file = uploadNameFromSrc(src);
+    const input = file && resolveUploadFile(file);
+    if (!input) return sendJson(res, 400, { error: 'Select imported media with audio.' });
+    const wav = await vst3InputWav(input);
+    res.setHeader('Content-Type', 'audio/wav');
+    res.end(wav);
+  } catch (error) {
+    sendJson(res, 422, { error: error instanceof RangeError ? error.message : 'Could not decode the audio track.' });
+  }
+}
+
+async function normalizeAudio(req: IncomingMessage, res: ServerResponse) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST' });
+  const name = `normalized-${randomUUID()}.wav`;
+  const output = join(uploadDir(), name);
+  try {
+    const body = await readJson(req, 128 * 1024) as Record<string, unknown>;
+    const resolve = (src: unknown) => {
+      const file = uploadNameFromSrc(String(src));
+      return file && resolveUploadFile(file);
+    };
+    const input = resolve(body.src);
+    const wet = body.wet ? resolve(body.wet) : undefined;
+    const start = Number(body.start);
+    const end = Number(body.end);
+    const ranges = body.ranges;
+    if (ranges !== undefined && (!Array.isArray(ranges) || !ranges.length || ranges.some((pair) =>
+      !Array.isArray(pair) || pair.length !== 2 || !pair.every(Number.isFinite) || pair[0] < 0 || pair[1] <= pair[0]))) {
+      return sendJson(res, 400, { error: 'Invalid audio ranges' });
+    }
+    if (!input || (body.wet && !wet) || !Number.isFinite(start) || start < 0 || !Number.isFinite(end) || end <= start) {
+      return sendJson(res, 400, { error: 'Invalid audio source or clip range' });
+    }
+    await normalizeAudioFile(input, output, start, end, wet || undefined,
+      typeof body.strength === 'number' ? body.strength : undefined, ranges as [number, number][] | undefined);
+    sendJson(res, 200, { path: `/media/uploads/${name}` });
+  } catch {
+    await unlink(output).catch(() => {});
+    sendJson(res, 422, { error: 'Could not normalize this audio track' });
+  }
+}
+
 export function isolateVoicePlugin(): Plugin {
   return {
     name: 'openchatcut-isolate-voice',
     configureServer(server) {
+      server.middlewares.use('/api/vst3-input', vst3Input);
+      server.middlewares.use('/api/normalize-audio', normalizeAudio);
       server.middlewares.use('/api/isolate-voice', async (req, res) => {
         if (req.method !== 'POST') {
           sendJson(res, 405, { error: 'method not allowed — use POST' });

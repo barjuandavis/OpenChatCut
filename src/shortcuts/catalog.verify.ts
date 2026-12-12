@@ -4,7 +4,7 @@ import assert from 'node:assert';
 import { SHORTCUT_CATALOG, SHORTCUT_BY_ID } from './catalog';
 import { matchShortcut, normalizeKey, parseBindingAlts, parseChord } from './match';
 
-assert.strictEqual(SHORTCUT_CATALOG.length, 56);
+assert.strictEqual(SHORTCUT_CATALOG.length, 58);
 assert.ok(SHORTCUT_BY_ID['play-pause']);
 assert.ok(SHORTCUT_BY_ID['shuttle-back']);
 
@@ -39,6 +39,9 @@ function keyN(init: Partial<KeyboardEvent> & { key: string }): KeyboardEvent {
 }
 
 const catalog = SHORTCUT_CATALOG.map((a) => ({ id: a.id, keys: a.keys, disabledWhenTyping: a.disabledWhenTyping }));
+
+assert.strictEqual(matchShortcut(keyN({ key: '[' }), catalog, { held: new Set(), isMac: false }), 'select-backward');
+assert.strictEqual(matchShortcut(keyN({ key: ']' }), catalog, { held: new Set(), isMac: false }), 'select-forward');
 
 assert.strictEqual(
   matchShortcut(keyN({ key: 'v' }), catalog, { held: new Set(), isMac: true }),

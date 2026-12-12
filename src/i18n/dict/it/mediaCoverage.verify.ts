@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { keyAliases } from '../../aliases';
+import { EN } from '../en';
 import EN_DATA from '../en/templates-data';
 import { IT } from './index';
 import IT_DATA from './templates-data';
@@ -20,9 +22,12 @@ const required = [
   '监听文件夹（自动导入新素材）…',
 ] as const;
 
+// Listed by their Chinese originals; the dictionary is keyed by the English source text.
+const ALIASES = keyAliases(EN);
 for (const key of required) {
-  assert.ok(IT[key], `missing Italian translation for ${key}`);
-  assert.notEqual(IT[key], key, `Italian translation must not fall back to the Chinese key for ${key}`);
+  const italian = IT[ALIASES[key] ?? key];
+  assert.ok(italian, `missing Italian translation for ${key}`);
+  assert.notEqual(italian, key, `Italian translation must not fall back to the Chinese key for ${key}`);
 }
 
 for (const key of Object.keys(EN_DATA)) {

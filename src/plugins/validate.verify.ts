@@ -41,7 +41,7 @@ const rejects: Array<[string, unknown]> = [
   ['空 items', { ...goodPack, items: [] }],
   ['条目超限', { ...goodPack, items: Array.from({ length: PLUGIN_LIMITS.maxItems + 1 }, (_, i) => ({ type: 'zoom', id: `z-${i}`, name: 'z', envelope: [0, 1] })) }],
   ['条目 id 重复', { ...goodPack, items: [goodPack.items[4], goodPack.items[4]] }],
-  ['未知 type', { ...goodPack, items: [{ type: 'malware', id: 'x', name: 'x' }] }],
+  ['unknown type', { ...goodPack, items: [{ type: 'malware', id: 'x', name: 'x' }] }],
   ['fx 缺 u_input', { ...goodPack, items: [{ type: 'fx', id: 'x', name: 'x', frag: 'void main(){}' }] }],
   ['fx frag 超限', { ...goodPack, items: [{ type: 'fx', id: 'x', name: 'x', frag: `uniform sampler2D u_input;${'/*x*/'.repeat(20000)}` }] }],
   ['转场缺 u_progress', { ...goodPack, items: [{ type: 'transition', id: 'x', name: 'x', frag: 'uniform sampler2D u_outgoing; uniform sampler2D u_incoming;' }] }],
@@ -52,7 +52,7 @@ const rejects: Array<[string, unknown]> = [
   ['envelope 点太少', { ...goodPack, items: [{ type: 'zoom', id: 'x', name: 'x', envelope: [1] }] }],
   ['envelope 值越界', { ...goodPack, items: [{ type: 'zoom', id: 'x', name: 'x', envelope: [0, 99] }] }],
   ['zoom magnification 越界', { ...goodPack, items: [{ type: 'zoom', id: 'x', name: 'x', envelope: [0, 1], magnification: 99 }] }],
-  ['mg code 缺失', { ...goodPack, items: [{ type: 'mg-template', id: 'x', name: 'x', code: '' }] }],
+  ['mg code is required', { ...goodPack, items: [{ type: 'mg-template', id: 'x', name: 'x', code: '' }] }],
   ['thumb 非法 scheme', { ...goodPack, items: [{ type: 'zoom', id: 'x', name: 'x', envelope: [0, 1], thumb: 'javascript:alert(1)' }] }],
   ['thumb 超限', { ...goodPack, items: [{ type: 'zoom', id: 'x', name: 'x', envelope: [0, 1], thumb: `data:image/jpeg;base64,${'A'.repeat(PLUGIN_LIMITS.maxThumbBytes + 64)}` }] }],
 ];

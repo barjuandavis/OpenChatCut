@@ -87,6 +87,12 @@ export interface DesktopInferenceApi {
 
 
 export interface OpenChatCutDesktopApi {
+  listVst3Effects(): Promise<Array<{
+    id: string;
+    name: string;
+    parameters: Array<{ key: string; label: string; value: number }>;
+  }>>;
+  processVst3Effect(id: string, wav: Uint8Array, parameters: Record<string, number>): Promise<Uint8Array>;
   getPathForFile(file: File): string | undefined;
   platform: NodeJS.Platform;
   selectDirectory(defaultPath?: string): Promise<string | null>;
@@ -140,6 +146,9 @@ async function invokeDesktopUpdate(
 }
 
 const api: OpenChatCutDesktopApi = {
+  listVst3Effects: () => ipcRenderer.invoke('openchatcut:vst3-list'),
+  processVst3Effect: (id, wav, parameters) =>
+    ipcRenderer.invoke('openchatcut:vst3-process', id, wav, parameters),
   getPathForFile: (file) => webUtils.getPathForFile(file) || undefined,
   platform: process.platform,
   selectDirectory: (defaultPath) =>

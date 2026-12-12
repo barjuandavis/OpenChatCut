@@ -98,7 +98,7 @@ async function main(): Promise<void> {
       assert.equal(error.failure.retryable, false);
       assert.match(error.message, /clip\.mp4/);
       assert.match(error.message, new RegExp(BLOB_B.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-      assert.match(error.message, /重新导入|re-import/);
+      assert.match(error.message, /re-import/);
       return true;
     },
   );
@@ -169,7 +169,7 @@ async function main(): Promise<void> {
       assert.ok(error instanceof ExportFailureError);
       assert.equal(error.failure.code, 'export_media_not_ready');
       assert.equal(error.failure.retryable, false);
-      assert.match(error.message, /disk full|上传/);
+      assert.match(error.message, /disk full|upload/);
       return true;
     },
   );

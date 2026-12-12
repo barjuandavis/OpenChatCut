@@ -9,7 +9,7 @@ export function useOfflineMedia(doc: Pick<ProjectDoc, 'assets' | 'timelines'>) {
   const sourcesKey = useMemo(() => JSON.stringify([...new Set([
     ...doc.assets.filter((asset) => asset.kind !== 'motion-graphic' && asset.src).map((asset) => asset.src),
     ...doc.timelines.flatMap((timeline) => timeline.items.flatMap((item) => (
-      [item.src, item.denoisedSrc].filter(Boolean) as string[]
+      [item.src, item.denoisedSrc, item.normalizedAudioSrc, item.processedAudioSrc].filter(Boolean) as string[]
     ))),
   ])].sort()), [doc.assets, doc.timelines]);
 

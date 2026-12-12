@@ -70,7 +70,7 @@ export function serverRunResumeCursor(
     return {
       cursor: base.lastEventId,
       adoptedBaseline: true,
-      reason: '服务端事件已超出可恢复窗口，已按服务端的显示基线恢复。',
+      reason: 'Events expired. Restored the last display state supplied by the server.',
     };
   }
   if (storedCursor > base.lastEventId) {
@@ -79,7 +79,7 @@ export function serverRunResumeCursor(
     return {
       cursor: base.lastEventId,
       adoptedBaseline: true,
-      reason: '本地记录的事件位置超过了服务端水位，已按服务端显示基线恢复。',
+      reason: 'Local event history was ahead of the server. Restored the last display state supplied by the server.',
     };
   }
   return { cursor: storedCursor, adoptedBaseline: false };

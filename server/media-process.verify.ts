@@ -25,10 +25,10 @@ assert.deepEqual(
 );
 
 const child = spawnMediaProcess(process.execPath, ['-e', 'setTimeout(() => {}, 100)'], { stdio: 'ignore' });
-assert.throws(() => pauseMediaProcessesForRestart(), /仍在运行/);
+assert.throws(() => pauseMediaProcessesForRestart(), /still running/);
 await once(child, 'close');
 const resume = pauseMediaProcessesForRestart();
-assert.throws(() => spawnMediaProcess(process.execPath, ['--version'], { stdio: 'ignore' }), /已暂停/);
+assert.throws(() => spawnMediaProcess(process.execPath, ['--version'], { stdio: 'ignore' }), /is paused/);
 resume();
 await once(spawnMediaProcess(process.execPath, ['--version'], { stdio: 'ignore' }), 'close');
 console.log('media process thread limit, restart admission and windows-hide verification passed');

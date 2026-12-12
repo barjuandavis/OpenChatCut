@@ -51,6 +51,7 @@ export interface InspectorPanelProps {
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
   onItemPropChange: (key: string, value: unknown) => void;
+  onNormalizeAudio?: (item: TimelineItem, enabled: boolean) => Promise<void>;
   onItemVolumeChange: (volume: number) => void;
   onItemFadeChange: (fade: FadePatch) => void;
   onItemTransformChange: (patch: ClipTransform) => void;
@@ -66,6 +67,7 @@ export interface InspectorPanelProps {
   onItemSpeedChange?: (rate: number) => void;
   slipPlan?: SlipPlan | null;
   onItemSlip?: (deltaInFrames: number) => SlipResult;
+  onProcessedAudio?: (item: TimelineItem, src: string | undefined) => void;
   onNormalizeLoudness?: () => void | Promise<void>;
   onIsolateVoice?: (action: 'apply' | 'clear', strength?: number) => void | Promise<void>;
   getPlayhead: () => number;

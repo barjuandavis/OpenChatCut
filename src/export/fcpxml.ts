@@ -63,20 +63,20 @@ function sanitizeId(raw: string): string {
 
 function validateState(state: TimelineState): void {
   if (!state || !Array.isArray(state.items)) {
-    throw new Error('timelineToFcpxml: state.items 必须是数组');
+    throw new Error('timelineToFcpxml: state.items must be an array');
   }
   if (!Number.isFinite(state.fps) || state.fps <= 0) {
-    throw new Error('timelineToFcpxml: state.fps 必须是正数');
+    throw new Error('timelineToFcpxml: state.fps must be positive');
   }
   if (!Number.isInteger(state.width) || state.width <= 0 || !Number.isInteger(state.height) || state.height <= 0) {
-    throw new Error('timelineToFcpxml: state.width/height 必须是正整数');
+    throw new Error('timelineToFcpxml: state.width and state.height must be positive integers');
   }
   for (const item of state.items) {
     if (!Number.isInteger(item.startFrame) || item.startFrame < 0) {
-      throw new Error(`timelineToFcpxml: item ${item.id} 的 startFrame 非法`);
+      throw new Error(`timelineToFcpxml: item ${item.id} has an invalid startFrame`);
     }
     if (!Number.isInteger(item.durationInFrames) || item.durationInFrames <= 0) {
-      throw new Error(`timelineToFcpxml: item ${item.id} 的 durationInFrames 非法`);
+      throw new Error(`timelineToFcpxml: item ${item.id} has an invalid durationInFrames value`);
     }
   }
 }
@@ -318,7 +318,8 @@ function itemToSpineElement(
     }
     const retime = retimeOf(item, fps, start);
     const clipStart = retime?.start ?? mediaTime(start, item.srcInFrame ?? 0, fps);
-    const attributes = `ref="${ref}" lane="${lane}" offset="${offset}" duration="${duration}" start="${clipStart}" name="${name}"${tcFormat}`;
+    const videoOnly = item.kind === 'video' && (item.normalizedAudioSrc || item.processedAudioSrc);
+    const attributes = `ref="${ref}" lane="${lane}" offset="${offset}" duration="${duration}" start="${clipStart}" name="${name}"${tcFormat}${videoOnly ? ' srcEnable="video"' : ''}`;
     const children = [retime?.xml ?? '', backgroundFillActive ? backgroundFillMetadataXml(item) : '']
       .filter(Boolean)
       .join('\n        ');
@@ -385,7 +386,22 @@ export function timelineToFcpxml(
   const title = escapeXml((opts.title ?? '').trim() || 'OpenChatCut Timeline');
   const nle: NleFormat = opts.nleFormat === 'fcp_xml_resolve' ? 'fcp_xml_resolve' : 'fcp_xml';
   const laneOf = buildLaneOf(state);
-  const assets = planAssets(collectAssets(state), opts.mediaDir, opts.mediaSources);
+  const tracks = timelineTrackIds(state);
+  const clips = state.items.flatMap((item) => {
+    const lane = laneOf(item.track);
+    const src = item.normalizedAudioSrc ?? item.processedAudioSrc;
+    if (!src || (item.kind !== 'audio' && item.kind !== 'video')) return [{ item, lane }];
+    // The replacement has its own media path and clock. Video plays continuously
+    // even when its transcript has edits, so its companion must do the same.
+    const audio: TimelineItem = {
+      ...item, kind: 'audio', src, sourceFilename: undefined, originalFilePath: undefined,
+    };
+    if (item.kind === 'audio') return [{ item: audio, lane }];
+    audio.id = `${item.id}-audio`;
+    audio.transcript = undefined;
+    return [{ item, lane }, { item: audio, lane: -tracks.length - Math.abs(lane) }];
+  });
+  const assets = planAssets(collectAssets({ ...state, items: clips.map(({ item }) => item) }), opts.mediaDir, opts.mediaSources);
   const renderedMotionGraphics = collectRenderedMotionGraphics(state, opts.motionGraphicRenderKeys ?? []);
 
   const formatId = 'fmt1';
@@ -399,16 +415,13 @@ export function timelineToFcpxml(
     .map((info) => motionGraphicResourceXml(info, fps, formatId));
   const resourcesXml = [formatXml, ...assetXmls, ...motionGraphicXmls].join('\n    ');
 
-  const sortedItems = [...state.items].sort((a, b) => {
-    const laneDiff = laneOf(b.track) - laneOf(a.track);
-    return laneDiff !== 0 ? laneDiff : a.startFrame - b.startFrame;
-  });
+  clips.sort((a, b) => b.lane - a.lane || a.item.startFrame - b.item.startFrame);
   const backgroundFillWarning = fcpxmlBackgroundFillCount(state) > 0
     ? xmlComment('WARNING: backgroundFill settings are preserved as OpenChatCut metadata, but this exporter does not synthesize a portable blurred layer; render a video master to preserve the exact appearance.')
     : '';
-  const itemXml = sortedItems
-    .map((item) => itemToSpineElement(
-      item, fps, laneOf(item.track), assets, renderedMotionGraphics, isBackgroundFillActive(state, item),
+  const itemXml = clips
+    .map(({ item, lane }) => itemToSpineElement(
+      item, fps, lane, assets, renderedMotionGraphics, isBackgroundFillActive(state, item),
     ));
   const spineChildren = [backgroundFillWarning, ...itemXml].filter(Boolean).join('\n        ');
 

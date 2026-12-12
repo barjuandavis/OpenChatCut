@@ -12,7 +12,7 @@ assert.match(card, /onContextMenu/, '文件夹卡片必须响应右键');
 assert.match(card, /onOpenMenu/, '文件夹卡片必须暴露菜单入口');
 assert.match(card, /cc-folder-more/, '文件夹卡片应有 ⋯ 按钮');
 assert.match(overlays, /export function FolderMenuPortal/, '必须有文件夹菜单 portal');
-assert.match(overlays, /只能删除空文件夹/, '非空文件夹删除应禁用并提示');
+assert.match(overlays, /Only empty folders can be deleted/, '非空文件夹删除应禁用并提示');
 assert.match(menus, /FolderMenuPortal/, 'domain-local media menus must mount the folder portal');
 assert.match(panel, /MediaPoolMenus/, '素材池面板必须挂载提取后的文件夹菜单');
 assert.match(panel, /onOpenFolderMenu/, '网格必须接收文件夹菜单回调');

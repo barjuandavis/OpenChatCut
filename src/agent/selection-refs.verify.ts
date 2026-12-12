@@ -14,7 +14,7 @@ import {
 const state: TimelineState = { fps: 30, width: 1920, height: 1080, items: [], selectedId: null };
 
 // ── Prompt tokens: @t / @r / @q / @[ / plain @name ────────────────────────
-assert.equal(refPromptToken({ name: '00:05.2 时间点', kind: 'timepoint' }), '@t[00:05.2 时间点]');
+assert.equal(refPromptToken({ name: 'Time 00:05.2', kind: 'timepoint' }), '@t[Time 00:05.2]');
 assert.equal(refPromptToken({ name: 'V1 00:03.0-00:07.0', kind: 'timerange' }), '@t[V1 00:03.0-00:07.0]');
 assert.equal(refPromptToken({ name: '画面区域（2 个片段）', kind: 'canvas-region' }), '@r[画面区域（2 个片段）]');
 assert.equal(refPromptToken({ name: '“今天我们…”（8 词）', kind: 'transcript-selection' }), '@q[“今天我们…”（8 词）]');
@@ -29,7 +29,7 @@ assert.equal(formatFrameTime(2721, 30), '01:30.7');
 // ── timepoint / timerange builders ───────────────────────────────────────────
 const tp = timepointRef(156, state);
 assert.equal(tp.kind, 'timepoint');
-assert.equal(tp.name, '00:05.2 时间点');
+assert.equal(tp.name, 'Time 00:05.2');
 assert.deepEqual(
   { fps: tp.metadata.fps, timelineFrameStart: (tp.metadata as { timelineFrameStart: number }).timelineFrameStart },
   { fps: 30, timelineFrameStart: 156 },
@@ -102,7 +102,7 @@ assert.deepEqual(offRegion, [], 'region misses the transformed rect');
 
 const cr = canvasRegionRef({ x: 0, y: 0, width: 400, height: 400 }, 60, regionState);
 assert.ok(cr.kind === 'canvas-region');
-assert.equal(cr.name, '画面区域（1 个片段）');
+assert.equal(cr.name, 'Canvas region (clips: 1)');
 assert.deepEqual(cr.metadata.containedItems, ['item_1']);
 assert.equal(cr.metadata.compositionWidth, 1920);
 assert.equal(cr.metadata.timelineFrameStart, 60);
@@ -118,14 +118,14 @@ const spoken: TimelineItem = {
 };
 const ts1 = transcriptSelectionRef(spoken, [1, 0], 30); // unsorted input normalizes
 assert.ok(ts1 && ts1.kind === 'transcript-selection');
-assert.equal(ts1.name, '“今天我们”（2 词）');
+assert.equal(ts1.name, '“今天我们” (words: 2)');
 assert.equal(ts1.metadata.selectedText, '今天我们', 'CJK words join without spaces');
 assert.deepEqual(ts1.metadata.selectedWordIds, [0, 1]);
 assert.equal(ts1.metadata.sourceMediaStartMs, 0);
 assert.equal(ts1.metadata.sourceMediaEndMs, 1000);
 assert.equal(ts1.metadata.timelineFrameStart, 90, 'clip offset applies');
 assert.equal(ts1.metadata.timelineFrameEnd, 120, '1000ms @30fps = 30f after clip start');
-assert.equal(ts1.metadata.speakerName, '说话人 1');
+assert.equal(ts1.metadata.speakerName, 'Speaker 1');
 assert.equal(ts1.id, 'transcript:item_t:0-1', 'deterministic id dedupes repeat picks');
 
 // deleting the middle word compresses the edited timeline — the mapper must follow

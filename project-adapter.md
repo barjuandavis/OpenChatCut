@@ -19,6 +19,7 @@ review_channels:                     # any subset, in priority order
   - pr-review
   - interactive-checkpoint
 human_reviewer: barjuandavis
+openai_subagents: { model: gpt-6.3-astra, reasoningEffort: low }  # All OpenAI child roles, including reviews. Never inherit lead effort.
 roles:                               # single source of truth for model routing (never put IDs in AGENTS.md)
   lead: antigravity/gemini-4-neon    #   PM / orchestrator / synthesis
   recon:                             #   YAML list: grunt work (thought_level: low)
