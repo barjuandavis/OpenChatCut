@@ -9,6 +9,7 @@ function canShareAudio(
   next: TimelineItem,
   audioTransitionPairs: Set<string>,
 ): boolean {
+  if (previous.normalizedAudioSrc || next.normalizedAudioSrc || previous.processedAudioSrc || next.processedAudioSrc) return false;
   const previousAudio = previous.denoisedSrc || previous.src;
   const nextAudio = next.denoisedSrc || next.src;
   if (!previousAudio || previousAudio !== nextAudio || previous.track !== next.track) return false;
@@ -55,6 +56,7 @@ export function shareableVisualItem(input: {
   const { item } = input;
   return item.kind === 'video'
     && !!item.src
+    && !item.normalizedAudioSrc && !item.processedAudioSrc
     && !item.denoisedSrc
     && !input.hasGlEffect
     && !input.hasBackgroundFill

@@ -50,7 +50,7 @@ export async function generateAgnesVideo(
   registerProviderTask: RegisterGenerationProviderTask,
   existingTaskId?: string,
 ): Promise<string> {
-  if (!options.agnesApiKey) throw new Error('Agnes is not configured. Set AGNES_VIDEO_API_KEY in .env.local or 设置面板.');
+  if (!options.agnesApiKey) throw new Error('Agnes is not configured. Set AGNES_VIDEO_API_KEY in .env.local or Settings.');
   const baseUrl = options.agnesBaseUrl.replace(/\/$/, '');
   const headers = { Authorization: `Bearer ${options.agnesApiKey}`, 'Content-Type': 'application/json' };
   const model = options.agnesVideoModel;

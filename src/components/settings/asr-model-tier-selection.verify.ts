@@ -145,8 +145,8 @@ storage.set('cc.asrModel', '');
 assert.throws(
   () => assertAnyLocalAsrInstalled(onlyInstalled(null)),
   (error: unknown) => error instanceof TranscriptionError
-    && /尚未安装任何模型/.test(error.detail ?? '')
-    && /设置 → 本地模型 → 本地转写/.test(error.detail ?? ''),
+    && /No local transcription model is installed yet/.test(error.detail ?? '')
+    && /Settings → Local models → Local transcription/.test(error.detail ?? ''),
   'nothing installed must point at the download page',
 );
 assert.doesNotThrow(() => assertAnyLocalAsrInstalled(onlyInstalled('small')));

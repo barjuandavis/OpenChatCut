@@ -128,6 +128,8 @@ function MediaSource({ item, trim, fit, elRef, decoder, onVideoFrame }: {
   return <Video ref={elRef as React.MutableRefObject<HTMLVideoElement | null>} src={item.src!} trimBefore={trim} playbackRate={item.playbackRate ?? 1} muted style={style} />;
 }
 
+const STALL_FALLBACK_MS = 250;
+
 export function GlTransition({ type, direction, L, windowStart, outgoing, incoming, trimOut, trimIn, width, height, fit, outgoingBackgroundFill = false, incomingBackgroundFill = false, customFrag, customUniforms, previewTargetId, onPreviewStatus, onReadyChange }: GlTransitionProps) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -142,7 +144,19 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
   const { capturedRef: inCapturedRef, onVideoFrame: captureIncoming } = useCapturedFrame(frame);
   const failedAdapterRef = useRef<{ definitionKey: string; reason: SelectedPreviewFallbackReason } | null>(null);
   const hasRenderedFrameRef = useRef(false);
+  const stallStartRef = useRef<number | null>(null);
   const [hasRenderedFrame, setHasRenderedFrame] = useState(false);
+  const sourceKey = `${outgoing.id}\u0000${outgoing.kind}\u0000${outgoing.src ?? ''}\u0000${incoming.id}\u0000${incoming.kind}\u0000${incoming.src ?? ''}`;
+  const prevSourceKeyRef = useRef(sourceKey);
+
+  useLayoutEffect(() => {
+    if (prevSourceKeyRef.current === sourceKey) return;
+    prevSourceKeyRef.current = sourceKey;
+    hasRenderedFrameRef.current = false;
+    stallStartRef.current = null;
+    if (canvasRef.current) canvasRef.current.style.opacity = '0';
+    setHasRenderedFrame(false);
+  }, [sourceKey]);
 
   // 2D staging canvases: clip pixels with contain/cover layout → GL texture source
   const staging = useMemo(() => {
@@ -233,10 +247,39 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
       if (effect.cube) void ensureCube(effect.cube);
     }
     let waitingReported = false;
-    const reportWaiting = () => {
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearStallTimer = () => {
+      if (stallTimer !== null) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+    const emitWaitingFallback = () => {
       if (waitingReported) return;
       waitingReported = true;
+      hideCanvas();
       report('fallback', 'media-loading');
+    };
+    const reportWaiting = () => {
+      if (waitingReported) return;
+      if (!rendering && hasRenderedFrameRef.current) {
+        const now = performance.now();
+        if (stallStartRef.current === null) stallStartRef.current = now;
+        const remaining = STALL_FALLBACK_MS - (now - stallStartRef.current);
+        if (remaining <= 0) {
+          clearStallTimer();
+          emitWaitingFallback();
+          return;
+        }
+        if (stallTimer === null) {
+          stallTimer = setTimeout(() => {
+            stallTimer = null;
+            emitWaitingFallback();
+          }, remaining);
+        }
+        return;
+      }
+      emitWaitingFallback();
     };
     // A render draws a video input only from the frame its decoder captured for
     // this frame. Images, and the Player's live elements, report readiness.
@@ -254,13 +297,15 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
       const incomingSource = inputSource(incoming, inRef, inCapturedRef.current);
       if (!outgoingSource || !incomingSource
         || activeEffects.some(({ def: effect }) => effect.cube && !cubeSettled(effect.cube))) {
-        hideCanvas();
+        if (rendering || !hasRenderedFrameRef.current) hideCanvas();
         reportWaiting();
         raf = requestAnimationFrame(tick);
         return;
       }
+      clearStallTimer();
+      stallStartRef.current = null;
       try {
-        const runtime = ensureRuntimeSlot(runtimeRef, () => createGlRuntime(canvas));
+        const runtime = ensureRuntimeSlot(runtimeRef, () => createGlRuntime(canvas, { preserveDrawingBuffer: rendering }));
         const outgoingContext = staging.out.getContext('2d');
         const incomingContext = staging.in.getContext('2d');
         if (!outgoingContext || !incomingContext) throw new Error('2d context unavailable');
@@ -331,6 +376,7 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
     tick();
     return () => {
       cancelAnimationFrame(raf);
+      clearStallTimer();
       finish();
     };
   }, [

@@ -89,7 +89,7 @@ function useApplyInspectorSelection(
       ? planInspectorBatch(snapshot, ids, makeActions, supports)
       : planInspectorBatch(snapshot, ids, makeActions);
     if (!plan.ok) {
-      showAppToast(translate('无法将此属性应用到全部选中片段。'));
+      showAppToast(translate('Cannot apply this property to all selected clips.'));
       return false;
     }
     commands.batch(plan.actions, label);
@@ -132,7 +132,7 @@ function useAgentContext(options: AgentContextOptions): AgentContext {
     audio: AUDIO_ASSETS,
     getProjectId: () => projectId,
     openProject: async (nextProjectId: string) => {
-      if (!(await flushBeforeLeaveRef.current())) return { ok: false, error: '当前工程保存失败，已阻止切换工程' };
+      if (!(await flushBeforeLeaveRef.current())) return { ok: false, error: 'Could not save the current project. Project switching was cancelled.' };
       if (nextProjectId === projectId) return { ok: true };
       window.location.hash = `#/editor/${nextProjectId}`;
       return { ok: true };

@@ -119,7 +119,9 @@ export function useTimelineController({
       startFrame: audible.startFrame,
       playbackRate: audible.playbackRate ?? 1,
       srcInFrame: audible.srcInFrame ?? 0,
-      src: audible.src!,
+      src: audible.normalizedAudioSrc
+        ?? audible.processedAudioSrc
+        ?? ((audible.denoisedSrc && (audible.denoiseStrength ?? 0) >= 100) ? audible.denoisedSrc : audible.src!),
     };
   }, []);
   const {
@@ -200,7 +202,7 @@ export function useTimelineController({
         const startFrame = Math.max(0, Math.round(cue.start * state.fps / 1000));
         const endFrame = Math.max(startFrame + 1, Math.round(cue.end * state.fps / 1000));
         const base = timerangeRef(startFrame, endFrame, state, { trackId: resolved.trackId });
-        return [{ ...base, id: `caption:${captionSelectionKey(captionSelection) ?? base.id}`, name: `字幕：${cue.text}` }];
+        return [{ ...base, id: `caption:${captionSelectionKey(captionSelection) ?? base.id}`, name: `Captions: ${cue.text}` }];
       }),
     ];
     for (const reference of references) emitSelectionRef(reference);
@@ -282,9 +284,9 @@ export function useTimelineController({
     if (!captions) return false;
     const trackId = `track_${crypto.randomUUID()}`;
     commands.batch([
-      { type: 'track.create', track: { id: trackId, kind: 'caption', name: t('复制字幕') } },
+      { type: 'track.create', track: { id: trackId, kind: 'caption', name: t('Copy captions') } },
       { type: 'setCaptions', captions, track: trackId },
-    ], t('粘贴字幕'));
+    ], t('Paste captions'));
     return true;
   };
 

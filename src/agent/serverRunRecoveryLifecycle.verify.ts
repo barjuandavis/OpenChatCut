@@ -209,7 +209,7 @@ try {
   assert(!requests.some((url) => url.endsWith('/start')), 'refresh never automatically starts a paused attempt');
   assert.equal(paused.state.refs.running.current, false, 'a paused run accepts the next user instruction');
   assert.equal(readStoredServerRun(projectId)?.paused, true);
-  assert(paused.messages.some((message) => message.paused && /发送消息继续/.test(message.text)));
+  assert(paused.messages.some((message) => message.paused && /Send a message to continue/.test(message.text)));
   const pauseSource = Object.assign(new EventTarget(), { onopen: null, close: () => undefined });
   bindEventSource(projectId, runId, paused.state, paused.stream, pauseSource);
   pauseSource.dispatchEvent(new MessageEvent('run-paused', { lastEventId: '3', data: JSON.stringify({ error: 'retryable error', attemptNumber: 1 }) }));

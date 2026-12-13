@@ -1,4 +1,4 @@
-// Default keyboard preset with 56 actions. The UI can show Chinese via labelZh.
+// Default keyboard preset with 58 actions. The UI can show Chinese via labelZh.
 
 export type ShortcutGroup =
   | 'ai'
@@ -28,7 +28,7 @@ export const SHORTCUT_GROUPS: { id: ShortcutGroup; label: string; labelZh: strin
   { id: 'ai', label: 'AI', labelZh: 'AI' },
 ];
 
-/** Canonical 56 actions — source of truth for help UI + matcher. */
+/** Canonical 58 actions — source of truth for help UI + matcher. */
 export const SHORTCUT_CATALOG: ShortcutAction[] = [
   { id: 'play-pause', label: 'Play / Pause', labelZh: '播放/暂停', group: 'playback', keys: 'Space' },
   { id: 'seek-back', label: 'Previous frame', labelZh: '上一帧', group: 'playback', keys: '←' },
@@ -61,7 +61,9 @@ export const SHORTCUT_CATALOG: ShortcutAction[] = [
   { id: 'trim-end', label: 'Trim end', labelZh: '裁到出点', group: 'edit', keys: 'W' },
   // disabled when typing so ⌘A still selects text in chat/inspector inputs
   { id: 'select-all', label: 'Select all', labelZh: '全选', group: 'edit', keys: 'Mod + A' },
-  { id: 'select-after', label: 'Select clips forward', labelZh: '向后选片段', group: 'edit', keys: 'Y' },
+  { id: 'select-backward', label: 'Select clips starting at or before the selected clip', labelZh: '从所选片段向前选择', group: 'edit', keys: '[' },
+  { id: 'select-forward', label: 'Select clips starting at or after the selected clip', labelZh: '从所选片段向后选择', group: 'edit', keys: ']' },
+  { id: 'select-after', label: 'Select next clip at or after playhead', labelZh: '向后选片段', group: 'edit', keys: 'Y' },
   { id: 'move-up', label: 'Move clip up', labelZh: '片段上移轨', group: 'edit', keys: 'Alt + ↑' },
   { id: 'move-down', label: 'Move clip down', labelZh: '片段下移轨', group: 'edit', keys: 'Alt + ↓' },
   { id: 'move-left-boundary', label: 'Move left to boundary', labelZh: '左贴边', group: 'edit', keys: 'Ctrl + E' },

@@ -14,7 +14,7 @@ let reads = 0;
 let deletes = 0;
 const createdLocales: string[] = [];
 const controls = {
-  async createSession(locale: MobilePageLocale = 'zh') {
+  async createSession(locale: MobilePageLocale = 'en') {
     creates += 1;
     createdLocales.push(locale);
     return snapshot;
@@ -40,7 +40,7 @@ assert.ok(address && typeof address === 'object');
 const origin = `http://127.0.0.1:${address.port}`;
 
 try {
-  const created = await fetch(`${origin}/sessions?locale=en`, {
+  const created = await fetch(`${origin}/sessions`, {
     method: 'POST',
     headers: { origin },
   });

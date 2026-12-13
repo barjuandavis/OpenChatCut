@@ -8,7 +8,7 @@ import {
   selectedIdsOf, timelineTrackIds, trackKind,
   type TimelineItem, type TimelineState,
 } from '../../editor/types';
-import { removeItemsFromState } from '../../editor/multiSelect';
+import { directionalSelection, removeItemsFromState } from '../../editor/multiSelect';
 import type { EditorCommands } from '../../editor/store';
 import type { AtomicAction } from '../../editor/store';
 import { sourceWindowForTimelineRange } from '../../editor/sourceLimit';
@@ -111,7 +111,7 @@ export function useTimelineShortcuts(deps: ShortcutDeps): { zoneIn: number | nul
           if (!it || state.tracks?.[it.track]?.locked) continue;
           actions.push({ type: 'move' as const, id, startFrame: Math.max(0, it.startFrame + delta) });
         }
-        commands.batch(actions, '微移所选片段');
+        commands.batch(actions, 'Nudge selected clips');
       },
       trimSelectedToPlayhead: (side) => {
         const id = state.selectedId;
@@ -139,6 +139,10 @@ export function useTimelineShortcuts(deps: ShortcutDeps): { zoneIn: number | nul
           if (ph <= it.startFrame || ph >= it.startFrame + it.durationInFrames) return;
           commands.setItemTiming(id, { durationInFrames: Math.max(1, ph - it.startFrame) });
         }
+      },
+      selectDirection: (direction) => {
+        const ids = directionalSelection(state, direction);
+        if (ids.length) commands.selectItems(ids);
       },
       selectAfterPlayhead: () => {
         const ph = playheadRef.current;
@@ -338,7 +342,7 @@ export function useTimelineShortcuts(deps: ShortcutDeps): { zoneIn: number | nul
             fadeOutFrames: fxClip.fadeOutFrames ?? 0,
           },
         ];
-        commands.batch(actions, '粘贴片段效果');
+        commands.batch(actions, 'Paste clip effects');
       },
       copyEffects: () => {
         const it = state.items.find((x) => x.id === state.selectedId);

@@ -44,7 +44,7 @@ const TRANSITION_ITEMS: ResourceItem[] = TRANSITION_ORDER.map((t) => ({
 const AUDIO_CROSSFADE_THUMB = '/library-previews/audio-crossfade.jpg';
 const AUDIO_TRANSITION_ITEMS: ResourceItem[] = AUDIO_TRANSITION_ORDER.map((t) => ({
   id: t, name: TRANSITION_LABELS[t],
-  badge: '音频',
+  badge: "Audio",
   thumb: AUDIO_CROSSFADE_THUMB,
 }));
 const FX_ITEMS: ResourceItem[] = FX_IDS.map((id) => ({ id, name: FX_EFFECTS[id].name }));
@@ -119,18 +119,18 @@ interface LibraryPanelProps {
   onApplyZoom: (zoom: ZoomEffect) => void;
 }
 
-const MAIN_TABS = ['我的素材', '序列', '资源库', '文字稿', '字幕', '技能'] as const;
-const SUB_TABS = ['MG 动画', '音效', '转场', '特效', '缩放', 'LUT'] as const;
+const MAIN_TABS = ["My Media", "Sequences", "Library", "Transcript@@script", "Captions", "Skills"] as const;
+const SUB_TABS = ["Motion Graphics@@spaced", "Sound Effects", "Transitions", "Effects", "Zoom", 'LUT'] as const;
 function localizeDefaultSequenceName(name: string, t: ReturnType<typeof useT>): string {
   const match = /^序列 (\d+)$/.exec(name);
-  return match ? t('序列 {n}', { n: match[1]! }) : name;
+  return match ? t('Sequence {n}', { n: match[1]! }) : name;
 }
 export function LibraryPanel({ semanticScopeId, templates, onAddTemplate, onAddAudio, playerRef, fps, items, getSequenceOptions, onAddSequence, trackOptions, captionTracks, onSetCaptions, onCreateCaptionTrack, onUpdateCaptions, onSetItemTranscript, onToggleWord, onCleanScript, onSetGapCap, onSetTranscriptPlayOrder, onReorderTrackItems, onClearEdits, assets, mediaFolders, usedAssetIds, offlineAssetIds, onAssetLoadError, onImportMedia, onImportMobileMedia, onIngestDirectoryAsset, onTranscribeAsset, onAddMediaItem, onAddMediaAssetsToTimeline, onUseMediaAI, onCreateMediaFolder, onRenameMediaFolder, onDeleteMediaFolder, onMoveMediaAssets, onRenameMediaAsset, onRenameMediaAssets, onSetMediaAssetFavorite, onSetMediaAssetsFavorite, onRemoveMediaAsset, onRemoveMediaAssets, onPasteMediaAssets, onRelinkMediaAsset, creativeMode, onCreativeModeChange, onAddSolid, onUseTemplateAI, selectedItem, onApplyTransition, onApplyFx, onApplyZoom }: LibraryPanelProps) {
   const t = useT();
   const selKind = selectedItem?.kind ?? null;
   const isVisual = selKind != null && selKind !== 'audio';
-  const [mainTab, setMainTab] = useState<(typeof MAIN_TABS)[number]>('我的素材');
-  const [subTab, setSubTab] = useState<(typeof SUB_TABS)[number]>('MG 动画');
+  const [mainTab, setMainTab] = useState<(typeof MAIN_TABS)[number]>("My Media");
+  const [subTab, setSubTab] = useState<(typeof SUB_TABS)[number]>("Motion Graphics@@spaced");
   const [extensionOpen, setExtensionOpen] = useState(false);
   const [directoryImportError, setDirectoryImportError] = useState<string | null>(null);
   const directoryImport = useDirectoryImport({
@@ -158,19 +158,19 @@ export function LibraryPanel({ semanticScopeId, templates, onAddTemplate, onAddA
     onApplyZoom(pluginZoom ?? { shape: id as ZoomShape, magnification: 1.5, envelope: undefined, label: undefined });
   };
   // Audio transition: The source catalog has no independent entries and the false entry has been hidden (§4.2)
-  const showSfx = mainTab === '资源库' && subTab === '音效';     // sound effects
-  const isTranscript = mainTab === '文字稿';
-  const isCaptions = mainTab === '字幕';
-  const isMyAssets = mainTab === '我的素材';
-  const isSequences = mainTab === '序列';
+  const showSfx = mainTab === "Library" && subTab === "Sound Effects";     // sound effects
+  const isTranscript = mainTab === "Transcript@@script";
+  const isCaptions = mainTab === "Captions";
+  const isMyAssets = mainTab === "My Media";
+  const isSequences = mainTab === "Sequences";
   const sequenceOptions = useMemo(() => isSequences ? getSequenceOptions() : [], [isSequences, getSequenceOptions]);
-  const isSkills = mainTab === '技能';
+  const isSkills = mainTab === "Skills";
   const openCaptionStyles = (sourceItemIds: string[]) => {
     const target = captionTracks[0];
     if (!target?.captions && sourceItemIds.length) {
       onSetCaptions({ enabled: true, template: 'black-bar', pacing: 'phrase', sourceItemId: sourceItemIds[0]!, sources: sourceItemIds.length > 1 ? sourceItemIds : undefined, sourceMode: sourceItemIds.length > 1 ? 'item' : undefined, bilingual: false }, target?.id);
     }
-    setMainTab('字幕');
+    setMainTab("Captions");
   };
   const importSrt = async (file: File) => {
     try {
@@ -180,10 +180,10 @@ export function LibraryPanel({ semanticScopeId, templates, onAddTemplate, onAddA
         ...newManualCaptions(),
         sourceEntries: [{ id: entryId, itemId: `manual:${entryId}`, label: file.name, words }],
       }, { name: file.name.replace(/\.srt$/i, '') || file.name });
-      setMainTab('字幕');
+      setMainTab("Captions");
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      window.alert(`${t('SRT 导入失败')}：${t(detail)}`);
+      window.alert(`${t('SRT import failed')}：${t(detail)}`);
     }
   };
 
@@ -206,7 +206,7 @@ export function LibraryPanel({ semanticScopeId, templates, onAddTemplate, onAddA
       ) : isSequences ? (
         <div className="cc-sequence-panel">
           <div className="cc-sequence-hint">
-            {t('点击把序列作为引用实例加入当前时间线；修改子序列会同步到所有实例。')}
+            {t('Click a sequence to add it to the current timeline as a linked instance. Changes to a child sequence sync to every instance.')}
           </div>
           <div className="cc-sequence-list">
             {sequenceOptions.map((option) => (
@@ -265,26 +265,26 @@ export function LibraryPanel({ semanticScopeId, templates, onAddTemplate, onAddA
           }}
         >
           <Icon name="grid" size={12} />
-          {t('扩展中心')}
+          {t('Extension Center')}
         </button>
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '10px 10px 14px', minHeight: 0 }}>
-        {mainTab === '资源库' && subTab === 'MG 动画' ? (
+        {mainTab === "Library" && subTab === "Motion Graphics@@spaced" ? (
           <TemplateBrowser templates={templates} onAdd={onAddTemplate} onUseAI={onUseTemplateAI} />
         ) : showSfx ? (
           <SoundBrowser fps={fps} onAdd={onAddAudio} />
-        ) : subTab === '转场' ? (
+        ) : subTab === "Transitions" ? (
           <div className="cc-transition-browser">
             {/* Audio crossfade — trAudioCrossFade; highlighting available when audio clip is selected*/}
             <div style={{ marginBottom: 14 }}>
               <div style={{ fontSize: 11, color: theme.textDim, margin: '0 4px 8px', letterSpacing: 0.3 }}>
-                {t('音频转场 · Audio Cross Fade')}
+                {t('Audio Cross Fade')}
               </div>
               <ResourceBrowser
                 layout="grid"
                 dragKind="transition"
-                hint="点击应用到选中音频（需同轨前一段相邻音频）。出点渐弱、入点渐强。"
+                hint="Click to apply to the selected audio clip (needs an adjacent previous audio clip on the same track). Fades the outgoing clip out and the incoming clip in."
                 items={AUDIO_TRANSITION_ITEMS}
                 applicable={selKind === 'audio'}
                 onApply={(id) => onApplyTransition(id as TransitionType)}
@@ -292,12 +292,12 @@ export function LibraryPanel({ semanticScopeId, templates, onAddTemplate, onAddA
               />
             </div>
             <div style={{ fontSize: 11, color: theme.textDim, margin: '0 4px 8px', letterSpacing: 0.3 }}>
-              {t('画面转场 · Video')}
+              {t('Video Transitions')}
             </div>
             <ResourceBrowser
               layout="grid"
               dragKind="transition"
-              hint="悬停预览 · 点击应用到选中画面片段（入场，需前一个相邻同轨片段）"
+              hint="Hover to preview · Click to apply to the selected visual clip (entrance; needs an adjacent previous clip on the same track)"
               items={transitionItems}
               applicable={selectedItem != null && selKind !== 'audio'}
               onApply={applyTransitionById}
@@ -305,21 +305,21 @@ export function LibraryPanel({ semanticScopeId, templates, onAddTemplate, onAddA
               renderThumb={(id, hovered) => <TransitionThumb type={id} playing={hovered} />}
             />
           </div>
-        ) : subTab === '特效' ? (
+        ) : subTab === "Effects" ? (
           <ResourceBrowser
             layout="grid"
             dragKind="fx"
-            hint="悬停预览 · 点击应用到选中视频/图片"
+            hint="Hover to preview · Click to apply to the selected video/image"
             items={fxItems}
             applicable={selKind === 'video' || selKind === 'image'}
             onApply={(id) => onApplyFx(id)}
             renderThumb={(id, hovered) => <FxThumb assetId={id} playing={hovered} />}
           />
-        ) : subTab === '缩放' ? (
+        ) : subTab === "Zoom" ? (
           <ResourceBrowser
             layout="grid"
             dragKind="zoom"
-            hint="悬停预览 · 点击应用到选中片段（默认 1.5×，属性可细调）"
+            hint="Hover to preview · Click to apply to the selected clip (1.5× by default, fine-tune in properties)"
             items={zoomItems}
             applicable={isVisual}
             onApply={applyZoomById}
@@ -337,14 +337,14 @@ export function LibraryPanel({ semanticScopeId, templates, onAddTemplate, onAddA
           <ResourceBrowser
             layout="grid"
             dragKind="lut"
-            hint="悬停预览 · 点击应用到选中视频/图片（强度可在属性细调）"
+            hint="Hover to preview · Click to apply to the selected video/image (adjust intensity in properties)"
             items={lutItems}
             applicable={selKind === 'video' || selKind === 'image'}
             onApply={(id) => onApplyFx(id)}
             renderThumb={(id, hovered) => <FxThumb assetId={id} playing={hovered} />}
           />
         ) : (
-          <div style={{ color: theme.textDim, fontSize: 12, padding: 8 }}>{t('「{main} · {sub}」内容待接入。', { main: t(mainTab), sub: t(subTab) })}</div>
+          <div style={{ color: theme.textDim, fontSize: 12, padding: 8 }}>{t('"{main} · {sub}" is not wired up yet.', { main: t(mainTab), sub: t(subTab) })}</div>
         )}
       </div>
       </>

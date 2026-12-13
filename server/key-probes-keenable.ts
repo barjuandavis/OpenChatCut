@@ -1,3 +1,4 @@
+import { localized } from './ui-locale.ts';
 // Keenable "Test connection" probe, split out of key-probes.ts to stay under the
 // 500-line source ceiling. Keenable needs no account: the public search endpoint
 // answers with only the app-identifier header, so the test passes with no key.
@@ -24,5 +25,5 @@ export const keenableProbe = {
       body: JSON.stringify({ query: 'OpenChatCut connection test', max_results: 1 }),
     } as RequestInit);
   },
-  okText: () => '连接成功 · 搜索可用',
+  okText: () => localized({ en: 'Connected · Search available', zh: '连接成功 · 搜索可用' }),
 };

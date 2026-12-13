@@ -1,5 +1,11 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ffmpegBin } from '../media-binaries.ts';
 import assert from 'node:assert/strict';
 import {
+  isolateToFile,
   VOICE_ISOLATION_ENGINE_VERSION,
   voiceIsolationArtifactName,
 } from './isolate-voice.ts';
@@ -26,5 +32,27 @@ assert.ok(Math.abs(fullWet.dry) < 1e-12 && fullWet.wet === 1);
 const midpoint = voiceIsolationMix(50);
 assert.ok(midpoint.dry > 0 && midpoint.wet > 0, 'intermediate strength renders both master and isolated audio');
 assert.ok(Math.abs(midpoint.dry ** 2 + midpoint.wet ** 2 - 1) < 1e-12, 'dry/wet mix is equal-power');
+
+assert.notEqual(VOICE_ISOLATION_ENGINE_VERSION, 'ffmpeg-afftdn-v2');
+const directory = await mkdtemp(join(tmpdir(), 'isolate-voice-'));
+try {
+  const onsets: number[] = [];
+  for (const offset of [0, 0.5]) {
+    const input = join(directory, `${offset}.mov`);
+    const output = join(directory, `${offset}.m4a`);
+    execFileSync(ffmpegBin(), ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=s=16x16:d=2',
+      '-itsoffset', String(offset), '-f', 'lavfi', '-i', 'sine=r=48000:d=1',
+      '-c:v', 'mpeg4', '-c:a', 'pcm_s16le', input]);
+    await isolateToFile(input, output, 50);
+    const raw = execFileSync(ffmpegBin(), ['-loglevel', 'error', '-i', output, '-f', 'f32le', '-']);
+    const onset = new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4).findIndex(v => Math.abs(v) > 0.02);
+    assert.ok(Math.abs(onset - offset * 48000) < 48, String(onset));
+    onsets.push(onset);
+  }
+  console.log('Isolated AAC onset samples', onsets);
+  assert.ok(Math.abs(onsets[1] - onsets[0] - 24000) < 48);
+} finally {
+  await rm(directory, { recursive: true, force: true });
+}
 
 console.log('isolate-voice.verify: ok');

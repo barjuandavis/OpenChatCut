@@ -84,7 +84,7 @@ function parseJsonArray(text: string): unknown {
   const cleaned = text.replace(/^\s*```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '').trim();
   const start = cleaned.indexOf('[');
   const end = cleaned.lastIndexOf(']');
-  if (start < 0 || end <= start) throw new Error('模型输出里没有 JSON 数组');
+  if (start < 0 || end <= start) throw new Error('Model output contains no JSON array');
   return JSON.parse(cleaned.slice(start, end + 1));
 }
 
@@ -130,7 +130,7 @@ export function validateHighlights(
         let e2 = ei;
         while (e2 > si && (opts.words[e2].end - startMs) > opts.maxMs) e2 -= 1;
         if ((opts.words[e2].end - startMs) < (opts.minMs ?? 0)) continue;
-        const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim() : `精彩片段 ${cleaned.length + 1}`;
+        const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim() : `Highlight ${cleaned.length + 1}`;
         cleaned.push({
           startWordIndex: si,
           endWordIndex: e2,
@@ -140,7 +140,7 @@ export function validateHighlights(
         continue;
       }
     }
-    const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim() : `精彩片段 ${cleaned.length + 1}`;
+    const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim() : `Highlight ${cleaned.length + 1}`;
     cleaned.push({ startWordIndex: si, endWordIndex: ei, title, reason: typeof o.reason === 'string' ? o.reason : undefined });
   }
   cleaned.sort((a, b) => a.startWordIndex - b.startWordIndex || a.endWordIndex - b.endWordIndex);
@@ -182,7 +182,7 @@ export function heuristicHighlights(
       const score = (text.length / (dur / 1000))
         + ( /[?!？！]/.test(text) ? 8 : 0)
         + ( /\d/.test(text) ? 4 : 0);
-      const title = text.replace(/\s+/g, ' ').trim().slice(0, 24) || `片段 ${candidates.length + 1}`;
+      const title = text.replace(/\s+/g, ' ').trim().slice(0, 24) || `Clip ${candidates.length + 1}`;
       candidates.push({
         startWordIndex: i,
         endWordIndex: j,
@@ -351,12 +351,12 @@ export async function execHighlightTool(name: string, args: Args, ctx: AgentCont
     typeof args.itemId === 'string' ? args.itemId : undefined,
   );
   if (!hasOperationalTranscript(item)) {
-    return { error: '当前时间线没有已转写的视频/音频片段;请先用 transcribe_track 转写,再智能切片。' };
+    return { error: 'No transcribed audio or video clips on this timeline. Run transcribe_track before selecting highlights.' };
   }
 
   const ratio = typeof args.ratio === 'string' ? args.ratio : '9:16';
   const preset = ASPECT_PRESETS.find((p) => p.label === ratio);
-  if (!preset) return { error: `unknown ratio ${ratio}(可选 ${ASPECT_PRESETS.map((p) => p.label).join('/')})` };
+  if (!preset) return { error: `unknown ratio ${ratio} (options: ${ASPECT_PRESETS.map((p) => p.label).join('/')})` };
   const count = Number.isInteger(args.count) && (args.count as number) > 0 ? (args.count as number) : 3;
   // Duration bounds only when caller opts in (default leaves short LLM picks intact).
   const hasMin = Number.isFinite(Number(args.minSeconds));
@@ -400,7 +400,7 @@ export async function execHighlightTool(name: string, args: Args, ctx: AgentCont
   if (!highlights.length) {
     ctx.commands.switchTimeline(originalActiveId);
     return {
-      error: '转写内容不足以选出高光片段：模型与启发式都没有候选。请确认该片段的转写完整（可用 read_transcript 查看），或换一段口播内容更丰富的片段后再试。',
+      error: 'Neither the model nor the fallback rules found highlights. Check the full transcript with read_transcript or try a clip with more speech.',
     };
   }
 

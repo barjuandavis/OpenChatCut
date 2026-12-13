@@ -52,10 +52,10 @@ export function portableProposalRecord(
 ): StoredProposalRecord | undefined {
   if (raw === undefined) return undefined;
   const parsed = parseStoredProposalRecord(raw);
-  if (!parsed) throw new Error('工程包提案记录校验不通过');
+  if (!parsed) throw new Error('Invalid proposal record in project package');
   const { sessionGeneration: _sessionGeneration, ...proposal } = parsed;
   const portable = parseStoredProposalRecord(transformPortableValue(proposal, replacements));
-  if (!portable) throw new Error('工程包提案记录转换失败');
+  if (!portable) throw new Error('Could not convert the project package proposal record');
   return portable;
 }
 

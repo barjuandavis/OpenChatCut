@@ -1,3 +1,4 @@
+import { localized } from './ui-locale.ts';
 import {
   spawn,
   type ChildProcess,
@@ -14,7 +15,7 @@ const activeMediaProcesses = new Set<ChildProcess>();
 let mediaStartsPaused = false;
 /** Refuse shutdown while a child could outlive Electron and keep writing media. */
 export function pauseMediaProcessesForRestart(): () => void {
-  if (activeMediaProcesses.size) throw new Error('媒体处理仍在运行，请等待转码或导出完成后再迁移。');
+  if (activeMediaProcesses.size) throw new Error(localized({ en: 'Media processing is still running. Wait for transcoding or export to finish before migrating.', zh: '媒体处理仍在运行，请等待转码或导出完成后再迁移。' }));
   mediaStartsPaused = true;
   return () => { mediaStartsPaused = false; };
 }
@@ -72,7 +73,7 @@ export function spawnMediaProcess(
   args: string[],
   options: SpawnOptions = {},
 ): ChildProcess {
-  if (mediaStartsPaused) throw new Error('存储迁移重启中，已暂停新的媒体处理。');
+  if (mediaStartsPaused) throw new Error(localized({ en: 'New media processing is paused while restarting for storage migration.', zh: '存储迁移重启中，已暂停新的媒体处理。' }));
   const child = spawn(command, args, withWindowsHide(options));
   activeMediaProcesses.add(child);
   child.once('close', () => activeMediaProcesses.delete(child));

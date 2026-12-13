@@ -3,6 +3,7 @@
 // (a rejected/no-op action must return the ORIGINAL state, or historyReduce
 // records a phantom undo step and clears redo). npx tsx src/editor/reducerGuards.verify.ts
 import assert from 'node:assert/strict';
+import { directionalSelection } from './multiSelect';
 import { projectReduce, reduce } from './reduce';
 import type { ProjectDoc, TimelineItem, TimelineState } from './types';
 import type { TransitionItem } from './transitionTypes';
@@ -21,6 +22,80 @@ const seamState = (): TimelineState => ({
   items: [clip({}), clip({ id: 'b', startFrame: 60 })],
   transitions: [transition],
 });
+
+{
+  const state: TimelineState = {
+    ...seamState(), transitions: [], selectedId: 'b',
+    tracks: { V2: { locked: true } },
+    items: [
+      clip({ id: 'b', startFrame: 120 }), clip({ startFrame: 20 }),
+      clip({ id: 'tie', track: 'A1', startFrame: 120 }),
+      clip({ id: 'later', track: 'A1', startFrame: 200 }),
+      clip({ id: 'locked', track: 'V2', startFrame: 120 }),
+    ],
+  };
+  assert.deepEqual(directionalSelection(state, 'backward'), ['a', 'tie', 'b']);
+  assert.deepEqual(directionalSelection(state, 'forward'), ['tie', 'later', 'b']);
+  assert.deepEqual(directionalSelection({ ...state, selectedId: null }, 'forward'), []);
+  const toggle = { type: 'toggleTrack', track: 'V1', flag: 'magnetise' } as const;
+  assert.equal(reduce(state, { ...toggle, track: 'V2' }), state);
+  const packed = reduce(state, toggle);
+  assert.deepEqual(packed.items.map((item) => item.startFrame), [60, 0, 120, 200, 120]);
+  const remove = { type: 'remove', id: 'a', ripple: false } as const;
+  assert.equal(reduce(JSON.parse(JSON.stringify(packed)), remove).items[0].startFrame, 0);
+  assert.equal(reduce(reduce(packed, toggle), remove).items[0].startFrame, 60);
+  assert.equal(reduce(state, { type: 'track.tighten', track: 'V1' }).items[0].startFrame, 80);
+}
+
+{
+  // Magnetised track: a batch plans against the pre-batch timeline, so gaps close once at the end.
+  const timeline = { ...seamState(), transitions: [], tracks: { V1: { magnetise: true } }, id: 'tl', name: 'Main', order: 0 };
+  const doc = { activeTimelineId: 'tl', timelines: [timeline], assets: [] } as unknown as ProjectDoc;
+  const batched = projectReduce(doc, { type: 'batch', actions: [
+    { type: 'split', id: 'a', atFrame: 30, newId: 'a2' },
+    { type: 'remove', id: 'a2', ripple: false },
+    { type: 'split', id: 'b', atFrame: 90, newId: 'b2' },
+    { type: 'remove', id: 'b', ripple: false },
+  ] });
+  assert.deepEqual(batched.timelines[0].items.map((item) => [item.id, item.startFrame, item.durationInFrames]),
+    [['a', 0, 30], ['b2', 30, 30]], 'the second cut must land where the planner aimed it');
+  // Dragging the last clip away snaps straight back: same state, so no phantom undo step.
+  const state: TimelineState = timeline;
+  assert.equal(reduce(state, { type: 'move', id: 'b', startFrame: 200, track: 'V1' }), state);
+  // A document that arrives unpackable must not freeze later edits, and magnetise can be switched off while locked.
+  const stuck: TimelineState = { ...state, tracks: { V1: { magnetise: true, locked: true } },
+    items: [clip({}), clip({ id: 'b', startFrame: 90 }), clip({ id: 'c', track: 'V2' })] };
+  assert.notEqual(reduce(stuck, { type: 'setVolume', id: 'c', volume: 0.5 }), stuck);
+  assert.equal(reduce(stuck, { type: 'toggleTrack', track: 'V1', flag: 'magnetise' }).tracks?.V1?.magnetise, false);
+  // Normalization survives a shrink of the clip's window and is dropped when the window grows.
+  const normalized: TimelineState = { ...seamState(), transitions: [],
+    items: [clip({ srcInFrame: 30, normalizedAudioSrc: '/media/uploads/n.wav' })] };
+  const shrunk = reduce(normalized, { type: 'split', id: 'a', atFrame: 30, newId: 'tail' });
+  assert.deepEqual(shrunk.items.map((item) => item.normalizedAudioSrc), ['/media/uploads/n.wav', '/media/uploads/n.wav']);
+  assert.equal(reduce(normalized, { type: 'setSpeed', id: 'a', rate: 2 }).items[0].normalizedAudioSrc, undefined);
+}
+
+for (const mode of ['linked', 'sync-lock'] as const) {
+  const toggle = { type: 'toggleTrack', track: 'V1', flag: 'magnetise' } as const;
+  const state: TimelineState = {
+    ...seamState(), transitions: [],
+    items: [clip({}), clip({ id: 'b', startFrame: 90 }),
+      clip({ id: 'audio', kind: 'audio', track: 'A1', startFrame: 100 })],
+    linkGroups: [{ id: 'av', anchorItemId: 'b', itemIds: ['b', 'audio'], mode }],
+  };
+  const packed = reduce(state, toggle);
+  assert.deepEqual(packed.items.map((item) => item.startFrame), [0, 60, 70]);
+  assert.deepEqual(reduce(state, { type: 'track.tighten', track: 'V1' }).items, packed.items);
+  const remove = { type: 'remove', id: 'a', ripple: false } as const;
+  assert.deepEqual(reduce(packed, remove).items.map((item) => item.startFrame), [0, 10]);
+  const locked = { ...packed, tracks: { ...packed.tracks, A1: { locked: true } } };
+  assert.equal(reduce(locked, remove), locked);
+  const collision = { ...state, items: [...state.items, clip({ id: 'other', track: 'A1', startFrame: 30 })] };
+  assert.equal(reduce(collision, toggle), collision);
+  const negative = { ...state, items: state.items.map((item) => item.id === 'audio' ? { ...item, startFrame: 10 } : item) };
+  assert.equal(reduce(negative, toggle), negative);
+  assert.equal(reduce(packed, { ...toggle, track: 'A1' }), packed);
+}
 
 // ── no-op reference stability(有转场在场时被拒/被夹为 0 的 action 不得产生新 state) ──
 {

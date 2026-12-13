@@ -62,6 +62,8 @@ function drawFit(ctx: CanvasRenderingContext2D, source: CanvasImageSource, fit: 
   ctx.drawImage(source, (W - dw) / 2, (H - dh) / 2, dw, dh);
 }
 
+const STALL_FALLBACK_MS = 250;
+
 export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewStatus }: ClipFxProps) {
   const frame = useCurrentFrame() + frameOffset;
   const { fps } = useVideoConfig();
@@ -77,8 +79,22 @@ export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewSta
   const failedAdapterRef = useRef<{ definitionKey: string; reason: SelectedPreviewFallbackReason } | null>(null);
   const stagedRenderKeyRef = useRef<string | null>(null);
   const hasRenderedRef = useRef(false);
+  const stallStartRef = useRef<number | null>(null);
   const [hasRendered, setHasRendered] = useState(false);
+  const sourceKey = `${item.id}\u0000${item.kind}\u0000${item.src ?? ''}`;
+  const prevSourceKeyRef = useRef(sourceKey);
   const trimBefore = sourceFrameAt(item, frameOffset);
+
+  useLayoutEffect(() => {
+    if (prevSourceKeyRef.current === sourceKey) return;
+    prevSourceKeyRef.current = sourceKey;
+    hasRenderedRef.current = false;
+    stagedRenderKeyRef.current = null;
+    stallStartRef.current = null;
+    if (canvasRef.current) canvasRef.current.style.opacity = '0';
+    if (sourceLayerRef.current) sourceLayerRef.current.style.opacity = '1';
+    setHasRendered(false);
+  }, [sourceKey]);
 
   const staging = useMemo(() => {
     const c = document.createElement('canvas');
@@ -96,29 +112,18 @@ export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewSta
     () => JSON.stringify([frame, fit, width, height, active.map(({ fx }) => [fx.id, fx.overrides])]),
     [frame, fit, width, height, active],
   );
+  // Stable callback ref so neither <MediaVideo> nor <OffthreadVideo> sees a
+  // new onVideoFrame identity every frame (avoiding per-frame callback churn
+  // during playback and blob-URL reload warnings in headless export).
+  const frameTargetRef = useRef({ fit, renderKey });
+  useLayoutEffect(() => {
+    frameTargetRef.current = { fit, renderKey };
+  }, [fit, renderKey]);
   const onVideoFrame = useCallback(
     (source: CanvasImageSource) => {
       const ctx = staging.getContext('2d');
       if (!ctx) return;
-      drawFit(ctx, source, fit);
-      stagedRenderKeyRef.current = renderKey;
-    },
-    [fit, renderKey, staging],
-  );
-  // <OffthreadVideo> reloads its image element whenever onVideoFrame changes
-  // identity, just as it revokes that frame's blob URL for the next frame —
-  // one failed-load warning per rendered frame. A stable callback stages under
-  // the latest key instead: a server render mounts the next frame's image only
-  // after this frame's key is committed.
-  const offthreadTargetRef = useRef({ fit, renderKey });
-  useLayoutEffect(() => {
-    offthreadTargetRef.current = { fit, renderKey };
-  }, [fit, renderKey]);
-  const onOffthreadVideoFrame = useCallback(
-    (source: CanvasImageSource) => {
-      const ctx = staging.getContext('2d');
-      if (!ctx) return;
-      const target = offthreadTargetRef.current;
+      const target = frameTargetRef.current;
       drawFit(ctx, source, target.fit);
       stagedRenderKeyRef.current = target.renderKey;
     },
@@ -168,8 +173,43 @@ export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewSta
       return () => finish();
     }
     let waitingReported = false;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearStallTimer = () => {
+      if (stallTimer !== null) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+    const emitWaitingFallback = () => {
+      if (waitingReported) return;
+      waitingReported = true;
+      canvas.style.opacity = '0';
+      if (sourceLayerRef.current) sourceLayerRef.current.style.opacity = '1';
+      if (hasRenderedRef.current) {
+        hasRenderedRef.current = false;
+        setHasRendered(false);
+      }
+      report('fallback', 'media-loading');
+    };
     const reportWaiting = () => {
       if (waitingReported) return;
+      if (!isRendering && hasRenderedRef.current) {
+        const now = performance.now();
+        if (stallStartRef.current === null) stallStartRef.current = now;
+        const remaining = STALL_FALLBACK_MS - (now - stallStartRef.current);
+        if (remaining <= 0) {
+          clearStallTimer();
+          emitWaitingFallback();
+          return;
+        }
+        if (stallTimer === null) {
+          stallTimer = setTimeout(() => {
+            stallTimer = null;
+            emitWaitingFallback();
+          }, remaining);
+        }
+        return;
+      }
       waitingReported = true;
       report('fallback', 'media-loading');
     };
@@ -183,8 +223,10 @@ export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewSta
         : !!imageRef.current?.complete;
       if (!mediaReady) { reportWaiting(); raf = requestAnimationFrame(tick); return; }
       if (active.some(({ def }) => def.cube && !cubeSettled(def.cube))) { reportWaiting(); raf = requestAnimationFrame(tick); return; }
+      clearStallTimer();
+      stallStartRef.current = null;
       try {
-        const runtime = ensureRuntimeSlot(runtimeRef, () => createGlRuntime(canvas));
+        const runtime = ensureRuntimeSlot(runtimeRef, () => createGlRuntime(canvas, { preserveDrawingBuffer: isRendering }));
         const ctx = staging.getContext('2d');
         if (!ctx) throw new Error('2d context unavailable');
         if (!decodedVideo && imageRef.current) drawFit(ctx, imageRef.current, fit);
@@ -213,8 +255,8 @@ export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewSta
       finish();
     };
     tick();
-    return () => { cancelAnimationFrame(raf); finish(); };
-  }, [active, definitionKey, fit, staging, item.id, item.kind, frame, fps, isRendering, renderKey, onPreviewStatus]);
+    return () => { cancelAnimationFrame(raf); clearStallTimer(); finish(); };
+  }, [active, definitionKey, fit, staging, item.id, item.kind, sourceKey, frame, fps, isRendering, renderKey, onPreviewStatus]);
 
   useEffect(() => () => {
     disposeRuntimeSlot(runtimeRef);
@@ -236,7 +278,7 @@ export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewSta
           ? <Img ref={imageRef} src={item.src!} style={{ width: '100%', height: '100%', objectFit: fit }} />
           : videoDecoder === 'offthread'
             ? <OffthreadVideo src={item.src!} trimBefore={offthreadTrimBefore(trimBefore, fps)} playbackRate={item.playbackRate ?? 1} muted
-                transparent={offthreadVideoTransparent(item.src!)} onVideoFrame={onOffthreadVideoFrame}
+                transparent={offthreadVideoTransparent(item.src!)} onVideoFrame={onVideoFrame}
                 style={{ width: '100%', height: '100%', objectFit: fit }} />
             : <MediaVideo src={item.src!} trimBefore={trimBefore} playbackRate={item.playbackRate ?? 1} muted
                 headless={isRendering} onVideoFrame={onVideoFrame} style={{ width: '100%', height: '100%' }} objectFit={fit} />}

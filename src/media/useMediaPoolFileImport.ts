@@ -51,7 +51,7 @@ interface MediaPoolFileImportState {
 function directoryNotice(result: DirectoryScanResult, t: typeof translate): string | null {
   const notices: string[] = [];
   if (result.unsupportedFiles > 0) {
-    notices.push(t('已跳过 {n} 个不支持的文件。', { n: result.unsupportedFiles }));
+    notices.push(t('Skipped {n} unsupported files.', { n: result.unsupportedFiles }));
   }
   return notices.length ? notices.join(' ') : null;
 }
@@ -62,9 +62,9 @@ function isPickerCancellation(reason: unknown): boolean {
 
 export function directoryImportErrorMessage(reason: unknown, t: typeof translate): string {
   if (reason instanceof DirectoryScanLimitError) {
-    if (reason.kind === 'files') return t('文件夹包含超过 {n} 个媒体文件，请选择较小的子文件夹。本次扫描未导入任何文件。', { n: reason.limit });
-    if (reason.kind === 'entries') return t('文件夹包含超过 {n} 个条目，请拆分导入。本次扫描未导入任何文件。', { n: reason.limit });
-    return t('文件夹嵌套超过 {n} 层，请选择更深的子文件夹。本次扫描未导入任何文件。', { n: reason.limit });
+    if (reason.kind === 'files') return t('The folder exceeds {n} media files. Choose a smaller subfolder. No files were imported from this scan.', { n: reason.limit });
+    if (reason.kind === 'entries') return t('The folder exceeds {n} entries. Split the import. No files were imported from this scan.', { n: reason.limit });
+    return t('The folder exceeds {n} nesting levels. Choose a deeper subfolder. No files were imported from this scan.', { n: reason.limit });
   }
   return mediaImportErrorMessage(reason);
 }
@@ -143,7 +143,7 @@ export function useMediaPoolFileImport(options: UseMediaPoolFileImportOptions): 
       setUploadRatio(1);
       return true;
     } catch (reason) {
-      setError(isPickerCancellation(reason) ? t('已取消导入；已开始的文件已处理完成。') : mediaImportErrorMessage(reason));
+      setError(isPickerCancellation(reason) ? t('Import cancelled; files already started have finished.') : mediaImportErrorMessage(reason));
       return false;
     } finally {
       if (controller && operation.current === controller) operation.current = null;
@@ -167,12 +167,12 @@ export function useMediaPoolFileImport(options: UseMediaPoolFileImportOptions): 
       controller.signal.throwIfAborted();
       setScanProgress(null);
       if (!result.scanned) return;
-      if (!result.files.length) { setError(t('文件夹中没有文件。')); return; }
+      if (!result.files.length) { setError(t('The folder is empty.')); return; }
       const targets = materializeDirectoryFolders(result, folderId, onCreateFolder);
       const notice = directoryNotice(result, t);
       if (await importFiles(result.files, folderId, targets, controller.signal) && notice) setError(notice);
     } catch (reason) {
-      if (isPickerCancellation(reason)) setError(t('已取消文件夹扫描，未导入任何文件。'));
+      if (isPickerCancellation(reason)) setError(t('Folder scan cancelled; no files imported.'));
       else setError(directoryImportErrorMessage(reason, t));
     } finally {
       if (operation.current === controller) operation.current = null;

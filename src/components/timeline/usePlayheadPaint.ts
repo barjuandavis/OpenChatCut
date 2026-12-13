@@ -102,6 +102,38 @@ export function attachPlayheadMediaSync(
   };
 }
 
+const matchesMediaSrc = (el: HTMLMediaElement, src: string): boolean =>
+  (el.currentSrc || el.src || '').includes(src);
+
+const isMediaPlayingReady = (el: HTMLMediaElement): boolean =>
+  !el.paused && el.readyState >= 2;
+
+export function createAudibleMediaFinder(getContainer: () => EventTarget | null) {
+  let cachedEl: HTMLMediaElement | null = null;
+  let cachedSrc: string | null = null;
+  return (item: AudibleAudioItem | null): HTMLMediaElement | null => {
+    if (!item) return null;
+    if (
+      cachedEl?.isConnected
+      && cachedSrc === item.src
+      && matchesMediaSrc(cachedEl, item.src)
+      && isMediaPlayingReady(cachedEl)
+    ) {
+      return cachedEl;
+    }
+    const container = getContainer();
+    if (!container || typeof (container as ParentNode).querySelectorAll !== 'function') return null;
+    const media = Array.from((container as ParentNode).querySelectorAll<HTMLMediaElement>('audio,video'));
+    if (!media.length) return null;
+    // Require an actively playing, ready element matching the audible item's src.
+    // Never fall back to an unrelated playing element whose clock belongs to a different clip.
+    const match = media.find((el) => matchesMediaSrc(el, item.src) && isMediaPlayingReady(el)) ?? null;
+    cachedEl = match;
+    cachedSrc = match ? item.src : null;
+    return match;
+  };
+}
+
 export function usePlayheadPaint({ playerRef, projectId, timelineId, fps, total, px, getAudibleItem }: PlayheadDeps) {
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
@@ -280,20 +312,9 @@ export function usePlayheadPaint({ playerRef, projectId, timelineId, fps, total,
     lastAudioFrameRef.current = null;
     let raf = 0;
     const latency = audioOutputLatencySeconds();
-    const findAudibleMediaElement = (item: AudibleAudioItem | null): HTMLMediaElement | null => {
-      const player = playerRef.current;
-      const container = (player as unknown as { getContainerNode?: () => EventTarget | null })?.getContainerNode?.();
-      if (!container || !(container instanceof HTMLElement)) return null;
-      const media = Array.from(container.querySelectorAll<HTMLMediaElement>('audio,video'));
-      if (!media.length) return null;
-      // Prefer the element matching the audible item's src; fall back to the
-      // first element that is actually playing.
-      if (item) {
-        const match = media.find((el) => (el.currentSrc || el.src).includes(item.src));
-        if (match) return match;
-      }
-      return media.find((el) => !el.paused && el.readyState >= 2) ?? null;
-    };
+    const findAudibleMediaElement = createAudibleMediaFinder(
+      () => (playerRef.current as unknown as { getContainerNode?: () => EventTarget | null })?.getContainerNode?.() ?? null,
+    );
     const loop = () => {
       const item = getAudibleItemRef.current?.(playheadRef.current) ?? null;
       const el = findAudibleMediaElement(item);

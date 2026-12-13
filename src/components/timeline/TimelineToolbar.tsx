@@ -27,7 +27,7 @@ function TB({ icon, title, onClick, active, disabled, tipRight }: {
   icon: IconName; title: string; onClick?: () => void; active?: boolean; disabled?: boolean; tipRight?: boolean;
 }) {
   return (
-    <button className={`cc-tip${tipRight ? ' cc-tip-r' : ''}`} data-tip={title} aria-label={title} onClick={onClick} disabled={disabled}
+    <button className={`cc-tip${tipRight ? ' cc-tip-r' : ''}`} data-tip={title} aria-label={title} aria-pressed={active} onClick={onClick} disabled={disabled}
       style={{ width: 24, height: 24, background: 'none', border: 'none', cursor: disabled ? 'default' : 'pointer', padding: 0, borderRadius: 4, display: 'grid', placeItems: 'center', lineHeight: 0, color: disabled ? theme.textDim : active ? theme.accent : theme.textMuted, opacity: disabled ? 0.4 : 1 }}
       onMouseEnter={(e) => { if (!disabled && !active) e.currentTarget.style.background = theme.panelAlt; }}
       onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; }}>
@@ -79,20 +79,20 @@ function TimelineMoreControl(props: {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeTimelineMenu(event.currentTarget);
       }}
     >
-      <summary aria-label={t('更多操作')} title={t('更多操作')}><Icon name="more" size={16} /></summary>
+      <summary aria-label={t('More actions')} title={t('More actions')}><Icon name="more" size={16} /></summary>
       <div className="cc-track-create-menu cc-timeline-more-menu">
         <button disabled={!props.sceneEnabled} onClick={(event) => runMenuAction(event, () => props.onScene(restoreFocus), false)}>
-          <Icon name="sparkles" size={15} />{t('场景检测')}
+          <Icon name="sparkles" size={15} />{t('Scene detection')}
         </button>
         <button disabled={!props.trackingEnabled} onClick={(event) => runMenuAction(event, () => props.onTracking(restoreFocus), false)}>
-          <Icon name="tracking" size={15} />{t('运动跟踪')}
+          <Icon name="tracking" size={15} />{t('Motion tracking')}
         </button>
         <div className="cc-track-create-separator" />
         <button className={props.placeMode === 'insert' ? 'selected' : ''} onClick={(event) => runMenuAction(event, () => props.onPlaceMode('insert'))}>
-          <Icon name="insert" size={15} />{t('插入落轨')}
+          <Icon name="insert" size={15} />{t('Insert placement')}
         </button>
         <button className={props.placeMode === 'overwrite' ? 'selected' : ''} onClick={(event) => runMenuAction(event, () => props.onPlaceMode('overwrite'))}>
-          <Icon name="film" size={15} />{t('覆盖落轨')}
+          <Icon name="film" size={15} />{t('Overwrite placement')}
         </button>
       </div>
     </details>
@@ -150,19 +150,21 @@ export function TimelineToolbar({
       <div className="cc-timeline-tool-group">
         <TrackCreateControl commands={commands} />
         <ToolSep />
-        <TB icon="cursor" title={t('选择模式 (V)：拖动移动 / 裁剪首尾')} active={editMode === 'selection'} onClick={() => invokeAction('interaction-mode-selection', undefined, 'toolbar')} />
-        <TB icon="trim" title={t('修剪模式 (N)：裁剪片段边缘，后续片段自动跟随合缝（波纹）')} active={editMode === 'trim'} onClick={() => invokeAction('interaction-mode-trim', undefined, 'toolbar')} />
+        <TB icon="cursor" title={t('Selection mode (V): drag to move / trim edges')} active={editMode === 'selection'} onClick={() => invokeAction('interaction-mode-selection', undefined, 'toolbar')} />
+        <TB icon="selectBackward" title={t('Select clips starting at or before the selected clip ([)')} disabled={!state.selectedId} onClick={() => invokeAction('select-backward', undefined, 'toolbar')} />
+        <TB icon="selectForward" title={t('Select clips starting at or after the selected clip (])')} disabled={!state.selectedId} onClick={() => invokeAction('select-forward', undefined, 'toolbar')} />
+        <TB icon="trim" title={t('Trim mode (N): trim clip edges; later clips follow to close the gap (ripple)')} active={editMode === 'trim'} onClick={() => invokeAction('interaction-mode-trim', undefined, 'toolbar')} />
         <TB
           icon="swap"
-          title={t('滑移模式 (U)：保持时间线位置和时长，仅拖动源素材区间')}
+          title={t('Slip mode (U): keep timeline position and duration, drag only the source range')}
           active={editMode === 'slip'}
           onClick={() => invokeAction('interaction-mode-slip', undefined, 'toolbar')}
         />
         <TB
           icon="rateStretch"
           title={editMode === 'rate-stretch'
-            ? t('退出比率拉伸，返回选择模式')
-            : t('比率拉伸：拖动片段首尾，保持源区间并改变播放速度')}
+            ? t('Exit Rate Stretch and return to Selection mode')
+            : t('Rate Stretch: drag either clip edge to preserve the source range and change playback speed')}
           active={editMode === 'rate-stretch'}
           onClick={() => invokeAction(
             editMode === 'rate-stretch' ? 'interaction-mode-selection' : 'interaction-mode-rate-stretch',
@@ -170,10 +172,10 @@ export function TimelineToolbar({
             'toolbar',
           )}
         />
-        <TB icon="blade" title={t('刀片模式 (B)：点击片段在该处切分')} active={editMode === 'blade'} onClick={() => invokeAction('interaction-mode-blade', undefined, 'toolbar')} />
-        <TB icon="pencil" title={t('钢笔模式 (P)：在选中片段上点击绘制关键帧（视觉片段=透明度，音频片段=音量；纵向=值，拖点改帧/值，右键删点）')} active={editMode === 'pen'} onClick={() => invokeAction('interaction-mode-pen', undefined, 'toolbar')} />
-        <TB icon="scissors" title={t('在播放头切分选中片段 (C)')} onClick={() => invokeAction('split', undefined, 'toolbar')} />
-        <TB icon="magnet" title={snapping ? t('磁性吸附：开 (S)') : t('磁性吸附：关 (S)')} active={snapping} onClick={() => invokeAction('snapping', undefined, 'toolbar')} />
+        <TB icon="blade" title={t('Blade mode (B): click a clip to split it there')} active={editMode === 'blade'} onClick={() => invokeAction('interaction-mode-blade', undefined, 'toolbar')} />
+        <TB icon="pencil" title={t('Pen mode (P): click the selected clip to draw keyframes (visual clips = opacity, audio clips = volume; vertical = value; drag a point to change frame/value, right-click to delete)')} active={editMode === 'pen'} onClick={() => invokeAction('interaction-mode-pen', undefined, 'toolbar')} />
+        <TB icon="scissors" title={t('Split the selected clip at the playhead (C)')} onClick={() => invokeAction('split', undefined, 'toolbar')} />
+        <TB icon="magnet" title={snapping ? t('Snapping: on (S)') : t('Snapping: off (S)')} active={snapping} onClick={() => invokeAction('snapping', undefined, 'toolbar')} />
         <ToolSep />
         <TimelineMoreControl
           placeMode={placeMode}
@@ -186,11 +188,11 @@ export function TimelineToolbar({
         <ToolSep />
         <span className="cc-mic-group">
           <TB icon="mic" active={recorder.recording}
-            title={recorder.recording ? t('● 录音中，点击停止') : recorder.error ? t('录音失败：{error}', { error: recorder.error }) : t('录制旁白（麦克风 → 音频轨）')}
+            title={recorder.recording ? t('● Recording, click to stop') : recorder.error ? t('Recording failed: {error}', { error: recorder.error }) : t('Record voiceover (microphone → audio track)')}
             disabled={!canRecord} onClick={recorder.toggle} />
           <Icon name="chevronDown" size={13} />
         </span>
-        {recorder.recording && <span title={t('录音中')} style={{ width: 8, height: 8, borderRadius: '50%', background: theme.accent, animation: 'cc-rec-pulse 1.2s ease-out infinite', flexShrink: 0 }} />}
+        {recorder.recording && <span title={t('Recording')} style={{ width: 8, height: 8, borderRadius: '50%', background: theme.accent, animation: 'cc-rec-pulse 1.2s ease-out infinite', flexShrink: 0 }} />}
         <TimelineSpeedControl
           item={speedItem}
           onChange={(rate) => { if (speedItem) commands.setItemSpeed(speedItem.id, rate); }}
@@ -199,22 +201,22 @@ export function TimelineToolbar({
       <div className="cc-timeline-transport">
       <TB
         icon={playing ? 'pause' : 'play'}
-        title={playing ? t('暂停 (空格)') : t('播放 (空格)')}
+        title={playing ? t('Pause (Space)') : t('Play (Space)')}
         active={playing}
         onClick={() => invokeAction('play-pause', undefined, 'toolbar')}
       />
       <span ref={timecodeRef} className="cc-timeline-timecode">{fmt(playheadFrame, state.fps)} / {fmt(total, state.fps)}</span>
       </div>
       <div className="cc-timeline-view-controls">
-      <TB icon="zoomOut" title={t('缩小时间轴 (⌘−)')} tipRight onClick={() => invokeAction('zoom-out', undefined, 'toolbar')} />
+      <TB icon="zoomOut" title={t('Zoom out timeline (⌘−)')} tipRight onClick={() => invokeAction('zoom-out', undefined, 'toolbar')} />
       <input type="range" min={MIN_TIME_ZOOM} max={6} step={0.01} value={zoom} onChange={(e) => setZoom(Number(e.target.value))}
-        title={t('缩放时间轴')} className="cc-timeline-zoom" />
-      <TB icon="zoomIn" title={t('放大时间轴 (⌘＋)')} tipRight onClick={() => invokeAction('zoom-in', undefined, 'toolbar')} />
-      <TB icon="fit" title={t('适配视图 (⇧Z)')} tipRight onClick={() => invokeAction('zoom-fit', undefined, 'toolbar')} />
+        title={t('Zoom timeline')} className="cc-timeline-zoom" />
+      <TB icon="zoomIn" title={t('Zoom in timeline (⌘＋)')} tipRight onClick={() => invokeAction('zoom-in', undefined, 'toolbar')} />
+      <TB icon="fit" title={t('Fit to view (⇧Z)')} tipRight onClick={() => invokeAction('zoom-fit', undefined, 'toolbar')} />
       <TimelineFrameRateControl fps={state.fps} lock={frameRateLock} onChange={commands.setProjectFps} />
-      <label className="cc-aspect-select cc-tip cc-tip-r" data-tip={t('画幅比例')}>
+      <label className="cc-aspect-select cc-tip cc-tip-r" data-tip={t('Aspect ratio')}>
         <Icon name="aspect" size={16} />
-        <select aria-label={t('画幅比例')} value={ASPECT_PRESETS.find((preset) => preset.width === state.width && preset.height === state.height)?.label ?? ''}
+        <select aria-label={t('Aspect ratio')} value={ASPECT_PRESETS.find((preset) => preset.width === state.width && preset.height === state.height)?.label ?? ''}
           onChange={(event) => {
             if (event.target.value === '__contain__' || event.target.value === '__cover__') {
               commands.setAspect(state.width, state.height, event.target.value === '__cover__' ? 'cover' : 'contain');
@@ -223,16 +225,16 @@ export function TimelineToolbar({
             const preset = ASPECT_PRESETS.find((entry) => entry.label === event.target.value);
             if (preset) commands.setAspect(preset.width, preset.height, state.fit);
           }}>
-          <optgroup label={t('画幅比例')}>{ASPECT_PRESETS.map((preset) => <option key={preset.label} value={preset.label}>{preset.label}</option>)}</optgroup>
-          <optgroup label={t('内容适配')}><option value="__contain__">{t('留边')}</option><option value="__cover__">{t('裁切')}</option></optgroup>
+          <optgroup label={t('Aspect ratio')}>{ASPECT_PRESETS.map((preset) => <option key={preset.label} value={preset.label}>{preset.label}</option>)}</optgroup>
+          <optgroup label={t('Content fit')}><option value="__contain__">{t('Letterbox')}</option><option value="__cover__">{t('Crop')}</option></optgroup>
         </select>
       </label>
       <button className={`cc-caption-toggle cc-tip cc-tip-r${captionsVisible ? ' active' : ''}`} data-tip={hasCaptions
         ? captionTracks.length
-          ? t('字幕显示')
-          : t('字幕显示（画面有 {n} 个文字素材，无字幕轨数据；关闭会一并隐藏）', { n: textClipCount })
-        : t('字幕显示（暂无字幕或文字素材，先转写或让 Agent 生成）')} aria-label={t('字幕显示')} disabled={!hasCaptions} onClick={() => commands.setCaptionsHidden(captionsVisible)}><Icon name="captions" size={17} /><span>{captionsVisible ? t('开启') : t('未开启')}</span><Icon name="chevronDown" size={13} /></button>
-      <TB icon="fullscreen" title={t('全屏预览')} tipRight onClick={() => invokeAction('fullscreen', undefined, 'toolbar')} />
+          ? t('Captions@@visibility')
+          : t('Caption display ({n} text assets on screen, no caption track data; turning off hides them too)', { n: textClipCount })
+        : t('Caption display (no captions or text assets yet; transcribe first or let the Agent generate)')} aria-label={t('Captions@@visibility')} disabled={!hasCaptions} onClick={() => commands.setCaptionsHidden(captionsVisible)}><Icon name="captions" size={17} /><span>{captionsVisible ? t('On@@state') : t('Off@@state')}</span><Icon name="chevronDown" size={13} /></button>
+      <TB icon="fullscreen" title={t('Fullscreen preview')} tipRight onClick={() => invokeAction('fullscreen', undefined, 'toolbar')} />
       </div>
       </div>
       {sceneDetectionOpen && sceneItem && (

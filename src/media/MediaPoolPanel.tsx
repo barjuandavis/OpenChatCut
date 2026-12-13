@@ -140,14 +140,14 @@ export function MediaPoolPanel({
   const submitPrompt = () => {
     const value = promptValue.trim();
     if (!promptState || !value) return;
-    if (promptState.rejectSlash && value.includes('/')) { setError(t('名称不能包含 /')); return; }
+    if (promptState.rejectSlash && value.includes('/')) { setError(t('Name cannot contain /')); return; }
     promptState.onSubmit(value);
     closePrompt();
   };
   const createFolder = (restoreFocus: () => void) => {
     modalFocus.remember(restoreFocus);
     openPrompt({
-      title: '新文件夹名称', initialValue: '', rejectSlash: true,
+      title: "New folder name", initialValue: '', rejectSlash: true,
       onSubmit: (name) => setCurrentFolderId(onCreateFolder(name, currentFolderId)),
     });
   };
@@ -169,14 +169,14 @@ export function MediaPoolPanel({
   ), [assets, folders]);
   const renameFolderTarget = (folder: MediaFolder) => {
     openPrompt({
-      title: '重命名文件夹', initialValue: folder.name, rejectSlash: true,
+      title: "Rename folder", initialValue: folder.name, rejectSlash: true,
       onSubmit: (name) => onRenameFolder(folder.id, name),
     });
   };
   const renameFolder = () => currentFolder && renameFolderTarget(currentFolder);
   const requestDeleteFolder = useCallback((folder: MediaFolder) => {
     if (!folderIsEmpty(folder.id)) {
-      setError(t('只能删除空文件夹，请先移出或删除其中的内容'));
+      setError(t('Only empty folders can be deleted; move or delete their contents first'));
       return;
     }
     setDeleteState({ id: folder.id, name: folder.name, parentId: folder.parentId });
@@ -216,7 +216,7 @@ export function MediaPoolPanel({
   const renameAssets = (targets: MediaAsset[]) => {
     if (!targets.length) return;
     openPrompt({
-      title: targets.length > 1 ? '批量重命名素材' : '素材显示名称',
+      title: targets.length > 1 ? "Batch rename media" : "Asset display name",
       initialValue: targets.length > 1 ? '' : targets[0]!.name,
       onSubmit: (name) => {
         const entries = batchAssetRename(targets, name);
@@ -285,7 +285,7 @@ export function MediaPoolPanel({
     ...(showFolders && currentFolder ? [{
       kind: 'parent' as const,
       parentId: currentFolder.parentId,
-      parentName: parentFolder?.name ?? t('我的素材'),
+      parentName: parentFolder?.name ?? t('My Media'),
     }] : []),
     ...(showFolders ? childFolders.map((folder) => ({ kind: 'folder' as const, folder })) : []),
     ...visible.map((asset) => ({ kind: 'asset' as const, asset })),
@@ -374,17 +374,17 @@ export function MediaPoolPanel({
       <MusicModelsNotice cards={musicAnalysis} />
 
       {(currentFolder || favoritesOnly || childFolders.length > 0) && <div className="cc-media-breadcrumb">
-        <button aria-label={t('返回上级文件夹')} disabled={!currentFolder && !favoritesOnly} onClick={() => {
+        <button aria-label={t('Back to parent folder')} disabled={!currentFolder && !favoritesOnly} onClick={() => {
           if (favoritesOnly) setFavoritesOnly(false);
           else setCurrentFolderId(currentFolder?.parentId);
         }}>←</button>
-        <span>{t('我的素材')}{favoritesOnly ? ` / ${t('收藏夹')}` : currentFolder ? ` / ${folderPath(currentFolder, folders)}` : ''}</span>
-        {currentFolder && <button aria-label={t('重命名文件夹')} onClick={renameFolder}>{t('重命名')}</button>}
-        {currentFolder && <button aria-label={t('删除空文件夹')} disabled={assets.some((asset) => asset.folderId === currentFolder.id) || folders.some((folder) => folder.parentId === currentFolder.id)} onClick={deleteFolder}>{t('删除')}</button>}
+        <span>{t('My Media')}{favoritesOnly ? ` / ${t('Favorites')}` : currentFolder ? ` / ${folderPath(currentFolder, folders)}` : ''}</span>
+        {currentFolder && <button aria-label={t('Rename folder')} onClick={renameFolder}>{t('Rename')}</button>}
+        {currentFolder && <button aria-label={t('Delete empty folder')} disabled={assets.some((asset) => asset.folderId === currentFolder.id) || folders.some((folder) => folder.parentId === currentFolder.id)} onClick={deleteFolder}>{t('Delete')}</button>}
       </div>}
       {(error ?? directoryImportError) && <div className="cc-media-error">{error ?? directoryImportError}</div>}
-      {busy && <div className="cc-media-status">{t('正在导入素材…')}</div>}
-      {assets.length > 0 && <div className="cc-media-export-guide">{t('点击素材右上角“⋯”：图片、视频和音频可下载原文件，MG 可导出透明 MOV。')}</div>}
+      {busy && <div className="cc-media-status">{t('Importing media…@@pool')}</div>}
+      {assets.length > 0 && <div className="cc-media-export-guide">{t('Open the top-right menu: download original image, video, and audio files, or export MG as a transparent MOV.')}</div>}
 
       <MediaPoolGrid
         entries={gridEntries}

@@ -158,7 +158,7 @@ function useQualitySnapshot() {
   return { mode, preview };
 }
 
-function useProxySources(sources: readonly string[]): number {
+function useProxySources(sources: readonly string[]) {
   const [revision, setRevision] = useState(0);
   const quality = useQualitySnapshot();
   useEffect(() => {
@@ -170,11 +170,7 @@ function useProxySources(sources: readonly string[]): number {
     }
     return unsubscribe;
   }, [sources, quality.mode, quality.preview]);
-  // Re-resolve preview src when quality/preview-source mode flips even if proxy cache is quiet.
-  useEffect(() => {
-    setRevision((value) => value + 1);
-  }, [quality.mode, quality.preview]);
-  return revision;
+  return { revision, mode: quality.mode, preview: quality.preview };
 }
 
 function resolvePreviewSrc(src: string | undefined, proxy: PreviewProxyState): string | undefined {
@@ -185,7 +181,7 @@ function resolvePreviewSrc(src: string | undefined, proxy: PreviewProxyState): s
 export function usePreviewMediaSource(src: string | undefined, enabled = true) {
   const source = enabled && isPreviewable(src) ? src : '';
   const sources = useMemo(() => source ? [source] : [], [source]);
-  const revision = useProxySources(sources);
+  const { revision } = useProxySources(sources);
   const proxy = stateFor(source || undefined, shouldAutoRequestPreviewProxy());
   const previewSrc = resolvePreviewSrc(src, proxy);
   return {
@@ -204,9 +200,11 @@ export function usePreviewTimelineState(state: TimelineState) {
   const sources = useMemo(() => [...new Set(state.items
     .filter((item) => item.kind === 'video' && isPreviewable(item.src))
     .map((item) => item.src!))].sort(), [state.items]);
-  const revision = useProxySources(sources);
+  const { revision, mode, preview } = useProxySources(sources);
   const previewState = useMemo<TimelineState>(() => {
-    void revision; // recompute when the proxy cache bumps (proxies live in module state)
+    void revision; // recompute when the proxy cache or quality/preview mode changes
+    void mode;
+    void preview;
     return {
       ...state,
       items: state.items.map((item) => {
@@ -216,7 +214,7 @@ export function usePreviewTimelineState(state: TimelineState) {
         return previewSrc && previewSrc !== item.src ? { ...item, src: previewSrc } : item;
       }),
     };
-  }, [state, revision]);
+  }, [state, revision, mode, preview]);
   const proxies = sources.map((src) => ({ src, proxy: stateFor(src, shouldAutoRequestPreviewProxy()) }));
   return {
     state: previewState,
@@ -234,9 +232,11 @@ export function usePreviewProjectDoc(project: ProjectDoc, timelineId: string) {
     .flatMap((timeline) => timeline.items)
     .filter((item) => item.kind === 'video' && isPreviewable(item.src))
     .map((item) => item.src!))].sort(), [project.timelines, reachable]);
-  const revision = useProxySources(sources);
+  const { revision, mode, preview } = useProxySources(sources);
   const previewProject = useMemo<ProjectDoc>(() => {
-    void revision; // recompute when the proxy cache bumps (proxies live in module state)
+    void revision; // recompute when the proxy cache or quality/preview mode changes
+    void mode;
+    void preview;
     return {
       ...project,
       timelines: project.timelines.map((timeline) => ({
@@ -249,7 +249,7 @@ export function usePreviewProjectDoc(project: ProjectDoc, timelineId: string) {
         }),
       })),
     };
-  }, [project, revision]);
+  }, [project, revision, mode, preview]);
   const state = previewProject.timelines.find((timeline) => timeline.id === timelineId)!;
   return {
     project: previewProject,

@@ -1,3 +1,4 @@
+import { localized } from './ui-locale.ts';
 // xAI subscription session for the built-in Agent, managed server-side.
 //
 // Login itself is owned by the official Grok CLI (`grok login`, OAuth at
@@ -206,7 +207,7 @@ export async function refreshTokens(session: XaiSession): Promise<XaiSession> {
 async function invalidateSession(): Promise<void> {
   clearTimer();
   current = null;
-  statusError = '登录会话已失效，请重新导入。';
+  statusError = localized({ en: 'Your session has expired. Import it again.', zh: '登录会话已失效，请重新导入。' });
   dropSessionFile();
   retryDelayMs = RETRY_MIN_MS;
   await setKeys({ [ACCESS_KEY]: '' });
@@ -278,11 +279,11 @@ export function importXaiOauthFromCli(): Promise<XaiOauthStatus> {
     try {
       text = readFileSync(CLI_AUTH_JSON, 'utf8');
     } catch {
-      throw new Error('未找到 ~/.grok/auth.json。请先在终端运行官方 Grok CLI 登录：grok login，完成后回来点击导入。');
+      throw new Error(localized({ en: 'Could not find ~/.grok/auth.json. Run grok login in a terminal using the official Grok CLI, then return here and click Import.', zh: '未找到 ~/.grok/auth.json。请先在终端运行官方 Grok CLI 登录：grok login，完成后回来点击导入。' }));
     }
     const parsed = parseGrokAuthJson(text);
     if (!parsed) {
-      throw new Error('无法解析 ~/.grok/auth.json 中的登录会话。请先在终端运行 grok login 完成登录。');
+      throw new Error(localized({ en: 'Could not read the session in ~/.grok/auth.json. Run grok login in a terminal to sign in.', zh: '无法解析 ~/.grok/auth.json 中的登录会话。请先在终端运行 grok login 完成登录。' }));
     }
     const previous = current;
     try {
@@ -298,7 +299,7 @@ export function importXaiOauthFromCli(): Promise<XaiOauthStatus> {
       current = previous;
       statusError = messageOf(error).slice(0, 160);
       armTimer();
-      throw new Error(`登录会话已读取但刷新失败：${messageOf(error)}`);
+      throw new Error(localized({ en: `Session loaded, but refresh failed: ${messageOf(error)}`, zh: `登录会话已读取但刷新失败：${messageOf(error)}` }));
     }
   });
 }

@@ -186,13 +186,13 @@ export interface MediaNormalizationStatus extends NormalizationInfo {
 }
 
 export function normalizationMessage(info: NormalizationInfo): string {
-  if (info.reused) return t('复用已有兼容性缓存，无需新增视频文件');
-  if (!info.required) return t('源文件已兼容，无需生成视频副本');
-  const mode = info.mode === 'audio-transcode' ? t('保留视频流，仅将音频转换为 AAC')
-    : info.mode === 'video-transcode' ? t('转换视频，保留音频流')
-    : info.mode === 'video-audio-transcode' ? t('转换视频和音频') : t('重新封装，保留视频和音频流');
-  return t('兼容性处理：{mode}。原因：{reason}。源文件 {sourceBytes} 字节，预计额外占用约 {additionalBytes} 字节', {
-    mode, reason: info.reason === 'source container requires MP4 remux' ? t('源容器需要重新封装为 MP4') : info.reason,
+  if (info.reused) return t('Reusing an existing compatible cache; no new video file needed');
+  if (!info.required) return t('The source is compatible; no video copy needed');
+  const mode = info.mode === 'audio-transcode' ? t('Preserve the video stream and convert audio to AAC')
+    : info.mode === 'video-transcode' ? t('Convert video and preserve the audio stream')
+    : info.mode === 'video-audio-transcode' ? t('Convert video and audio') : t('Remux and preserve video and audio streams');
+  return t('Compatibility processing: {mode}. Reason: {reason}. Source: {sourceBytes} bytes; estimated additional space: {additionalBytes} bytes', {
+    mode, reason: info.reason === 'source container requires MP4 remux' ? t('The source container needs to be remuxed to MP4') : info.reason,
     sourceBytes: info.sourceBytes, additionalBytes: info.estimatedAdditionalBytes,
   });
 }
@@ -247,7 +247,7 @@ export async function normalizeUploadedVideo(
     throw new Error('server returned no media path');
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    throw new Error(t('视频兼容性处理失败：{error}', { error: message }));
+    throw new Error(t('Video compatibility processing failed: {error}', { error: message }));
   }
 }
 

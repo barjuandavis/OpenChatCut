@@ -84,7 +84,7 @@ export class ToolFailureTracker {
       .join('; ');
     const locale = getLocale();
     if (locale === 'zh') {
-      return `有工具调用失败，未能完成请求（${details}）。本次没有成功执行的记录。`;
+      return `The request failed because of tool errors (${details}). No successful operations were recorded.`;
     }
     if (locale === 'ru') {
       return `Запрос не выполнен из-за сбоя инструмента (${details}). Успешное выполнение этой операции не зафиксировано.`;

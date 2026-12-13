@@ -148,6 +148,8 @@ export function isTimelineItem(value: unknown): value is TimelineItem {
     && finite(item.durationInFrames) && Number.isInteger(item.durationInFrames) && item.durationInFrames > 0
     && optionalFinite(item.srcInFrame) && (item.srcInFrame === undefined || item.srcInFrame >= 0)
     && optionalFinite(item.playbackRate) && (item.playbackRate === undefined || item.playbackRate > 0)
+    && (item.normalizedAudioSrc === undefined || typeof item.normalizedAudioSrc === 'string')
+    && (item.processedAudioSrc === undefined || typeof item.processedAudioSrc === 'string')
     && optionalFinite(item.volume) && (item.volume === undefined || (item.volume >= 0 && item.volume <= 2))
     && (item.backgroundFill === undefined || typeof item.backgroundFill === 'boolean')
     && (item.backgroundFillStrength === undefined || isBackgroundFillStrength(item.backgroundFillStrength))
@@ -413,7 +415,7 @@ export function timelineToV1(value: TimelineState): LooseProjectShape & { versio
   const timeline: Timeline = {
     ...raw,
     id,
-    name: typeof raw.name === 'string' && raw.name ? raw.name : '序列 1',
+    name: typeof raw.name === 'string' && raw.name ? raw.name : 'Sequence 1',
     order: typeof raw.order === 'number' ? raw.order : 0,
   };
   return { version: 1, timelines: [timeline], activeTimelineId: id };

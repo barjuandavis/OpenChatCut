@@ -27,7 +27,7 @@ export function acknowledgeContinuation(projectId: string, metadata: ServerRunMe
 function prepareContinuation(environment: ServerRunSendEnvironment, stored: StoredServerRun,
   text: string, options: AgentSendOptions): StoredContinuation {
   if (stored.pendingContinuation) {
-    if (stored.pendingContinuation.text !== text) throw new Error('上一条继续指令尚未确认，请重发该指令，或刷新核对后再发送新消息。');
+    if (stored.pendingContinuation.text !== text) throw new Error('The previous instruction is still unconfirmed. Resend it or refresh and check its status before sending a new message.');
     return stored.pendingContinuation;
   }
   const entries = resolveAgentReferences(environment.refs.context.current, options.references ?? []);
@@ -54,7 +54,7 @@ async function postContinuation(environment: ServerRunSendEnvironment, stored: S
   });
   if (response.status !== 202 && response.status !== 200) {
     const body = await response.json().catch(() => ({})) as { error?: string };
-    throw new Error(`继续任务尚未获准：${body.error ?? `HTTP ${response.status}`}`);
+    throw new Error(`Task continuation has not been approved: ${body.error ?? `HTTP ${response.status}`}`);
   }
   const body = await response.json() as { continuationId?: string };
   if (readStoredServerRun(environment.projectId)?.runId !== stored.runId) return;
@@ -66,7 +66,7 @@ async function postContinuation(environment: ServerRunSendEnvironment, stored: S
 
 function retainUnsentInstruction(environment: ServerRunSendEnvironment, text: string, reason: string): void {
   environment.appendMessage({ role: 'note',
-    text: `${reason}\n本次消息尚未发送，已保留原文，可复制并在恢复后重新发送：\n${text}` });
+    text: `${reason}\nMessage kept for resending. Copy it and send it again after recovery:\n${text}` });
 }
 
 /** Returns true whenever the old run owns this send, including unresolved evidence. */
@@ -78,7 +78,7 @@ export async function continuePausedServerRun(environment: ServerRunSendEnvironm
   // composer therefore submits here, so retain the instruction instead of
   // letting submit clear it without a trace (#274).
   if (environment.refs.frozenRun?.current === stored.runId) {
-    retainUnsentInstruction(environment, text, '该任务正在等待核对，消息尚未发送。');
+    retainUnsentInstruction(environment, text, 'The task is awaiting verification. Your message was not sent.');
     return true;
   }
   if (environment.refs.running.current) return true;
@@ -97,7 +97,7 @@ export async function continuePausedServerRun(environment: ServerRunSendEnvironm
       stored = readStoredServerRun(projectId)!;
       pendingAccepted = false;
     } else if (pendingAccepted && stored.pendingContinuation?.text !== text.trim()) {
-      retainUnsentInstruction(environment, text, '上一条继续指令已确认，正在恢复任务。');
+      retainUnsentInstruction(environment, text, 'Previous instruction confirmed. Resuming the task.');
       environment.scheduleRecovery(stored.runId);
       return true;
     }
@@ -105,14 +105,14 @@ export async function continuePausedServerRun(environment: ServerRunSendEnvironm
       refs.running.current = false;
       if (stored.paused || (metadata.recovery && metadata.recovery.state !== 'finalized')) {
         patchStoredServerRun(projectId, { paused: false });
-        retainUnsentInstruction(environment, text, '正在核对并恢复上次任务的状态。');
+        retainUnsentInstruction(environment, text, 'Checking and restoring the previous task.');
         environment.scheduleRecovery(stored.runId);
         return true;
       }
       return false;
     }
     owned = await acquireServerRunOwnership(projectId, stored.runId);
-    if (!owned) throw new Error('服务端任务已由另一个页面接管，本页不会重复执行。');
+    if (!owned) throw new Error('Another page took over this server task. It will only run there.');
     refs.runId.current = stored.runId;
     refs.runProject.current = projectId;
     refs.capability.current = stored.capability ?? null;
@@ -132,7 +132,7 @@ export async function continuePausedServerRun(environment: ServerRunSendEnvironm
       references: stored.references ?? [], baseDoc: refs.context.current.getDoc(), resumed: true,
       durableTools: metadata.recovery?.tools ?? [] });
     if (!active()) return true;
-    if (recovery?.blocked) throw new Error('上次编辑仍无法核对，请重新核对或结束任务。');
+    if (recovery?.blocked) throw new Error('The previous edit is still unverified. Check again or end the task.');
     const activation = restoreServerRunToolActivation(stored.askOnly === true, stored.activeToolNames);
     if (!activation) throw new Error('Stored server run has an invalid active tool set.');
     const accepted = pendingAccepted || acknowledgeContinuation(projectId, metadata);

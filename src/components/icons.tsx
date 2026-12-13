@@ -2,7 +2,7 @@
 // toolbar/track-header glyphs — replaces emoji for a consistent editor chrome.
 
 export type IconName =
-  | 'plus' | 'cursor' | 'trim' | 'rateStretch' | 'blade' | 'scissors' | 'magnet' | 'mic' | 'chevronDown' | 'check' | 'brush' | 'cloud' | 'insert'
+  | 'plus' | 'selectBackward' | 'selectForward' | 'cursor' | 'trim' | 'rateStretch' | 'blade' | 'scissors' | 'magnet' | 'mic' | 'chevronDown' | 'check' | 'brush' | 'cloud' | 'insert'
   | 'play' | 'pause' | 'text' | 'copy' | 'trash' | 'bookmark' | 'prev' | 'next'
   | 'zoomOut' | 'zoomIn' | 'fit' | 'aspect' | 'captions' | 'fullscreen'
   | 'eye' | 'eyeOff' | 'volume' | 'volumeOff' | 'lock' | 'unlock'
@@ -21,6 +21,8 @@ const P: Record<IconName, string> = {
   plus: 'M12 5v14M5 12h14',
   // lucide wand-sparkles simplified (creative mode)
   wand: 'M15 4V2 M15 16v-2 M8 9h2 M20 9h2 M17.8 11.8L19 13 M17.8 6.2L19 5 M12.2 6.2L11 5 M3 21l9-9',
+  selectBackward: 'M21 3v18M16 8H4l4-4M4 8l4 4M16 16H4l4-4M4 16l4 4',
+  selectForward: 'M3 3v18M8 8h12l-4-4M20 8l-4 4M8 16h12l-4-4M20 16l-4 4',
   cursor: 'M5 3l6 15 2-6 6-2z',
   trim: 'M8 4v16M4 8h4M4 16h4 M16 4v16M16 8h4M16 16h4',
   rateStretch: 'M4 5v14 M20 5v14 M8 12h8 M11 9l-3 3 3 3 M13 9l3 3-3 3',

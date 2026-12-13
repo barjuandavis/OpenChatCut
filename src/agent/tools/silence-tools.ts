@@ -31,7 +31,7 @@ export async function execSilenceTool(name: string, args: Args, ctx: AgentContex
     return {
       ok: true,
       edited: [],
-      note: 'VAD 静音删除未启用（设置 → 本地模型 → 本地转写 → 删除静音（本地 VAD））；为避免把音乐、噪声或低声讲话当静音，未执行删除。请告知用户在该开关启用后重试。',
+      note: 'VAD silence removal is disabled. To protect music, noise, and quiet speech, nothing was removed. Ask the user to enable Settings → Local models → Local transcription → Remove silence (local VAD) and retry.',
     };
   }
   const params = {
@@ -95,18 +95,18 @@ export async function execSilenceTool(name: string, args: Args, ctx: AgentContex
         })),
       });
     } catch (e) {
-      skipped.push({ itemId: item.id, note: `分析失败: ${e instanceof Error ? e.message : String(e)}` });
+      skipped.push({ itemId: item.id, note: `Analysis failed: ${e instanceof Error ? e.message : String(e)}` });
     }
   }
 
   if (args.dryRun === true) {
     return { ok: true, dryRun: true, wouldEdit: edited, ...(skipped.length ? { skipped } : {}) };
   }
-  if (allActions.length) ctx.commands.batch(allActions, '删除静音');
+  if (allActions.length) ctx.commands.batch(allActions, 'Remove silence');
   return {
     ok: true,
     edited,
     ...(skipped.length ? { skipped } : {}),
-    ...(edited.length ? {} : { note: '未发现可删的死气段(阈值内没有足够长的静音)' }),
+    ...(edited.length ? {} : { note: 'No silent intervals met the minimum duration.' }),
   };
 }

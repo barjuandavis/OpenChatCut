@@ -4,8 +4,7 @@
 // pushed into a run — used to be written in one fixed language, because the server has
 // no navigator and no localStorage. The browser now mirrors its locale switch into the
 // non-secret UI_LOCALE setting (src/i18n/localeSync.ts), so every server message can ask
-// here instead of guessing. Unset means the app's original Chinese.
-import { getKey } from './keystore.ts';
+// here instead of guessing. Missing and unknown locales use English.
 
 export type UiLocale = 'zh' | 'en' | 'it' | 'ru' | 'ko' | 'th';
 
@@ -16,8 +15,15 @@ export function parseUiLocale(value: unknown): UiLocale | null {
   return LOCALES.has(tag) ? (tag as UiLocale) : null;
 }
 
+// Storage errors may be raised before the keystore can resolve its own directory.
+let current: UiLocale = 'en';
+
+export function setUiLocale(value: string): void {
+  current = parseUiLocale(value) ?? 'en';
+}
+
 export function uiLocale(): UiLocale {
-  return parseUiLocale(getKey('UI_LOCALE')) ?? 'zh';
+  return current;
 }
 
 /** Pick the variant for the current interface language; Italian, Russian, Korean and Thai fall back to English when not provided. */

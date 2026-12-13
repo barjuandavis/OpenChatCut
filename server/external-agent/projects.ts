@@ -1,3 +1,4 @@
+import { localized } from '../ui-locale.ts';
 import { randomUUID } from 'node:crypto';
 import { readStore, setStoredEntry } from '../plugins/project-store.ts';
 import { CURRENT_PROJECT_VERSION } from '../../shared/project-version.ts';
@@ -31,7 +32,7 @@ function emptyProject(args: Record<string, unknown>): unknown {
   const timelineId = `tl_${randomUUID()}`;
   const timeline = {
     id: timelineId,
-    name: '序列 1',
+    name: localized({ en: 'Sequence 1', zh: '序列 1' }),
     order: 0,
     fps: positiveNumber(args.fps, 30),
     width: positiveNumber(args.compositionWidth, 1920),

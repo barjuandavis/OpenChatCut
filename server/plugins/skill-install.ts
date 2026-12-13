@@ -1,3 +1,4 @@
+import { localized } from '../ui-locale.ts';
 // install_skill: download a GitHub skill repo into ~/.openchatcut/skills/<slug>/
 // so multi-file skills (references/scripts/assets/examples) install completely —
 // single-SKILL.md manage_skill create cannot carry support files. The panel
@@ -189,7 +190,7 @@ export function skillInstallPlugin(): Plugin {
         try {
           const body = await readJson(req);
           const result = await installGitHubSkill(body.repo, body.slug);
-          sendJson(res, 200, { ok: true, ...result, note: '技能已安装到用户技能目录，面板会自动展示。' });
+          sendJson(res, 200, { ok: true, ...result, note: localized({ en: 'Skill installed in your user skills directory. It will appear in the panel automatically.', zh: '技能已安装到用户技能目录，面板会自动展示。' }) });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           server.config.logger.error(`[api/skills/install] ${message}`);

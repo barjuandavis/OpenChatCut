@@ -93,8 +93,8 @@ assert.equal(llmOperationPath('runcrate'), '/chat/completions');
   assert.deepEqual(llmHeaders(reqFor('runcrate')), { authorization: 'Bearer rc-1' },
     'Runcrate uses its own provider key as an OpenAI-compatible Bearer');
   assert.deepEqual(llmHeaders(reqFor('xai-oauth')), {}, 'xAI OAuth 不回退到可能失效的持久化 token');
-  assert.match(llmErrorMessage(401, reqFor('kimi')), /Kimi.*设置.*API Key/, '认证错误给设置入口');
-  assert.match(llmErrorMessage(429, reqFor('openai')), /额度不足.*稍后重试/, '限流错误给额度提示');
+  assert.match(llmErrorMessage(401, reqFor('kimi')), /Kimi.*API key.*Settings/, '认证错误给设置入口');
+  assert.match(llmErrorMessage(429, reqFor('openai')), /quota exceeded.*try again later/, '限流错误给额度提示');
   for (const legacy of ['anthropic', 'gemini'] as const) {
     seedKeystore({ LLM_PROVIDER: legacy });
     assert.equal(llmProviderForRequest(), 'openai', `legacy saved LLM_PROVIDER=${legacy} falls back to openai when request omits header`);

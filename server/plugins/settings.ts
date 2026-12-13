@@ -1,3 +1,4 @@
+import { localized } from '../ui-locale.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { Plugin } from 'vite';
@@ -114,18 +115,18 @@ async function settingsBody(restartRequired = false) {
 }
 
 export function assertStorageRelocationAllowed(profile: RuntimeProfile, desktop = Boolean(process.versions.electron)): void {
-  if (!desktop) throw new StorageError('STORAGE_RELOCATION_UNAVAILABLE', '请在桌面端关闭工程库并迁移存储目录。');
-  if (isIsolatedDevProfile(profile) || process.env[DATA_DIR_ENV]?.trim()) throw new StorageError('STORAGE_RELOCATION_UNAVAILABLE', '当前工程目录由运行配置固定，不能从设置迁移。');
+  if (!desktop) throw new StorageError('STORAGE_RELOCATION_UNAVAILABLE', localized({ en: 'Use the desktop app to close the project library and migrate storage.', zh: '请在桌面端关闭工程库并迁移存储目录。' }));
+  if (isIsolatedDevProfile(profile) || process.env[DATA_DIR_ENV]?.trim()) throw new StorageError('STORAGE_RELOCATION_UNAVAILABLE', localized({ en: 'The runtime configuration fixes the project directory. You cannot migrate it from Settings.', zh: '当前工程目录由运行配置固定，不能从设置迁移。' }));
 }
 function storagePlan(patch: Record<string, unknown>, profile: RuntimeProfile): StorageRelocation {
   assertStorageRelocationAllowed(profile);
   const previousDataDir = readDataDirPointer();
   const raw = Object.hasOwn(patch, DATA_DIR_ENV) ? String(patch[DATA_DIR_ENV] ?? '') : previousDataDir ?? '';
   const dataDir = expandDataDir(raw);
-  if (raw.trim() && !dataDir) throw new StorageError('STORAGE_RELOCATION_INVALID', '工程位置必须是绝对路径。');
+  if (raw.trim() && !dataDir) throw new StorageError('STORAGE_RELOCATION_INVALID', localized({ en: 'The project location must be an absolute path.', zh: '工程位置必须是绝对路径。' }));
   const destination = dataDir ?? defaultRootDir(profile);
   const mediaRaw = (Object.hasOwn(patch, 'MEDIA_DIR') ? String(patch.MEDIA_DIR ?? '') : getKey('MEDIA_DIR')).trim();
-  if (mediaRaw.trim() && !expandMediaDir(mediaRaw)) throw new StorageError('STORAGE_RELOCATION_INVALID', '媒体位置必须是绝对路径。');
+  if (mediaRaw.trim() && !expandMediaDir(mediaRaw)) throw new StorageError('STORAGE_RELOCATION_INVALID', localized({ en: 'The media location must be an absolute path.', zh: '媒体位置必须是绝对路径。' }));
   const destinationMedia = expandMediaDir(mediaRaw) ?? relocatedMediaDestination(dataDir, destination, DEFAULT_UPLOAD_DIR);
   return { version: 1, id: randomUUID(), source: profile.rootDir, destination,
     sourceMedia: uploadDir(profile), sourceMediaRoots: [...uploadReadDirs(profile)], destinationMedia, dataDir, previousDataDir,

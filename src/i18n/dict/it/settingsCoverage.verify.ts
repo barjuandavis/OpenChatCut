@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from '@babel/parser';
+import { keyAliases } from '../../aliases';
 import { EN } from '../en';
 import { IT } from './index';
 import { SETTINGS_CATEGORIES } from '../../../components/settings/settingsSchema';
@@ -10,6 +11,10 @@ import type { SettingsField, SettingsVendorPage } from '../../../components/sett
 const ROOT = process.cwd();
 const SETTINGS_ROOT = path.join(ROOT, 'src', 'components', 'settings');
 const CJK = /[\u3400-\u9fff]/;
+// Dictionaries are keyed by the English source text; Chinese originals reach them through the alias table.
+const ALIASES = keyAliases(EN);
+const ENGLISH_KEYS = new Set(Object.values(ALIASES));
+const italian = (key: string): string | undefined => IT[ALIASES[key] ?? key];
 const IGNORED_NODE_KEYS = new Set([
   'type', 'start', 'end', 'loc', 'range', 'extra',
   'leadingComments', 'trailingComments', 'innerComments', 'comments', 'tokens', 'errors',
@@ -80,15 +85,20 @@ for (const filePath of walk(SETTINGS_ROOT).filter((file) => /\.tsx?$/.test(file)
   walkAst(ast, (node) => {
     const text = literalText(node);
     if (text && CJK.test(text) && EN[text]) settingsKeys.add(text);
+    // t('English key'): only the key argument counts, other English literals are not UI copy.
+    const callee = node.type === 'CallExpression' && isNode(node.callee) ? node.callee : null;
+    const key = callee?.type === 'Identifier' && callee.name === 't' && Array.isArray(node.arguments) && isNode(node.arguments[0])
+      ? literalText(node.arguments[0]) : null;
+    if (key && ENGLISH_KEYS.has(key)) settingsKeys.add(key);
   });
 }
 
-const missing = [...settingsKeys].filter((key) => !IT[key]).sort((a, b) => a.localeCompare(b));
+const missing = [...settingsKeys].filter((key) => !italian(key)).sort((a, b) => a.localeCompare(b));
 assert.deepEqual(missing, [], `Italian settings dictionary is missing ${missing.length} keys:\n${missing.join('\n')}`);
 
 const dataKeys = new Set<string>();
 function add(value: string | undefined): void {
-  if (value && CJK.test(value)) dataKeys.add(value);
+  if (value && (CJK.test(value) || ENGLISH_KEYS.has(value))) dataKeys.add(value);
 }
 function addField(field: SettingsField): void {
   add(field.label);
@@ -113,13 +123,13 @@ for (const category of SETTINGS_CATEGORIES) {
   }
 }
 
-const missingEnglishDataKeys = [...dataKeys].filter((key) => !EN[key]).sort((a, b) => a.localeCompare(b));
+const missingEnglishDataKeys = [...dataKeys].filter((key) => !ENGLISH_KEYS.has(key)).sort((a, b) => a.localeCompare(b));
 assert.deepEqual(
   missingEnglishDataKeys,
   [],
   `English settings dictionary is missing ${missingEnglishDataKeys.length} data keys:\n${missingEnglishDataKeys.join('\n')}`,
 );
-const missingItalianDataKeys = [...dataKeys].filter((key) => !IT[key]).sort((a, b) => a.localeCompare(b));
+const missingItalianDataKeys = [...dataKeys].filter((key) => !italian(key)).sort((a, b) => a.localeCompare(b));
 assert.deepEqual(
   missingItalianDataKeys,
   [],

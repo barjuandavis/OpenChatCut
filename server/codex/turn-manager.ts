@@ -1,3 +1,4 @@
+import { localized } from '../ui-locale.ts';
 import type {
   CodexAgentToolSpec,
   CodexToolResultRequest,
@@ -92,18 +93,18 @@ function sessionError(error: unknown): string {
  * app-server sends `{ error: { message, codexErrorInfo, ... }, willRetry }`;
  * the previous code dropped that detail behind a generic "Try again.", which
  * left users unable to act (e.g. an OpenAI usage-limit). Translate the common
- * fatal reasons into actionable Chinese copy and keep the original detail.
+ * fatal reasons into localized guidance and keep the original detail.
  */
 function codexErrorNotificationSummary(params: Record<string, unknown>): string {
   const err = object(params.error);
   const detail = typeof err?.message === 'string' ? err.message.trim().slice(0, ERROR_SUMMARY_LIMIT) : '';
   const reason = typeof err?.codexErrorInfo === 'string' ? err.codexErrorInfo : '';
   if (reason === 'usageLimitExceeded' || /usage limit|quota|credits|billing/i.test(detail)) {
-    const base = 'Codex 调用失败：当前 OpenAI Codex 的使用额度已用尽。请前往 chatgpt.com/codex/settings/usage 查看并充值，或等待配额重置后再试；也可以切换到其他模型（如 DeepSeek）。';
-    return detail ? `${base}\n（${detail}）` : base;
+    const base = localized({ en: 'Codex request failed. You have reached your OpenAI Codex usage limit. Visit chatgpt.com/codex/settings/usage to check your usage or buy credits, wait for the limit to reset, or switch models (for example, to DeepSeek).', zh: 'Codex 调用失败：当前 OpenAI Codex 的使用额度已用尽。请前往 chatgpt.com/codex/settings/usage 查看并充值，或等待配额重置后再试；也可以切换到其他模型（如 DeepSeek）。' });
+    return detail ? `${base}\n(${detail})` : base;
   }
-  if (detail) return `Codex 调用失败：${detail}`;
-  return 'Codex 调用失败。请稍后重试，或在模型下拉里切换到其他模型（如 DeepSeek）。';
+  if (detail) return localized({ en: `Codex request failed: ${detail}`, zh: `Codex 调用失败：${detail}` });
+  return localized({ en: 'Codex request failed. Try again later or choose another model such as DeepSeek.', zh: 'Codex 调用失败。请稍后重试，或在模型下拉里切换到其他模型（如 DeepSeek）。' });
 }
 
 function browserFailureSummary(result: unknown): string {

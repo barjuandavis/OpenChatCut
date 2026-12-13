@@ -155,7 +155,7 @@ try {
   assert.equal(posts.length, 0);
   assert.equal(recoveries, 1);
   assert(lateCompletion.messages.some((message) => message.role === 'note'
-    && message.text.includes('尚未发送') && message.text.includes(unsentAfterCompletion)),
+    && message.text.includes('kept for resending') && message.text.includes(unsentAfterCompletion)),
   'a message typed before discovering completion remains visible verbatim');
   assert.equal(readStoredServerRun(projectId)?.pendingContinuation, undefined);
 
@@ -171,7 +171,7 @@ try {
   assert.equal(posts.length, 0);
   assert.equal(recoveries, 1);
   assert(alreadyAccepted.messages.some((message) => message.role === 'note'
-    && message.text.includes('尚未发送') && message.text.includes(unsentDifferentInstruction)),
+    && message.text.includes('kept for resending') && message.text.includes(unsentDifferentInstruction)),
   'a different instruction remains visible while recovering an already accepted instruction');
   assert.equal(readStoredServerRun(projectId)?.pendingContinuation, undefined);
   assert.equal(readStoredServerRun(projectId)?.continuationTurns?.length, 1,

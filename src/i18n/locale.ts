@@ -1,11 +1,12 @@
-// Language status + t(): The original Chinese text is the key (no additional key namespace is created),
-// if the active-language dictionary cannot be found, it will fall back to Chinese.
+// Language status + t(): The English source text is the key (no additional key namespace is created),
+// if the active-language dictionary has no entry, the English text itself is shown.
 // Never go blank. Switch persistence localStorage('cc.locale'), subscription rerendering (useSyncExternalStore).
 // Rules: Use useT() (subscription switching) in React components; pure helper modules can directly import { t }
 //  — As long as the component that renders its output calls useT(), it will be recalculated when switching languages.
 // LLM interface (systemPrompt/tool ​​description/skill content) and persistent dynamic history tags do not enter i18n.
 // Default language: the saved choice wins; otherwise the system language (zh/it/ru/ko/th), and English for everything else.
 import { useSyncExternalStore } from 'react';
+import { keyText } from './aliases';
 import { ensureLocaleDict, localeDictReady, localeDicts } from './dictRegistry';
 
 export { ensureLocaleDict } from './dictRegistry';
@@ -93,7 +94,7 @@ export function setLocale(next: Locale): void {
   if (typeof document !== 'undefined') {
     document.documentElement.lang = DOCUMENT_LANG[next];
   }
-  // Switch the UI now — an unloaded dictionary renders the Chinese original
+  // Switch the UI now — an unloaded dictionary renders the English key
   // rather than nothing — then re-render once the dictionary lands. In practice
   // prefetchLocaleDicts() has already loaded it and no second pass happens.
   notifySubscribers();
@@ -110,12 +111,14 @@ export function prefetchLocaleDicts(): void {
   }
 }
 
-/** t('Selected {n}', { n: 3 }) - The Chinese original text is the key; the placeholder {name} has the same name in both languages. */
-export function t(zh: string, params?: Record<string, string | number>): string {
-  const { ui, uiFallback } = localeDicts(current);
-  const raw = ui[zh] ?? uiFallback[zh] ?? zh;
+/** t('{n} selected', { n: 3 }) - The English source text is the key; the placeholder {name} has the same name in every language.
+ * A legacy Chinese original is accepted too and resolves to the same entry. An untranslated key shows its English text. */
+export function t(key: string, params?: Record<string, string | number>): string {
+  const { ui, aliases } = localeDicts(current);
+  const canonical = aliases[key] ?? key;
+  const raw = ui[canonical] ?? keyText(canonical);
   if (!params) return raw;
-  return raw.replace(/\{(\w+)\}/g, (match, key: string) => (key in params ? String(params[key]) : match));
+  return raw.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match));
 }
 
 /** Two-way data localization: **data** names (template names, etc.) are displayed according to the current language in the table lookup. If not found, they are returned as they are.

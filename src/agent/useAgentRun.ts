@@ -87,7 +87,7 @@ export async function commitPersistentOperations(
   await turn.persistentSnapshot;
   if (turn.abortController.signal.aborted) return false;
   if (turn.persistentSaveError) {
-    showRunError(turn, '无法创建修改前版本，Agent 改动未应用。请检查本地存储后重试。');
+    showRunError(turn, 'Could not create a pre-edit version. Agent edits were not applied. Check local storage and try again.');
     return false;
   }
   turn.state.llmProviderRef.current = PROVIDER;
@@ -139,14 +139,14 @@ async function landOperations(
     if (afterDoc === currentDoc) return currentDoc;
     const saved = await persist(turn.projectId, afterDoc).catch(() => null);
     if (!saved?.saved) {
-      showRunError(turn, '无法保存工程，Agent 改动未应用。请检查本地存储后重试。');
+      showRunError(turn, 'Could not save the project. Agent edits were not applied. Check local storage and try again.');
       return null;
     }
     const liveDoc = turn.state.ctxRef.current.getDoc();
     if (turn.abortController.signal.aborted || liveDoc !== currentDoc) {
       const restored = await persist(turn.projectId, liveDoc).catch(() => null);
       if (turn.abortController.signal.aborted) {
-        if (!restored?.saved) showRunError(turn, 'Agent 已停止，但无法恢复工程存储。请重新打开工程并检查内容。');
+        if (!restored?.saved) showRunError(turn, 'The agent stopped, but project storage could not be restored. Reopen the project and check its contents.');
         return null;
       }
       continue;
@@ -155,7 +155,7 @@ async function landOperations(
     recordRunSession(turn, operations, currentDoc, afterDoc);
     return afterDoc;
   }
-  showRunError(turn, '保存期间工程持续发生其他修改，Agent 改动暂未应用；请稍后重试。');
+  showRunError(turn, 'The project kept changing during the save. Agent edits were not applied. Try again later.');
   return null;
 }
 
@@ -179,7 +179,7 @@ function recordRunSession(
   turn.state.setChangeLog((current) => appendAgentChange(current, session));
 }
 
-const RUN_SESSION_PLACEHOLDER = 'Agent 修改（进行中）';
+const RUN_SESSION_PLACEHOLDER = 'Agent edits (in progress)';
 
 /** The run is over: the row it grew during the run gets the model's own summary. */
 export function finalizeRunSession(turn: AgentTurn): void {
@@ -211,7 +211,7 @@ export async function createPendingProposal(
     return null;
   }
   if (turn.draftInvalidated) {
-    showRunError(turn, '生成期间工程发生了其他修改；素材已保存到媒体池，请重新发送落轨请求。');
+    showRunError(turn, 'The project changed during generation. Your media is in the media pool. Request timeline placement again.');
     return null;
   }
   if (!turn.runId) return null;

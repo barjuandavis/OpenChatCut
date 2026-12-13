@@ -93,7 +93,7 @@ export async function rotateAgentSessionGeneration(projectId: string): Promise<s
   let record: AgentSessionGenerationRecord;
   if (projectStoreRemoteAvailable()) {
     if (!projectStoreWriteCredential()) {
-      throw new Error('共享工程库为只读模式（未连接编辑器会话），Agent 上下文未清理');
+      throw new Error('Agent context was retained. The shared project library is read-only because no editor session is connected.');
     }
     const response = await requestProjectStore({
       operation: 'agent-session-rotate',

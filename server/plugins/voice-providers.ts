@@ -95,9 +95,9 @@ async function doubaoAudioBytes(response: Response): Promise<Buffer> {
 }
 
 export async function doubaoVoice(options: VoiceOptions, input: ValidVoiceRequest): Promise<Buffer> {
-  if (!options.doubaoApiKey) throw new Error('Doubao is not configured. Set DOUBAO_TTS_API_KEY in .env.local or 设置面板.');
+  if (!options.doubaoApiKey) throw new Error('Doubao is not configured. Set DOUBAO_TTS_API_KEY in .env.local or Settings.');
   const speaker = resolveDoubaoSpeaker(input.voiceId || options.doubaoVoiceId);
-  if (!speaker) throw new Error('Doubao voiceId is required: pass a speaker ID or set DOUBAO_TTS_VOICE_ID in Settings → 配音 / TTS → 豆包 TTS.');
+  if (!speaker) throw new Error('Doubao voiceId is required: pass a speaker ID or set DOUBAO_TTS_VOICE_ID in Settings → Voice / TTS → Doubao TTS.');
   const root = options.doubaoBaseUrl.trim().replace(/\/+$/, '');
   const response = await fetchWithProxy(root.endsWith('/api/v3/tts/create') ? root : `${root}/api/v3/tts/create`, {
     method: 'POST',
@@ -230,7 +230,7 @@ export async function speechifyVoice(options: VoiceOptions, input: ValidVoiceReq
 }
 
 export async function minimaxVoice(options: VoiceOptions, input: ValidVoiceRequest): Promise<MinimaxVoiceResult> {
-  if (!options.minimaxApiKey) throw new Error('MiniMax is not configured. Set MINIMAX_API_KEY in .env.local or 设置面板.');
+  if (!options.minimaxApiKey) throw new Error('MiniMax is not configured. Set MINIMAX_API_KEY in .env.local or Settings.');
   const body = minimaxVoiceBody(options.minimaxModel, input);
   const response = await fetchWithProxy(`${options.minimaxBaseUrl.replace(/\/$/, '')}/v1/t2a_v2`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${options.minimaxApiKey}` }, body: JSON.stringify(body),

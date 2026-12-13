@@ -11,7 +11,7 @@ import { TranscriptionError } from './assemblyai';
 import { localTranscribePathResumable } from './local-asr';
 
 const small = ASR_MODELS.find((model) => model.id === 'small')!;
-const SETTINGS_PAGE = /设置 → 本地模型 → 本地转写/;
+const SETTINGS_PAGE = /Settings → Local models → Local transcription/;
 
 const stored = new Map<string, string>([['cc.asrModel', 'small']]);
 Object.defineProperty(globalThis, 'localStorage', {
@@ -104,7 +104,7 @@ try {
   const onnxOnlyDesktop = await transcribe();
   assert.equal(nativeRequests, 1, 'no desktop request without the companion it loads');
   assert.ok(reachedBrowserDecode(onnxOnlyDesktop), 'the browser engine must be allowed to start');
-  assert.ok(onnxOnlyDesktop.notes.some((note) => note.includes('浏览器引擎')), 'the user is told which engine runs');
+  assert.ok(onnxOnlyDesktop.notes.some((note) => note.includes('browser engine')), 'the user is told which engine runs');
 
   // Browser client: the ONNX export alone is enough...
   desktopShell(false);
@@ -136,7 +136,7 @@ try {
   installed(false, false);
   const neither = detailOf(await transcribe());
   assert.equal(nativeRequests, 2);
-  assert.match(neither, /尚未安装任何模型/);
+  assert.match(neither, /No local transcription model is installed yet/);
   assert.match(neither, SETTINGS_PAGE);
   assert.equal(decodedSources, 2);
 

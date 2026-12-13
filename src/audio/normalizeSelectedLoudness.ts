@@ -14,9 +14,11 @@ export async function normalizeSelectedLoudness(
   if (!items.length || items.some((item) => item.kind !== 'audio' || !item.src)) return;
   const doc = getDoc();
   const snapshots = items.map((item) => captureTimelineItemSource(item, doc.assets));
-  const analyses = await analyzeLoudnessBatch(snapshots.map((snapshot) => snapshot.src));
-  const results = new Map(snapshots.map((snapshot) => {
-    const analysis = analyses.get(snapshot.src)!;
+  // Measure the file playback uses: a normalized or VST3 render replaces the source audio.
+  const audible = items.map((item, index) => item.normalizedAudioSrc ?? item.processedAudioSrc ?? snapshots[index]!.src);
+  const analyses = await analyzeLoudnessBatch(audible);
+  const results = new Map(snapshots.map((snapshot, index) => {
+    const analysis = analyses.get(audible[index]!)!;
     if (analysis.status === 'rejected') throw analysis.reason;
     return [snapshot.itemId, { sourceRevision: snapshot.sourceRevision, gain: gainForTarget(analysis.value, -14) }];
   }));

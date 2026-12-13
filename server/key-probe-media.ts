@@ -1,3 +1,4 @@
+import { localized } from './ui-locale.ts';
 // Media probes that are not a plain authenticated GET.
 //
 // Fal exposes no authenticated read-only endpoint: the queue API needs a request
@@ -23,7 +24,7 @@ const jsonResponse = (body: unknown): Response =>
 export const falProbe: ProbeDef = {
   needs: [['FAL_KEY']],
   run: async () => jsonResponse({ ok: true }),
-  okText: () => 'FAL_KEY 已配置 · Fal 无只读鉴权端点，未发起生成请求（不会计费）',
+  okText: () => localized({ en: 'FAL_KEY is set · Fal has no read-only authentication endpoint. No generation request was sent or billed.', zh: 'FAL_KEY 已配置 · Fal 无只读鉴权端点，未发起生成请求（不会计费）' }),
 };
 
 async function fileReady(path: string): Promise<boolean> {
@@ -51,20 +52,20 @@ export async function inspectLocalAsr(): Promise<LocalVerdict> {
   if (onnxTiers.length === 0 && nativeTiers.length === 0) {
     return {
       ok: false,
-      error: `本地模型未下载 · 请在 本地模型 → 本地转写 下载（缓存目录 ${cache}）`,
+      error: localized({ en: `No local model downloaded · Download one under Local models → Local transcription (cache: ${cache})`, zh: `本地模型未下载 · 请在 本地模型 → 本地转写 下载（缓存目录 ${cache}）` }),
     };
   }
   if (!binaryReady && onnxTiers.length === 0) {
     return {
       ok: false,
-      error: `whisper-cli 未找到，且没有浏览器可用的 ONNX 模型（已下载 GGML:${nativeTiers.join(', ')}）`,
+      error: localized({ en: `whisper-cli was not found and no browser ONNX model is available (downloaded GGML: ${nativeTiers.join(', ')})`, zh: `whisper-cli 未找到，且没有浏览器可用的 ONNX 模型（已下载 GGML:${nativeTiers.join(', ')}）` }),
     };
   }
   const engines: string[] = [];
   if (binaryReady && nativeTiers.length > 0) engines.push(`whisper-cli:${nativeTiers.join(', ')}`);
-  if (onnxTiers.length > 0) engines.push(`浏览器 ONNX:${onnxTiers.join(', ')}`);
-  if (!binaryReady) engines.push('whisper-cli 未找到（仅浏览器端可用）');
-  return { ok: true, note: `本地转写可用 · ${engines.join(' · ')}` };
+  if (onnxTiers.length > 0) engines.push(localized({ en: `Browser ONNX: ${onnxTiers.join(', ')}`, zh: `浏览器 ONNX:${onnxTiers.join(', ')}` }));
+  if (!binaryReady) engines.push(localized({ en: 'whisper-cli not found (browser only)', zh: 'whisper-cli 未找到（仅浏览器端可用）' }));
+  return { ok: true, note: localized({ en: `Local transcription available · ${engines.join(' · ')}`, zh: `本地转写可用 · ${engines.join(' · ')}` }) };
 }
 
 export const localAsrProbe: ProbeDef = {
@@ -74,7 +75,7 @@ export const localAsrProbe: ProbeDef = {
   postCheck: (bodyText) => {
     try {
       const body = JSON.parse(bodyText) as LocalVerdict;
-      return body.ok ? null : (body.error ?? '本地转写检查失败');
+      return body.ok ? null : (body.error ?? localized({ en: 'Local transcription check failed', zh: '本地转写检查失败' }));
     } catch {
       return null;
     }

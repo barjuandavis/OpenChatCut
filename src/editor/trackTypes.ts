@@ -20,6 +20,7 @@ export interface TrackFlags {
    * (collapsed = track-header collapse chevron → thin strip) */
   locked?: boolean;
   collapsed?: boolean;
+  magnetise?: boolean;
   /** anchor speech triggers ducking; follower music ducks under anchors */
   role?: TrackRole;
   audioRouting?: { duckDepthDb?: number };

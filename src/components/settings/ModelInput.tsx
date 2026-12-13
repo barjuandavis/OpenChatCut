@@ -39,9 +39,9 @@ export function RetirementHint({ model }: { readonly model: string }) {
   return (
     <span style={{ fontSize: 10.5, color: WARN }}>
       {isRetiredModel(model)
-        ? t('该模型已于 {date} 停用', { date: retirement.retiredAt })
-        : t('该模型将于 {date} 停用', { date: retirement.retiredAt })}
-      {retirement.replacement && <> {t('建议改用 {model}', { model: retirement.replacement })}</>}
+        ? t('This model was shut down on {date}', { date: retirement.retiredAt })
+        : t('This model will be shut down on {date}', { date: retirement.retiredAt })}
+      {retirement.replacement && <> {t('Use {model} instead', { model: retirement.replacement })}</>}
     </span>
   );
 }
@@ -65,8 +65,8 @@ export function ModelInput({ field, shown, models, reveal, loading, configured, 
       </div>
       <select
         value=""
-        aria-label={t('选择模型')}
-        title={t('选择模型')}
+        aria-label={t('Choose model')}
+        title={t('Choose model')}
         disabled={models.length === 0}
         aria-busy={loading === true}
         onChange={(event) => {
@@ -74,7 +74,7 @@ export function ModelInput({ field, shown, models, reveal, loading, configured, 
         }}
         style={{ ...select, width: 118, flex: '0 0 118px' }}
       >
-        <option value="">{loading ? t('读取中…') : t('选择模型')}</option>
+        <option value="">{loading ? t('Loading…@@reading') : t('Choose model')}</option>
         {[...new Set(models)].map((model) => <option key={model} value={model}>{model}</option>)}      </select>
     </div>
   );

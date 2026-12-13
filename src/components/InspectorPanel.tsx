@@ -7,9 +7,14 @@ import { InspectorContent, type InspectorTab } from './inspector/InspectorConten
 import type { InspectorPanelProps } from './inspector/InspectorTypes';
 import { CaptionInspectorControls } from './inspector/CaptionInspectorControls';
 
-function useInspectorPlayhead(getPlayhead: () => number, playerRef: RefObject<PlayerRef | null>): number {
+function useInspectorPlayhead(
+  getPlayhead: () => number,
+  playerRef: RefObject<PlayerRef | null>,
+  active: boolean,
+): number {
   const [playhead, setPlayhead] = useState(getPlayhead);
   useEffect(() => {
+    if (!active) return undefined;
     const player = playerRef.current;
     if (!player) return undefined;
     let lastUpdate = 0;
@@ -33,7 +38,7 @@ function useInspectorPlayhead(getPlayhead: () => number, playerRef: RefObject<Pl
       clearTimeout(trailing);
       player.removeEventListener('frameupdate', onFrame);
     };
-  }, [playerRef]);
+  }, [active, playerRef]);
   return playhead;
 }
 
@@ -46,16 +51,16 @@ function InspectorHeader({ panel }: { panel: InspectorPanelProps }) {
     <button
       type="button"
       onClick={() => panel.onCollapsedChange(!panel.collapsed)}
-      title={panel.collapsed ? t('展开属性') : t('收起属性')}
+      title={panel.collapsed ? t('Expand properties') : t('Collapse properties')}
       className="cc-insp-header"
     >
       <span className={`cc-insp-chevron${panel.collapsed ? ' closed' : ''}`}><Icon name="chevronDown" size={12} /></span>
       <span className="cc-insp-heading">
-        <span className="cc-insp-title">{caption ? t('字幕属性') : t('片段属性')}</span>
+        <span className="cc-insp-title">{caption ? t('Caption properties') : t('Clip properties')}</span>
         {caption ? <span className="cc-insp-title-name" title={caption.target.cue.text}>{caption.target.cue.text}</span>
-          : item && <span className="cc-insp-title-name" title={item.name}>{count > 1 ? t('{n} 个片段', { n: count }) : item.name}</span>}
+          : item && <span className="cc-insp-title-name" title={item.name}>{count > 1 ? t('{n} clips', { n: count }) : item.name}</span>}
       </span>
-      {item?.denoisedSrc && <span className="cc-insp-pill">{t('人声隔离')}</span>}
+      {item?.denoisedSrc && <span className="cc-insp-pill">{t('Voice Isolation')}</span>}
     </button>
   );
 }
@@ -63,8 +68,8 @@ function InspectorHeader({ panel }: { panel: InspectorPanelProps }) {
 export function InspectorPanel(panel: InspectorPanelProps) {
   const t = useT();
   const [activeTab, setActiveTab] = useState<InspectorTab>('basic');
-  const playhead = useInspectorPlayhead(panel.getPlayhead, panel.playerRef);
   const item = panel.selectedItem;
+  const playhead = useInspectorPlayhead(panel.getPlayhead, panel.playerRef, !panel.collapsed && Boolean(item));
   const schema = item ? panel.templates.find((template) => template.id === item.templateId)?.propSchema ?? [] : [];
   const rawLocalFrame = item ? Math.round(playhead) - item.startFrame : 0;
   const playheadLocal = {
@@ -87,7 +92,7 @@ export function InspectorPanel(panel: InspectorPanelProps) {
         {!panel.collapsed && (panel.selectedCaption && panel.onCaptionUpdate
           ? <CaptionInspectorControls selection={panel.selectedCaption} onUpdate={panel.onCaptionUpdate} />
           : item ? <InspectorContent panel={panel} item={item} schema={schema} playheadLocal={playheadLocal} activeTab={activeTab} onTabChange={setActiveTab} />
-          : <div className="cc-insp-body"><div className="cc-insp-muted">{t('选中时间线上的片段以编辑属性。')}</div></div>)}
+          : <div className="cc-insp-body"><div className="cc-insp-muted">{t('Select a clip on the timeline to edit its properties.')}</div></div>)}
       </section>
     </HistoryGestureProvider>
   );

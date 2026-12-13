@@ -31,8 +31,8 @@ const compacted = 'The recent conversation is still too large after context comp
 {
   setLocale('en');
   await ensureLocaleDict('en');
-  assert.notEqual(t(CONTEXT_OVERFLOW_GUIDANCE_ZH), CONTEXT_OVERFLOW_GUIDANCE_ZH,
-    'the en dictionary must translate the overflow guidance');
+  assert.equal(t(CONTEXT_OVERFLOW_GUIDANCE_ZH), CONTEXT_OVERFLOW_GUIDANCE_ZH,
+    'English displays the canonical guidance');
   const mapped = contextOverflowGuidance(firstRound);
   assert.ok(mapped?.startsWith(t(CONTEXT_OVERFLOW_GUIDANCE_ZH)),
     'en users get the localized guidance, not the Chinese original');

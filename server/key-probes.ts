@@ -1,3 +1,4 @@
+import { localized } from './ui-locale.ts';
 // Set the server detection table of the "Test Connection" panel: the lightest real authentication request for each provider page
 // (read-only endpoint or near-zero cost call), verify that the Key + Base URL is available. The key comes from keystore,
 // Or the request body overrides (the temporary value that has not been saved in the panel will only take effect for this detection and will not be saved).
@@ -51,16 +52,16 @@ export function probeUrlError(url: RequestInfo | URL): string | null {
   try {
     parsed = new URL(String(url));
   } catch {
-    return '探测地址不是合法 URL';
+    return localized({ en: 'Invalid probe URL', zh: '探测地址不是合法 URL' });
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return `探测地址协议不支持:${parsed.protocol}`;
+    return localized({ en: `Unsupported probe URL protocol: ${parsed.protocol}`, zh: `探测地址协议不支持:${parsed.protocol}` });
   }
-  if (parsed.username || parsed.password) return '探测地址不允许携带内嵌凭据';
+  if (parsed.username || parsed.password) return localized({ en: 'Probe URLs cannot contain embedded credentials', zh: '探测地址不允许携带内嵌凭据' });
   const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host) || host.startsWith('fe80:')
     || host === 'metadata.google.internal') {
-    return '探测地址指向云元数据/链路本地网段,已拒绝';
+    return localized({ en: 'Probe URL rejected because it points to cloud metadata or a link-local network', zh: '探测地址指向云元数据/链路本地网段,已拒绝' });
   }
   return null;
 }
@@ -461,10 +462,10 @@ export async function runProbe(page: string, overrides: Record<string, unknown>)
   // writability check reads the panel's raw value directly.
   if (page === 'storage/projects') return runDataDirProbe(overrides);
   const probe = PROBES[page];
-  if (!probe) return { ok: false, message: '该厂商暂不支持连接测试' };
+  if (!probe) return { ok: false, message: localized({ en: 'Connection testing is not supported for this provider', zh: '该厂商暂不支持连接测试' }) };
   const get = makeGetter(overrides);
   const ready = probe.needs.some((group) => group.every((n) => get(n).length > 0));
-  if (!ready) return { ok: false, message: '尚未填写 API Key · 填好后再点测试' };
+  if (!ready) return { ok: false, message: localized({ en: 'Enter an API key before testing', zh: '尚未填写 API Key · 填好后再点测试' }) };
   const started = Date.now();
   try {
     const response = await probe.run(get);
@@ -475,9 +476,9 @@ export async function runProbe(page: string, overrides: Record<string, unknown>)
       if (vendorError) return { ok: false, status: response.status, latencyMs, message: vendorError };
       const models = probe.models?.(bodyText);
       const modelText = models
-        ? models.length > 0 ? ` · 已读取 ${models.length} 个模型` : ' · 接口未返回模型列表'
+        ? models.length > 0 ? localized({ en: ` · Models found: ${models.length}`, zh: ` · 已读取 ${models.length} 个模型` }) : localized({ en: ' · The endpoint returned no model list', zh: ' · 接口未返回模型列表' })
         : '';
-      const okText = probe.okText?.(bodyText) ?? '连接成功 · 鉴权通过';
+      const okText = probe.okText?.(bodyText) ?? localized({ en: 'Connected · Authentication succeeded', zh: '连接成功 · 鉴权通过' });
       return {
         ok: true,
         status: response.status,

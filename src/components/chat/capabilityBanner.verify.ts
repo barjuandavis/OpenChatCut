@@ -71,8 +71,8 @@ const freeDownload = renderToStaticMarkup(createElement(CapabilityBannerView, {
   needsLocalModel: true,
   onOpenSettings: () => undefined,
 }));
-assert.ok(freeDownload.includes('本地转写模型尚未下载：它免费、可离线使用，无需 API Key。'), 'free local path is explained');
-assert.ok(freeDownload.includes('去下载模型'), 'the free next step is a download action');
+assert.ok(freeDownload.includes('Local transcription model not downloaded yet: free, offline, no API key.'), 'free local path is explained');
+assert.ok(freeDownload.includes('Download model'), 'the free next step is a download action');
 assert.ok(!freeDownload.includes('以下能力未配置'), 'a missing local model is never reported as unconfigured');
 
 console.log('capabilityBanner.verify: creative-cap derivation and labels OK');

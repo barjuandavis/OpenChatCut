@@ -112,6 +112,7 @@ export default {
     'node_modules/koffi/**',
   ],
   extraResources: [
+    ...(target === 'win32-x64' ? [{ from: 'desktop/vst3.py', to: 'vst3.py' }] : []),
     // Exclude media/uploads because Vite copies all of public/ into dist, which would embed gigabytes of user assets.
     // uploadsMiddleware serves /media/uploads directly from the asset directory (userData in packaged builds),
     // so resources/dist never needs those files.

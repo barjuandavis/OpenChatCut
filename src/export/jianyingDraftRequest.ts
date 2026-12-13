@@ -117,9 +117,10 @@ function placedClips(placement: TimelinePlacement, lanes: Map<TrackId, ExportLan
     const placed = placeRange(placement, span.startFrame, span.endFrame);
     if (!placed) return [];
     const still = item.kind === 'image' || item.kind === 'gif';
-    return [{
+    const replacement = item.normalizedAudioSrc ?? item.processedAudioSrc;
+    const clip: JianyingDraftClip = {
       kind: item.kind,
-      src: item.kind === 'audio' ? item.denoisedSrc ?? item.src ?? '' : item.src ?? '',
+      src: item.kind === 'audio' ? replacement ?? item.denoisedSrc ?? item.src ?? '' : item.src ?? '',
       startFrame: placed.rootStart,
       durationInFrames: placed.rootDuration,
       srcInFrame: still ? 0 : sourceFrameAt(span, placed.localStart - span.startFrame),
@@ -127,7 +128,12 @@ function placedClips(placement: TimelinePlacement, lanes: Map<TrackId, ExportLan
       volume: ancestorMuted || timeline.tracks?.[item.track]?.muted ? 0 : item.volume,
       name: item.name,
       ...lanes.get(item.track),
-    }];
+    };
+    if (item.kind !== 'video' || !replacement) return [clip];
+    return [
+      { ...clip, volume: 0 },
+      { ...clip, kind: 'audio' as const, src: replacement, trackName: `${clip.trackName} Audio` },
+    ];
   }));
 }
 
@@ -168,7 +174,7 @@ function placedCaptions(placement: TimelinePlacement, lanes: Map<TrackId, Export
   const legacy = timeline.captions;
   if (legacy?.enabled && !captionTrackEntries(timeline).some(({ captions }) => captions === legacy)) {
     cues.push(...captionPages(legacy, timeline.items, timeline.fps)
-      .map((page) => ({ startMs: page.start, endMs: page.end, text: joinCaptionWords(page.words), trackName: `字幕 ${index + 1}` })));
+      .map((page) => ({ startMs: page.start, endMs: page.end, text: joinCaptionWords(page.words), trackName: `Captions ${index + 1}` })));
   }
   for (const item of timeline.items) {
     const lane = lanes.get(item.track);

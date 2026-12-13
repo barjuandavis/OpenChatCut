@@ -4,12 +4,9 @@ import { secret, type SettingsVendorPage } from './settingsFields';
 
 export const WEB_SEARCH_VENDORS: readonly SettingsVendorPage[] = [
   { key: 'web/keenable', vendor: 'keenable', title: 'Keenable',
-    note: '免账号、免 API Key 的网页检索与阅读：web_search 返回标题、URL 和摘要，web_browser 返回页面 Markdown。'
-      + '在「搜索 / 网页阅读」中选择 Keenable 后，无需填 Key 即可用；匿名接口按 IP 限流（每秒 10 次、每小时 1000 次）。'
-      + '可选填 Keenable API Key 仅用于提升限流，不填也能用。截图、页面动作、结构化提取、'
-      + '其它格式与站点映射/爬取/批量抓取始终走 Firecrawl。',
-    fields: [secret('KEENABLE_API_KEY', 'API Key（可选，仅提升限流）')] },
+    note: "Web search and page reading with no account and no API key: web_search returns titles, URLs and snippets, web_browser returns the page as Markdown. Pick Keenable under \"Search / page reading\" and it works with no key; the anonymous endpoints are rate-limited per IP (10 per second, 1,000 per hour). A Keenable API key is optional and only raises those limits. Screenshots, page actions, structured extraction, other formats and mapping / crawling / batch scraping always go through Firecrawl.",
+    fields: [secret('KEENABLE_API_KEY', "API key (optional, only raises rate limits)")] },
   { key: 'web/firecrawl', vendor: 'firecrawl', title: 'Firecrawl',
-    note: '同一个 Key 也给「在线图库」兜底：官方图库没搜到的图片由 Firecrawl 补上，未配置 Pixabay 时也会补视频。它不是图库的 provider / platforms 值，搜图时不用填写。',
+    note: "The same key also backs Stock Media: Firecrawl fills image searches the official stock platforms did not return, and supplies video when Pixabay is not configured. It is not a stock provider/platforms value, so leave it out of stock searches.",
     fields: [secret('FIRECRAWL_API_KEY', 'API Key')] },
 ];

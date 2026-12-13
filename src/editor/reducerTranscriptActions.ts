@@ -211,18 +211,20 @@ export function applyTranscriptAction(s: TimelineState, a: Action): TimelineStat
         return {
           ...s,
           items: s.items.map((item) =>
-            item.id === a.id ? { ...item, denoisedSrc: null, denoiseStrength: null } : item,
+            item.id === a.id ? { ...item, normalizedAudioSrc: undefined, denoisedSrc: null, denoiseStrength: null } : item,
           ),
         };
       }
       const nextStrength = a.strength ?? 100;
-      if (it.denoisedSrc === a.denoisedSrc && (it.denoiseStrength ?? 100) === nextStrength) return s;
+      if (!it.processedAudioSrc && !it.normalizedAudioSrc && it.denoisedSrc === a.denoisedSrc && (it.denoiseStrength ?? 100) === nextStrength) return s;
       return {
         ...s,
         items: s.items.map((item) =>
           item.id === a.id
             ? {
                 ...item,
+                processedAudioSrc: undefined,
+                normalizedAudioSrc: undefined,
                 denoisedSrc: a.denoisedSrc,
                 denoiseStrength: nextStrength,
               }

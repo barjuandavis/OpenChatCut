@@ -118,7 +118,7 @@ try {
   assert.equal((html.match(/class="cc-media-relink-row"/g) ?? []).length, 500);
   assert.ok(html.includes(assets[499].name));
   assert.ok(html.indexOf('cc-media-list-dialog-header') < html.indexOf('cc-media-list-dialog-list'));
-  assert.match(html, /autofocus="" aria-label="关闭"/);
+  assert.match(html, /autofocus="" aria-label="Close"/);
   assert.match(html, /role="status" tabindex="0"/);
   const input = nodes(tree, (node) => node.type === 'input')[0];
   assert.equal(input.props.ref, props.inputRef);
@@ -136,9 +136,9 @@ try {
   assert.deepEqual(relinked, ['id-0']);
   const busy = renderToStaticMarkup(createElement(RelinkAllDialog, { ...props, busy: true }));
   assert.match(busy, /class="primary" disabled=""/);
-  assert.match(busy, /正在按文件名匹配…/);
+  assert.match(busy, /Matching by filename…/);
   const empty = renderToStaticMarkup(createElement(RelinkAllDialog, { ...props, missingAssets: [], message: null }));
-  assert.match(empty, /没有待重链的素材/);
+  assert.match(empty, /Nothing left to relink/);
   assert.doesNotMatch(empty, /role="status"/);
 
   const dialogProps = {
@@ -148,13 +148,13 @@ try {
   const deletionTree = expand(createElement(MediaPoolDialogs, dialogProps));
   const deletion = renderToStaticMarkup(createElement(MediaPoolDialogs, dialogProps));
   assert.equal((deletion.match(/<li>/g) ?? []).length, 500);
-  assert.match(deletion, /将删除 500 个素材，并从所有时间线移除其中 23 个素材对应的片段。/);
-  assert.match(deletion, /所选素材中有正在剪辑的内容，确定删除吗？/);
+  assert.match(deletion, /Delete 500 media items and remove clips linked to 23 of them from every timeline\./);
+  assert.match(deletion, /Some selected media is used in the edit\. Delete it\?/);
   assert.ok(deletion.includes(assets[499].name));
   assert.ok(deletion.indexOf('cc-media-list-dialog-header') < deletion.indexOf('cc-media-list-dialog-list'));
   assert.ok(deletion.indexOf('cc-media-list-dialog-list') < deletion.indexOf('cc-media-list-dialog-footer'));
-  assert.match(deletion, /autofocus="" aria-label="关闭"/);
-  assert.match(deletion, />取消<.*>确认删除</);
+  assert.match(deletion, /autofocus="" aria-label="Close"/);
+  assert.match(deletion, />Cancel<.*>Confirm Delete</);
   const deletionButtons = buttons(deletionTree);
   deletionButtons[0].props.onClick();
   deletionButtons[1].props.onClick();
@@ -163,9 +163,9 @@ try {
   assert.deepEqual(deleted, [dialogProps.assetDelete.ids]);
   assert.equal(closes, 3);
   const unused = renderToStaticMarkup(createElement(MediaPoolDialogs, { ...dialogProps, assetDelete: { ...dialogProps.assetDelete, usedCount: 0 } }));
-  assert.match(unused, /将从素材池删除 500 个素材。/);
-  assert.match(unused, /确定删除所选素材吗？/);
-  assert.doesNotMatch(unused, /从所有时间线移除/);
+  assert.match(unused, /Delete 500 media items from the media pool\./);
+  assert.match(unused, /Delete the selected media\?/);
+  assert.doesNotMatch(unused, /from every timeline/);
   assert.equal(renderToStaticMarkup(createElement(MediaPoolDialogs, { ...dialogProps, assetDelete: null })), '');
 
   for (const dialogTree of [tree, deletionTree]) {

@@ -64,6 +64,8 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       if (!timing) return s;
       const {
         sourceAssetId: _sourceAssetId,
+        normalizedAudioSrc: _normalizedAudioSrc,
+        processedAudioSrc: _processedAudioSrc,
         denoisedSrc: _denoisedSrc,
         denoiseStrength: _denoiseStrength,
         sourceTimecode: _sourceTimecode,
@@ -138,6 +140,19 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
           ? { ...item, srcInFrame: plan.srcInFrame }
           : item),
       };
+    }
+    case 'setProcessedAudio':
+    case 'setNormalizedAudio': {
+      const item = s.items.find((it) => it.id === a.id);
+      if (!item || lockedItem(s, a.id) || (item.kind !== 'audio' && item.kind !== 'video')) return s;
+      const processed = a.type === 'setProcessedAudio';
+      if ((processed ? item.processedAudioSrc : item.normalizedAudioSrc) === a.src
+        && !(processed && a.src && (item.denoisedSrc || item.normalizedAudioSrc))) return s;
+      const patch = processed
+        ? { processedAudioSrc: a.src, normalizedAudioSrc: undefined,
+            ...(a.src && { denoisedSrc: null, denoiseStrength: null }) }
+        : { normalizedAudioSrc: a.src };
+      return { ...s, items: s.items.map((it) => it === item ? { ...it, ...patch } : it) };
     }
     case 'setVolume':
       if (lockedItem(s, a.id) || !Number.isFinite(a.volume)) return s;

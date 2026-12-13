@@ -57,6 +57,7 @@ interface DragRef {
   baseX: number; baseY: number;
   ySign: 1 | -1;
   moved: boolean;
+  target: NonNullable<ReturnType<typeof findCaptionPreviewTarget>>;
 }
 
 export function CaptionPreviewEditor({ trackId, state, captions, playerRef, onUpdateCaptions, onSelectCaption, activeSelection, onSeedChat, autoEditLaneId, onAutoEditHandled }: CaptionPreviewEditorProps) {
@@ -83,16 +84,6 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, onUp
     return () => ro.disconnect();
   }, []);
 
-  // Follow the playhead (Player frameupdate)
-  useEffect(() => {
-    const player = playerRef.current;
-    if (!player) return;
-    setFrame(player.getCurrentFrame());
-    const onFrame = (e: { detail: { frame: number } }) => setFrame(e.detail.frame);
-    player.addEventListener('frameupdate', onFrame);
-    return () => player.removeEventListener('frameupdate', onFrame);
-  }, [playerRef]);
-
   // Always build flat cues when enabled so multi-lane auto tracks still get a
   // preview hitbox (manual lanes are preferred inside findCaptionPreviewTarget).
   const rows = useMemo(
@@ -104,6 +95,47 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, onUp
     () => findCaptionPreviewTarget(captions, state.items, state.fps, ms, rows),
     [captions, state.items, state.fps, ms, rows],
   );
+  const lookupRef = useRef({
+    captions, items: state.items, fps: state.fps, rows, targetKey: target?.key ?? null,
+  });
+  useEffect(() => {
+    lookupRef.current = { captions, items: state.items, fps: state.fps, rows, targetKey: target?.key ?? null };
+  }, [captions, state.items, state.fps, rows, target?.key]);
+
+  // Follow the playhead when paused/scrubbing; during playback only commit
+  // frame when the active caption cue boundary changes, then sync on stop.
+  useEffect(() => {
+    const player = playerRef.current;
+    if (!player) return;
+    let playing = false;
+    try { playing = Boolean(player.isPlaying?.()); } catch { /* ignore */ }
+    setFrame(player.getCurrentFrame());
+    const onFrame = (e: { detail: { frame: number } }) => {
+      if (playing) {
+        const cur = lookupRef.current;
+        const nextMs = (e.detail.frame / cur.fps) * 1000;
+        const nextKey = findCaptionPreviewTarget(cur.captions, cur.items, cur.fps, nextMs, cur.rows)?.key ?? null;
+        if (nextKey === cur.targetKey) return;
+        cur.targetKey = nextKey;
+      }
+      setFrame(e.detail.frame);
+    };
+    const onPlay = () => { playing = true; };
+    const onStop = () => {
+      playing = false;
+      setFrame(player.getCurrentFrame());
+    };
+    player.addEventListener('frameupdate', onFrame);
+    player.addEventListener('play', onPlay);
+    player.addEventListener('pause', onStop);
+    player.addEventListener('ended', onStop);
+    return () => {
+      player.removeEventListener('frameupdate', onFrame);
+      player.removeEventListener('play', onPlay);
+      player.removeEventListener('pause', onStop);
+      player.removeEventListener('ended', onStop);
+    };
+  }, [playerRef]);
   const cue = target?.cue;
   const targetSelectionKey = target ? captionSelectionKey(captionSelectionRef(trackId, target)) : null;
   const activeSelectionKey = captionSelectionKey(activeSelection ?? null);
@@ -181,27 +213,32 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, onUp
     onUpdateCaptions(captionPreviewStylePatch(captions, target, captionPreviewTextColorPatch(preset, hex)));
   };
   // ── Drag and move (bottom anchor offsetYRatio positive upward, containerStyle takes the negative sign) ──
-  const anchorV = (() => {
-    const a = target.layout?.anchor ?? 'bottom-center';
-    return a.startsWith('top') ? 'top' : (a.startsWith('middle') || a === 'center') ? 'middle' : 'bottom';
-  })();
   const onHitPointerDown = (e: React.PointerEvent) => {
     if (editing) return;
     e.stopPropagation();
     e.preventDefault();
-    // Freeze and select on press. A human click can span multiple playback
-    // frames; waiting for pointerup allowed the active cue to change first.
-    setSelected(true);
-    onSelectCaption?.(captionSelectionRef(trackId, target));
+    // Resolve from the live playhead frame before pausing so a click during
+    // playback never selects a stale cached cue from an earlier frame.
+    const liveFrame = playerRef.current?.getCurrentFrame();
+    const liveTarget = liveFrame != null
+      ? findCaptionPreviewTarget(captions, state.items, state.fps, (liveFrame / state.fps) * 1000, rows)
+      : target;
     playerRef.current?.pause();
+    if (liveFrame != null) setFrame(liveFrame);
+    if (!liveTarget) return;
+    const anchor = liveTarget.layout?.anchor ?? 'bottom-center';
+    const anchorV = anchor.startsWith('top') ? 'top' : (anchor.startsWith('middle') || anchor === 'center') ? 'middle' : 'bottom';
+    setSelected(true);
+    onSelectCaption?.(captionSelectionRef(trackId, liveTarget));
     (e.currentTarget as HTMLElement).focus({ preventScroll: true });
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragRef.current = {
       startX: e.clientX, startY: e.clientY,
-      baseX: target.layout?.offsetXRatio ?? 0,
-      baseY: target.layout?.offsetYRatio ?? 0,
+      baseX: liveTarget.layout?.offsetXRatio ?? 0,
+      baseY: liveTarget.layout?.offsetYRatio ?? 0,
       ySign: anchorV === 'bottom' ? -1 : 1,
       moved: false,
+      target: liveTarget,
     };
   };
   const onHitPointerMove = (e: React.PointerEvent) => {
@@ -222,9 +259,9 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, onUp
     if (d.moved && box) {
       const dx = e.clientX - d.startX;
       const dy = e.clientY - d.startY;
-      onUpdateCaptions(captionPreviewLayoutPatch(captions, target, {
-          ...target.layout,
-          anchor: target.layout?.anchor ?? 'bottom-center',
+      onUpdateCaptions(captionPreviewLayoutPatch(captions, d.target, {
+          ...d.target.layout,
+          anchor: d.target.layout?.anchor ?? 'bottom-center',
           offsetXRatio: d.baseX + dx / box.w,
           offsetYRatio: d.baseY + d.ySign * (dy / box.h),
       }));
@@ -275,7 +312,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, onUp
               className="cc-capedit-hit"
               role="button"
               tabIndex={0}
-              title={t('点击选中字幕；拖动移动位置；双击直接改文字')}
+              title={t('Click to select; drag to reposition; double-click to edit the text')}
               onPointerDown={onHitPointerDown}
               onPointerMove={onHitPointerMove}
               onPointerUp={onHitPointerUp}
@@ -299,31 +336,31 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, onUp
             <div ref={toolbarRef} className="cc-capedit-bar" onPointerDown={(e) => e.stopPropagation()}>
               {onSeedChat && (
                 <>
-                  <button type="button" className="cc-capedit-btn ai" title={t('让 AI 改写这句')}
-                    onClick={() => onSeedChat(t('优化这句字幕（{time} 处，保持时间不变）：「{text}」', { time: fmtCueMs(cue.start), text: cue.text }))}>
-                    <Icon name="sparkles" size={12} />{t('AI 编辑')}
+                  <button type="button" className="cc-capedit-btn ai" title={t('Ask AI to rewrite this line')}
+                    onClick={() => onSeedChat(t('Improve this caption line (at {time}, keep its timing): "{text}"', { time: fmtCueMs(cue.start), text: cue.text }))}>
+                    <Icon name="sparkles" size={12} />{t('AI edit')}
                   </button>
                   <span className="cc-capedit-divider" aria-hidden />
                 </>
               )}
-              <button type="button" className="cc-capedit-btn" title={t('编辑文字')} onClick={() => {
+              <button type="button" className="cc-capedit-btn" title={t('Edit text')} onClick={() => {
                 setPop(null);
                 if (!editing) {
                   setEditing(true);
                   setDraft(cue.text);
                 }
               }}>
-                <Icon name="pencil" size={12} />{t('文字')}
+                <Icon name="pencil" size={12} />{t('Text')}
               </button>
-              <button type="button" className={`cc-capedit-btn${pop === 'styles' ? ' on' : ''}`} title={t('字幕样式')} onClick={() => setPop(pop === 'styles' ? null : 'styles')}>Aa</button>
-              <button type="button" className={`cc-capedit-btn${pop === 'color' ? ' on' : ''}`} title={t('文字颜色')} onClick={() => setPop(pop === 'color' ? null : 'color')}>
+              <button type="button" className={`cc-capedit-btn${pop === 'styles' ? ' on' : ''}`} title={t('Caption styles')} onClick={() => setPop(pop === 'styles' ? null : 'styles')}>Aa</button>
+              <button type="button" className={`cc-capedit-btn${pop === 'color' ? ' on' : ''}`} title={t('Text color')} onClick={() => setPop(pop === 'color' ? null : 'color')}>
                 <span className="cc-capedit-colordot" style={{ background: curColor }} />
               </button>
               <span className="cc-capedit-divider" aria-hidden />
-              <button type="button" className="cc-capedit-btn" title={t('缩小字号')} onClick={() => bumpFont(-1)}>A−</button>
-              <button type="button" className="cc-capedit-btn" title={t('放大字号')} onClick={() => bumpFont(1)}>A+</button>
+              <button type="button" className="cc-capedit-btn" title={t('Smaller text')} onClick={() => bumpFont(-1)}>A−</button>
+              <button type="button" className="cc-capedit-btn" title={t('Bigger text')} onClick={() => bumpFont(1)}>A+</button>
               <span className="cc-capedit-divider" aria-hidden />
-              <button type="button" className="cc-capedit-btn danger" title={t('删除这句')} onClick={() => saveText('')}>
+              <button type="button" className="cc-capedit-btn danger" title={t('Remove line')} onClick={() => saveText('')}>
                 <Icon name="trash" size={12} />
               </button>
 
@@ -347,13 +384,13 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, onUp
                       title={hex}
                       onClick={() => { setColor(hex); setPop(null); }} />
                   ))}
-                  <label className="cc-capedit-custom" title={t('自定义颜色')}>
+                  <label className="cc-capedit-custom" title={t('Custom color')}>
                     <input
                       type="color"
                       defaultValue={/^#[0-9a-fA-F]{6}$/.test(curColor) ? curColor : '#ffffff'}
                       onBlur={(e) => { setColor(e.target.value); setPop(null); }}
                     />
-                    <span>{t('自定义')}</span>
+                    <span>{t('Custom')}</span>
                   </label>
                 </div>
               )}

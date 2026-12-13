@@ -3,7 +3,7 @@ import type { ServerRunState } from './serverRunState';
 import { patchStoredServerRun, type StoredServerRun } from './serverRunSessionStorage';
 import { releaseServerRunOwnership } from './serverRunOwnership';
 
-export const PAUSED_RUN_NOTICE = '上次任务暂停，发送消息继续。也可以先结束任务，再开始新任务。';
+export const PAUSED_RUN_NOTICE = 'The previous task is paused. Send a message to continue, or end it to start a new task.';
 
 /** Pause retains the draft and capability; only an explicit instruction starts another attempt. */
 export function pauseBrowserServerRun(projectId: string, state: ServerRunState, error?: string): void {
@@ -12,7 +12,7 @@ export function pauseBrowserServerRun(projectId: string, state: ServerRunState, 
   state.eventSession.close();
   state.toolExecutor.stop();
   if (!patchStoredServerRun(projectId, { paused: true })) {
-    state.appendMessage({ role: 'error', text: '暂停状态保存失败，恢复凭据已保留。请刷新后重试。' });
+    state.appendMessage({ role: 'error', text: 'Could not save the paused state. Recovery information was retained. Refresh and try again.' });
     state.refs.running.current = true;
     state.setRunning(false);
     return;

@@ -1,3 +1,4 @@
+import { localized } from '../ui-locale.ts';
 import { randomUUID } from 'node:crypto';
 import {
   getStoredEntry,
@@ -143,7 +144,7 @@ function automaticVersionEntries(value: unknown, before: ProjectDoc, now: number
   }
   const added = [{
     id: randomUUID(),
-    name: '离线编辑前自动版本',
+    name: localized({ en: 'Automatic version before offline editing', zh: '离线编辑前自动版本' }),
     createdAt: now,
     automatic: true,
     doc: before,

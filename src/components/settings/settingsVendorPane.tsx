@@ -38,7 +38,7 @@ import {
 export { ON, WARN } from './settingsVendorPane.styles';
 
 const CAPABILITY_OVERRIDE_FIELD: SettingsField = {
-  name: MODEL_CAPABILITY_OVERRIDES_KEY, label: '模型能力', kind: 'text', defaultLabel: '',
+  name: MODEL_CAPABILITY_OVERRIDES_KEY, label: "Model capabilities", kind: 'text', defaultLabel: '',
 };
 
 function capabilityOverridesValue(ctx: FieldCtx): string {
@@ -89,7 +89,7 @@ export function VendorPane({ page, hint, ctx }: {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <VendorIcon vendor={page.vendor} size={18} />
           <b style={{ fontSize: 13 }}>{t(page.title)}</b>
-          <span style={{ fontSize: 11, color: on ? ON : theme.textDim }}>{on ? t('已配置') : t('未配置')}</span>
+          <span style={{ fontSize: 11, color: on ? ON : theme.textDim }}>{on ? t('Configured') : t('Not configured')}</span>
         </div>
         <div style={{ fontSize: 11.5, color: theme.textDim, marginTop: 3, paddingLeft: 26 }}>{t(hint)}</div>
       </div>
@@ -117,12 +117,12 @@ function CodexVendorPane({ page, hint, ctx }: {
 }) {
   const t = useT();
   const status = ctx.codex.status;
-  const statusLabel = !status ? t('状态未知')
-    : !status.installed ? t('CLI 未安装')
-      : status.loginPending || ctx.codex.login ? t('登录中')
-        : status.account?.type === 'chatgpt' ? t('已登录')
-          : status.account ? t('API Key 模式')
-            : status.error || ctx.codex.error ? t('连接异常') : t('未登录');
+  const statusLabel = !status ? t('Status unknown')
+    : !status.installed ? t('CLI not installed')
+      : status.loginPending || ctx.codex.login ? t('Signing in')
+        : status.account?.type === 'chatgpt' ? t('Signed in')
+          : status.account ? t('API key mode')
+            : status.error || ctx.codex.error ? t('Connection error') : t('Signed out');
   const on = vendorConfigured(ctx.status, page, status);
   const capabilityModelId = (ctx.values.CODEX_MODEL ?? modelValue(ctx.status, 'CODEX_MODEL'))
     || ctx.codex.models.find((model) => model.isDefault)?.id
@@ -159,7 +159,7 @@ function LocalModelsPane({ page, fields, ctx }: {
   page: SettingsVendorPage; fields: readonly SettingsField[]; ctx: FieldCtx;
 }) {
   const t = useT();
-  const title = page.key === 'local/asr' ? '本地转写' : page.key === 'local/music/packs' ? '节拍与音乐分析' : '画面语义搜索';
+  const title = page.key === 'local/asr' ? "Local transcription" : page.key === 'local/music/packs' ? "Beat and music analysis" : "Visual semantic search";
   return (
     <div style={pane}>
       <div>
@@ -168,14 +168,14 @@ function LocalModelsPane({ page, fields, ctx }: {
           <b style={{ fontSize: 13 }}>{t(title)}</b>
         </div>
         <div style={{ fontSize: 11.5, color: theme.textDim, marginTop: 3, paddingLeft: 26 }}>
-          {t('本地模型按需安装，索引、转写和分析都在本机完成。')}
+          {t('Local models install on demand. Indexing, transcription, and analysis all run on this device.')}
         </div>
       </div>
       {page.key === 'local/asr' && <LocalAsrPane fields={fields} ctx={ctx} />}
       {page.key === 'local/music/packs' && <LocalModelPackPane
         packIds={['rhythm-lite', 'music-semantics-lite']}
-        title="节拍与音乐分析模型"
-        description="模型不会自动安装。安装后，节拍与音乐语义分析只在本机运行。" />}
+        title="Beat and music analysis models"
+        description="Models are never installed automatically. Once installed, beat and music-semantic analysis runs locally." />}
       {page.key === 'local/semantic/setup' && <SemanticModelPackPane />}
     </div>
   );
@@ -211,7 +211,7 @@ async function requestProbe(page: SettingsVendorPage, ctx: FieldCtx, translate: 
     body: JSON.stringify({ page: page.key, overrides }),
   });
   const body = await res.json().catch(() => null) as ProbeResponse | null;
-  if (!body || typeof body.message !== 'string') throw new Error(translate('测试请求失败 ({n})', { n: res.status }));
+  if (!body || typeof body.message !== 'string') throw new Error(translate('Test request failed ({n})', { n: res.status }));
   return { body, staged };
 }
 
@@ -225,7 +225,7 @@ export function TestConnectionRow({ page, ctx }: { page: SettingsVendorPage; ctx
     setBusy(true); setResult(null);
     try {
       const { body, staged } = await requestProbe(page, ctx, t);
-      const suffix = staged && body.ok ? t('（按当前输入测试，记得保存）') : '';
+      const suffix = staged && body.ok ? t(' (tested with current input — remember to save)') : '';
       setResult({ page: page.key, ok: body.ok, message: t(body.message) + suffix });
       const modelField = page.fields.find((field) => field.discoverableModel);
       if (body.ok && modelField && Array.isArray(body.models)) {
@@ -244,7 +244,7 @@ export function TestConnectionRow({ page, ctx }: { page: SettingsVendorPage; ctx
     <div style={testRow}>
       <button type="button" onClick={() => { void test(); }} disabled={busy}
         style={{ ...testBtn, opacity: busy ? 0.6 : 1, cursor: busy ? 'default' : 'pointer' }}>
-        {busy ? t('测试中…') : discoversModels ? t('测试并读取模型') : isProxy ? t('测试代理连接') : t('测试连接')}
+        {busy ? t('Testing…') : discoversModels ? t('Test & load models') : isProxy ? t('Test proxy connection') : t('Test connection')}
       </button>
       {shown && (
         <span style={{ ...testMsg, color: shown.ok ? ON : WARN }} title={shown.message}>
@@ -254,8 +254,8 @@ export function TestConnectionRow({ page, ctx }: { page: SettingsVendorPage; ctx
       {!shown && !busy && (
         <span style={{ ...testMsg, color: theme.textDim }}>
           {discoversModels
-            ? t('验证地址与密钥，并读取该接口可用的模型')
-            : isProxy ? t('使用当前代理地址访问外网探测端点') : t('发一条最小请求验证 Key 与地址可用')}
+            ? t('Verifies the endpoint and key, then loads the models available from that API')
+            : isProxy ? t('Uses the current proxy address to reach an external connectivity endpoint') : t('Sends one minimal request to verify the key and endpoint')}
         </span>
       )}
     </div>
@@ -323,10 +323,10 @@ export function FieldRow({ field, ctx }: { field: SettingsField; ctx: FieldCtx }
   const models = filterSelectableModels(discovered, { keep: shown });
   const options = field.name === 'CODEX_REASONING_EFFORT'
     ? codexReasoningOptions(ctx, (effort) => effort
-      ? t('模型默认（{name}）', { name: effort })
-      : t('模型默认'))
+      ? t('Model default ({name})', { name: effort })
+      : t('Model default'))
     : field.name === 'COPILOT_REASONING_EFFORT'
-      ? copilotReasoningOptions(ctx, t('模型默认'))
+      ? copilotReasoningOptions(ctx, t('Model default'))
       : field.name === 'ANTIGRAVITY_REASONING_EFFORT'
         ? antigravityReasoningOptions(ctx, (effort) => effort ? `Model Default (${effort})` : 'Model Default')
         : undefined;
@@ -335,12 +335,12 @@ export function FieldRow({ field, ctx }: { field: SettingsField; ctx: FieldCtx }
       <span style={fieldHead}>
         <span style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0 }}>
           {t(field.label)}
-          {configured && <span style={sourceTag}>{st?.source === 'env' ? '.env.local' : t('本次设置')}</span>}
+          {configured && <span style={sourceTag}>{st?.source === 'env' ? '.env.local' : t('This session')}</span>}
         </span>
         {clearable && (
           <button type="button" onClick={(e) => { e.preventDefault(); onToggleClear(field); }}
             style={{ ...clearBtn, color: stagedClear ? WARN : theme.textDim }}>
-            {stagedClear ? t('取消清除') : t('清除')}
+            {stagedClear ? t('Undo clear') : t('Clear@@remove')}
           </button>
         )}
       </span>
@@ -393,7 +393,7 @@ function ToggleSwitch({ field, shown, onStage }: {
           boxShadow: `0 1px 3px ${themeAlpha.shadow(0.4)}`,
         }} />
       </span>
-      {on ? t('已启用') : t('已停用')}
+      {on ? t('Enabled') : t('Disabled')}
     </button>
   );
 }
@@ -413,7 +413,7 @@ function DirectoryInput({ field, shown, stagedClear, onStage }: {
       const selected = await picker(shown || undefined);
       if (selected) onStage(field, selected);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('无法打开目录选择器'));
+      setError(reason instanceof Error ? reason.message : t('Could not open the folder picker'));
     } finally {
       setBusy(false);
     }
@@ -426,12 +426,12 @@ function DirectoryInput({ field, shown, stagedClear, onStage }: {
           placeholder={fieldPlaceholder(field, false, stagedClear)}
           style={{ ...(stagedClear ? { ...input, border: `0.5px solid ${WARN}` } : input), minWidth: 0 }} />
         <button type="button" onClick={(e) => { e.preventDefault(); void pick(); }}
-          disabled={!picker || busy} title={!picker ? t('目录选择器仅桌面端可用') : t('选择素材保存目录')}
+          disabled={!picker || busy} title={!picker ? t('Folder picker is available in the desktop app only') : t('Choose media storage directory')}
           style={{ ...browseBtn, opacity: !picker || busy ? 0.55 : 1 }}>
-          {busy ? t('选择中…') : t('选择目录')}
+          {busy ? t('Choosing…@@short') : t('Choose Folder')}
         </button>
       </div>
-      {!picker && <span style={fieldHint}>{t('目录选择器仅桌面端可用，浏览器中请手动输入绝对路径。')}</span>}
+      {!picker && <span style={fieldHint}>{t('The folder picker is available in the desktop app only. Enter an absolute path manually in the browser.')}</span>}
       {error && <span style={{ ...fieldHint, color: WARN }}>{error}</span>}
     </>
   );

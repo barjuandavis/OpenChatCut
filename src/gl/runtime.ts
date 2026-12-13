@@ -77,11 +77,19 @@ function makeTexture(gl: WebGL2RenderingContext): WebGLTexture {
   return tex;
 }
 
+export interface CreateGlRuntimeOptions {
+  preserveDrawingBuffer?: boolean;
+}
+
 /** create a runtime bound to (and sized like) the given canvas */
-export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
-  // preserveDrawingBuffer: thumb previews copy via drawImage right after draw;
-  // without it some GPUs present+clear before the 2D readback lands.
-  const gl = canvas.getContext('webgl2', { premultipliedAlpha: false, alpha: true, preserveDrawingBuffer: true });
+export function createGlRuntime(
+  canvas: HTMLCanvasElement,
+  options?: CreateGlRuntimeOptions,
+): GlRuntime {
+  // preserveDrawingBuffer defaults to true so thumbnail/readback callers can
+  // drawImage right after draw; live preview callers pass false.
+  const preserveDrawingBuffer = options?.preserveDrawingBuffer ?? true;
+  const gl = canvas.getContext('webgl2', { premultipliedAlpha: false, alpha: true, preserveDrawingBuffer });
   if (!gl) throw new Error('WebGL2 not available');
   const colorManagedGl = gl as WebGL2RenderingContext & {
     drawingBufferColorSpace?: PredefinedColorSpace;
@@ -103,7 +111,13 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
   const texOut = makeTexture(gl);
   const texIn = makeTexture(gl);
   const texFx = makeTexture(gl);
-  const programs = new Map<string, WebGLProgram>();
+  interface ProgramEntry {
+    program: WebGLProgram;
+    aPos: number;
+    aTex: number;
+    uniforms: Map<string, WebGLUniformLocation | null>;
+  }
+  const programs = new Map<string, ProgramEntry>();
 
   // One retained output per intermediate pass. ASCII rain needs its sharp base
   // and blurred branch at the same time, so two ping-pong textures are not enough.
@@ -124,20 +138,40 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
     return fbos;
   };
 
-  const getProgram = (frag: string): WebGLProgram => {
-    let prog = programs.get(frag);
-    if (!prog) { prog = link(gl, frag); programs.set(frag, prog); }
-    return prog;
+  const getProgram = (frag: string): ProgramEntry => {
+    let entry = programs.get(frag);
+    if (!entry) {
+      const program = link(gl, frag);
+      entry = {
+        program,
+        aPos: gl.getAttribLocation(program, 'a_position'),
+        aTex: gl.getAttribLocation(program, 'a_texCoord'),
+        uniforms: new Map(),
+      };
+      programs.set(frag, entry);
+    }
+    return entry;
   };
 
-  const bindQuad = (prog: WebGLProgram) => {
+  const getUniformLoc = (entry: ProgramEntry, name: string): WebGLUniformLocation | null => {
+    let loc = entry.uniforms.get(name);
+    if (loc === undefined) {
+      loc = gl.getUniformLocation(entry.program, name);
+      entry.uniforms.set(name, loc);
+    }
+    return loc;
+  };
+
+  const bindQuad = (entry: ProgramEntry) => {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    const aPos = gl.getAttribLocation(prog, 'a_position');
-    gl.enableVertexAttribArray(aPos);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0);
-    const aTex = gl.getAttribLocation(prog, 'a_texCoord');
-    gl.enableVertexAttribArray(aTex);
-    gl.vertexAttribPointer(aTex, 2, gl.FLOAT, false, 16, 8);
+    if (entry.aPos >= 0) {
+      gl.enableVertexAttribArray(entry.aPos);
+      gl.vertexAttribPointer(entry.aPos, 2, gl.FLOAT, false, 16, 0);
+    }
+    if (entry.aTex >= 0) {
+      gl.enableVertexAttribArray(entry.aTex);
+      gl.vertexAttribPointer(entry.aTex, 2, gl.FLOAT, false, 16, 8);
+    }
   };
 
   const upload = (tex: WebGLTexture, unit: number, src: TexImageSource) => {
@@ -148,8 +182,8 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
   };
 
-  const setUniform = (prog: WebGLProgram, name: string, v: UniformValue) => {
-    const loc = gl.getUniformLocation(prog, name);
+  const setUniform = (entry: ProgramEntry, name: string, v: UniformValue) => {
+    const loc = getUniformLoc(entry, name);
     if (!loc) return; // shader doesn't use it — fine
     if (typeof v === 'number') gl.uniform1f(loc, v);
     else if (v.length === 2) gl.uniform2f(loc, v[0], v[1]);
@@ -204,8 +238,8 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
   };
 
   /** If the program declares u_lut, bind it to `unit` and return unit+1; otherwise, return it unchanged.*/
-  const bindLutIfUsed = (prog: WebGLProgram, unit: number, lut?: CubeLut): number => {
-    const loc = gl.getUniformLocation(prog, 'u_lut');
+  const bindLutIfUsed = (entry: ProgramEntry, unit: number, lut?: CubeLut): number => {
+    const loc = getUniformLoc(entry, 'u_lut');
     if (!loc) return unit;
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_3D, getLutTexture(lut));
@@ -223,16 +257,16 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
     const prog = getProgram(frag);
-    gl.useProgram(prog);
+    gl.useProgram(prog.program);
     bindQuad(prog);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, outgoing);
-    const locOut = gl.getUniformLocation(prog, 'u_outgoing');
+    const locOut = getUniformLoc(prog, 'u_outgoing');
     if (locOut) gl.uniform1i(locOut, 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, incoming);
-    const locIn = gl.getUniformLocation(prog, 'u_incoming');
+    const locIn = getUniformLoc(prog, 'u_incoming');
     if (locIn) gl.uniform1i(locIn, 1);
 
     // Preserve exact 0/1 endpoints so the neighboring ordinary frames cannot snap.
@@ -258,7 +292,7 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
       gl.bindFramebuffer(gl.FRAMEBUFFER, targets[offset + index].fb);
       gl.viewport(0, 0, canvas.width, canvas.height);
       const prog = getProgram(pass.frag);
-      gl.useProgram(prog);
+      gl.useProgram(prog.program);
       bindQuad(prog);
 
       const inputFrom = pass.inputFrom ?? index - 1;
@@ -266,7 +300,7 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
       if (!inputTexture) throw new Error(`invalid FX input pass ${inputFrom} at ${index}`);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, inputTexture);
-      const locIn = gl.getUniformLocation(prog, 'u_input');
+      const locIn = getUniformLoc(prog, 'u_input');
       if (locIn) gl.uniform1i(locIn, 0);
 
       let unit = 1;
@@ -277,7 +311,7 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
         }
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, texture);
-        const location = gl.getUniformLocation(prog, name);
+        const location = getUniformLoc(prog, name);
         if (location) gl.uniform1i(location, unit);
         unit += 1;
       }
@@ -305,11 +339,11 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
     gl.viewport(0, 0, canvas.width, canvas.height);
     const prog = getProgram(SOURCE_OPACITY_FRAG);
-    gl.useProgram(prog);
+    gl.useProgram(prog.program);
     bindQuad(prog);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, source);
-    const locIn = gl.getUniformLocation(prog, 'u_input');
+    const locIn = getUniformLoc(prog, 'u_input');
     if (locIn) gl.uniform1i(locIn, 0);
     setUniform(prog, 'u_opacity', Math.max(0, Math.min(1, opacity)));
     gl.clearColor(0, 0, 0, 0);
@@ -374,11 +408,11 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
       assertContextAvailable();
       const prog = getProgram(frag);
       gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.useProgram(prog);
+      gl.useProgram(prog.program);
       bindQuad(prog);
 
       upload(texFx, 0, input);
-      const locIn = gl.getUniformLocation(prog, 'u_input');
+      const locIn = getUniformLoc(prog, 'u_input');
       if (locIn) gl.uniform1i(locIn, 0);
       bindLutIfUsed(prog, 1, lut3d);
 
@@ -409,7 +443,7 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
         gl.bindFramebuffer(gl.FRAMEBUFFER, last ? null : rt[i].fb);
         gl.viewport(0, 0, canvas.width, canvas.height);
         const prog = getProgram(passes[i].frag);
-        gl.useProgram(prog);
+        gl.useProgram(prog.program);
         bindQuad(prog);
         // Intermediate FBO textures are already GL-oriented — bind without re-upload/flip.
         const inputFrom = passes[i].inputFrom ?? i - 1;
@@ -417,7 +451,7 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
         if (!inputTex) throw new Error(`invalid FX input pass ${inputFrom} at ${i}`);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, inputTex);
-        const locIn = gl.getUniformLocation(prog, 'u_input');
+        const locIn = getUniformLoc(prog, 'u_input');
         if (locIn) gl.uniform1i(locIn, 0);
         let unit = 1;
         for (const [name, passIndex] of Object.entries(passes[i].samplers ?? {})) {
@@ -425,7 +459,7 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
           if (!tex || passIndex >= i) throw new Error(`invalid FX sampler ${name}=${passIndex} at ${i}`);
           gl.activeTexture(gl.TEXTURE0 + unit);
           gl.bindTexture(gl.TEXTURE_2D, tex);
-          const loc = gl.getUniformLocation(prog, name);
+          const loc = getUniformLoc(prog, name);
           if (loc) gl.uniform1i(loc, unit);
           unit++;
         }
@@ -447,7 +481,7 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
       if (disposed) return;
       disposed = true;
       activeGlRuntimes = Math.max(0, activeGlRuntimes - 1);
-      for (const p of programs.values()) gl.deleteProgram(p);
+      for (const entry of programs.values()) gl.deleteProgram(entry.program);
       programs.clear();
       gl.deleteBuffer(buf);
       gl.deleteTexture(texOut);

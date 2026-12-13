@@ -60,7 +60,7 @@ export function applyToolActions(
     const observed = turn.state.ctxRef.current.getDoc();
     if (!turn.persistentBeforeDoc) {
       turn.persistentBeforeDoc = turn.baseDoc;
-      turn.persistentSnapshot = saveAutomaticVersion(projectId, 'Agent 修改前', turn.baseDoc).then(
+      turn.persistentSnapshot = saveAutomaticVersion(projectId, 'Before agent edits', turn.baseDoc).then(
         () => undefined,
         (error) => { turn.persistentSaveError = error; },
       );
@@ -186,7 +186,7 @@ function freezeRunForReconcile(
   input: ServerRunStart,
   decision: { readonly reason?: string; readonly targets: readonly string[] },
 ): void {
-  const reason = decision.reason ?? '无法确认上一次编辑是否已生效，已暂停后续写入。';
+  const reason = decision.reason ?? 'Writes are paused because the previous edit could not be verified.';
   turn.state.setMessages((messages) => [
     ...messages,
     {

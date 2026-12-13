@@ -94,6 +94,8 @@ function editingActions(deps: EditorActionDeps): ActionBindings {
     'trim-start': () => tl()?.trimSelectedToPlayhead('start'),
     'trim-end': () => tl()?.trimSelectedToPlayhead('end'),
     'select-all': () => deps.selectAll(),
+    'select-backward': () => tl()?.selectDirection('backward'),
+    'select-forward': () => tl()?.selectDirection('forward'),
     'select-after': () => tl()?.selectAfterPlayhead(),
     'move-up': () => tl()?.moveSelectedTrack(-1),
     'move-down': () => tl()?.moveSelectedTrack(1),
@@ -150,7 +152,7 @@ export function useEditorActions(deps: EditorActionDeps): void {
     ...navigationActions(deps),
     ...viewActions(deps),
     'save-version': () => {
-      const name = `版本 ${new Date().toLocaleString('zh-CN', {
+      const name = `Version ${new Date().toLocaleString('zh-CN', {
         month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
       })}`;
       void saveVersion(deps.projectId, name, deps.docRef.current).then(deps.openHistory);

@@ -277,7 +277,7 @@ export function execChangeCam(args: Args, ctx: Pick<AgentContext, 'getState' | '
   if (!plan.actions.length) {
     return { ok: true, changed: false, removedSegments: [], message: 'target is already the only listed angle in the range' };
   }
-  ctx.commands.batch(plan.actions, '切换机位');
+  ctx.commands.batch(plan.actions, 'Switch angle');
   const gapNote = plan.coverageGapFrames > 0
     ? `; WARNING: ${sec(plan.coverageGapFrames)}s of the range has no target coverage (lower layers or black will show)`
     : '';

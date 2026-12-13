@@ -1,3 +1,4 @@
+import { setUiLocale } from './ui-locale.ts';
 // Server-side in-memory API-key store backing the settings UI. Seeded at Vite
 // startup, live-updated by POST /api/keys, and persisted to the active runtime
 // profile's private settings file. Secret values never appear in responses; the
@@ -88,6 +89,7 @@ export function seedKeystore(env: Record<string, string>): void {
     envSeeded.add(target);
   }
   seedLegacyModelCapabilities(env);
+  setUiLocale(getKey('UI_LOCALE'));
 }
 
 /**
@@ -266,5 +268,6 @@ export async function setKeys(patch: Record<string, unknown>): Promise<void> {
       envSeeded.delete(name);
     } // now a runtime value
     else store.delete(name);
+    if (name === "UI_LOCALE") setUiLocale(v);
   }
 }

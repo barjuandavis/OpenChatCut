@@ -114,7 +114,7 @@ assert.match(
 // A selected editable clip exposes one compact transform frame and nine handles.
 {
   const markup = renderToStaticMarkup(<PreviewTransformOverlay state={stateOf()} {...props} />);
-  assert.ok(markup.includes(`aria-label="${t('预览画布片段变换')}"`));
+  assert.ok(markup.includes(`aria-label="${t('Preview canvas clip transform')}"`));
   assert.match(markup, /data-preview-selection="card"/);
   assert.equal((markup.match(/data-preview-handle="scale-[0-3]"/g) ?? []).length, 4, '四个角都应可等比缩放');
   assert.equal((markup.match(/data-preview-handle="crop-[nsew]"/g) ?? []).length, 4, '四边中点应可裁切遮盖');
@@ -147,4 +147,37 @@ for (const trackPatch of [{ locked: true }, { hidden: true }]) {
   assert.doesNotMatch(markup, /data-preview-handle=/);
 }
 
-console.log('preview-transform-overlay.verify: ok (语义/皮肤/四角/四边裁切/旋转/锁定隐藏/帧范围)');
+// Playing hides selection handles so stale handles never float over moving video.
+{
+  const playingPlayerRef = {
+    current: { getCurrentFrame: () => 20, isPlaying: () => true, pause: () => undefined } as unknown as PlayerRef,
+  } as RefObject<PlayerRef | null>;
+  const markup = renderToStaticMarkup(<PreviewTransformOverlay state={stateOf()} {...props} playerRef={playingPlayerRef} />);
+  assert.doesNotMatch(markup, /data-preview-selection=/);
+  assert.doesNotMatch(markup, /data-preview-handle=/);
+}
+
+// Playback churn guards: overlays and collapsed/unselected inspector must not
+// set React state on every frameupdate during playback.
+{
+  const overlaySource = readFileSync(new URL('./PreviewTransformOverlay.tsx', import.meta.url), 'utf8');
+  assert.match(overlaySource, /if \(playing \|\| !selectedIdRef\.current\) return;/);
+  assert.match(overlaySource, /addEventListener\('play', onPlay\)/);
+  assert.match(overlaySource, /addEventListener\('pause', onStop\)/);
+  assert.match(overlaySource, /addEventListener\('ended', onStop\)/);
+  assert.match(overlaySource, /!isPlaying && selection && rotateHandle/);
+  assert.match(overlaySource, /visiblePreviewCandidates\(state, currentFrame\)/);
+
+  const captionSource = readFileSync(new URL('../../captions/CaptionPreviewEditor.tsx', import.meta.url), 'utf8');
+  assert.match(captionSource, /if \(nextKey === cur\.targetKey\) return;/);
+  assert.match(captionSource, /addEventListener\('play', onPlay\)/);
+  assert.match(captionSource, /addEventListener\('pause', onStop\)/);
+  assert.match(captionSource, /addEventListener\('ended', onStop\)/);
+  assert.match(captionSource, /const liveFrame = playerRef\.current\?\.getCurrentFrame\(\);/);
+
+  const inspectorSource = readFileSync(new URL('../InspectorPanel.tsx', import.meta.url), 'utf8');
+  assert.match(inspectorSource, /if \(!active\) return undefined;/);
+  assert.match(inspectorSource, /!panel\.collapsed && Boolean\(item\)/);
+}
+
+console.log('preview-transform-overlay.verify: ok (语义/皮肤/四角/四边裁切/旋转/锁定隐藏/帧范围/播放防抖)');
