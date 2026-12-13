@@ -3,7 +3,7 @@ import { localized } from './ui-locale.ts';
 // Only a completed, verified copy may change the authoritative directory pointer.
 import { randomUUID, createHash } from 'node:crypto';
 import { constants, createReadStream, existsSync } from 'node:fs';
-import { copyFile, link, lstat, mkdir, readFile, readdir, realpath, rename, stat, statfs, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, readFile, readdir, realpath, rename, rmdir, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
@@ -15,7 +15,8 @@ const ENTRIES = [DATABASE, `${DATABASE}.receipt.json`, 'project-store-v1', 'proj
   'project-store-auth-v1', 'deleted-projects-v1.json', 'generation-operations-v1.json', 'upload-post-publishes.json',
   // xAI subscription session: after the pointer switches, this file is read from the
   // new data dir, so leaving it behind signs the provider out.
-  'xai-oauth-session.json'];
+  'xai-oauth-session.json', 'asr-models', join('electron-user-data', '.env.local'),
+  join('electron-user-data', 'export-destination.json')];
 const RESERVE_BYTES = 256 * 1024 * 1024;
 export interface StorageRelocation {
   version: 1;
@@ -27,6 +28,7 @@ export interface StorageRelocation {
   destinationMedia: string;
   dataDir: string | null;
   previousDataDir: string | null;
+  removeSource?: boolean;
   mediaSetting?: string;
   state: 'queued' | 'committing' | 'failed';
   previousMediaLines?: string[];
@@ -78,6 +80,7 @@ export async function readPendingRelocation(home = homedir()): Promise<StorageRe
   if (!v || v.version !== 1 || !/^[\da-f-]{36}$/.test(v.id) || !['queued', 'committing', 'failed'].includes(v.state)
     || ![v.source, v.destination, v.sourceMedia, v.destinationMedia].every(p => typeof p === 'string' && isAbsolute(p))
     || ![v.dataDir, v.previousDataDir].every(p => p === null || (typeof p === 'string' && isAbsolute(p)))
+    || (v.removeSource !== undefined && typeof v.removeSource !== 'boolean')
     || (v.mediaSetting !== undefined && typeof v.mediaSetting !== 'string')
     || (v.sourceMediaRoots !== undefined && (!Array.isArray(v.sourceMediaRoots)
       || !v.sourceMediaRoots.every(p => typeof p === 'string' && isAbsolute(p))))
@@ -92,7 +95,7 @@ async function filesIn(source: string, destination: string, entries: CopyEntry[]
     for (const item of await readdir(source, { withFileTypes: true })) {
       // Never follow links into the original media library or unrelated directories.
       if (item.isSymbolicLink()) throw new StorageError('STORAGE_RELOCATION_CONFLICT', localized({ en: `Check this symbolic link in the migration directory: ${join(source, item.name)}`, zh: `迁移目录含符号链接，请先检查：${join(source, item.name)}` }));
-      if (item.name === '.multipart' || item.name.endsWith('.sync')) continue;
+      if (item.name === '.model-pack-staging' || item.name === '.multipart' || item.name.endsWith('.sync')) continue;
       await filesIn(join(source, item.name), join(destination, item.name), entries);
     }
   } else if (info.isFile()) {
@@ -111,15 +114,31 @@ async function copyEntries(plan: StorageRelocation): Promise<CopyEntry[]> {
   for (const [from, to] of pairs) {
     if (!same(from, to) && (contains(from, to) || contains(to, from))) throw new StorageError('STORAGE_RELOCATION_CONFLICT', localized({ en: 'The source and destination cannot contain each other. Choose separate directories.', zh: '迁移源与目标不能互相包含，请选择独立目录。' }));
   }
-  // Project/media destinations may share a new root, but must not write into either moving source.
-  for (const [, target] of pairs.filter(([from, to]) => !same(from, to))) {
-    for (const [from, to] of pairs) {
-      if (!same(from, to) && (contains(from, target) || contains(target, from))) {
+  // Project/media destinations may share a new root, but must not write into either moving source,
+  // and a moving media source must not contain an unchanged project root (otherwise source cleanup
+  // would touch active project-store files).
+  for (const [from, to] of pairs) {
+    if (same(from, to)) continue;
+    for (const [, target] of pairs) {
+      if (contains(from, target) && !same(from, target)) {
+        throw new StorageError('STORAGE_RELOCATION_CONFLICT', localized({ en: 'The source and destination cannot contain each other. Choose separate directories.', zh: '迁移源与目标不能互相包含，请选择独立目录。' }));
+      }
+    }
+    for (const [otherFrom, otherTo] of pairs) {
+      if (!same(otherFrom, otherTo) && (contains(otherFrom, to) || contains(to, otherFrom))) {
         throw new StorageError('STORAGE_RELOCATION_CONFLICT', localized({ en: 'The source and destination cannot contain each other. Choose separate directories.', zh: '迁移源与目标不能互相包含，请选择独立目录。' }));
       }
     }
   }
   const entries: CopyEntry[] = [];
+  if (!same(source, destination)) {
+    for (const root of [source, destination]) {
+      const userData = join(root, 'electron-user-data');
+      if ((await entryStat(userData))?.isSymbolicLink()) {
+        throw new StorageError('STORAGE_RELOCATION_CONFLICT', 'Cannot migrate linked Electron settings: ' + userData);
+      }
+    }
+  }
   if (!same(source, destination)) for (const name of ENTRIES) {
     const path = join(source, name);
     if (await entryStat(path)) await filesIn(path, join(destination, name), entries, name === DATABASE);
@@ -252,10 +271,55 @@ async function hasCommitReceipt(plan: StorageRelocation, home: string): Promise<
   if (pointer.dataDir !== plan.dataDir) throw new StorageError('STORAGE_POINTER_INVALID', localized({ en: 'The migration receipt does not match the project location. Keep the directories and check data-dir.json.', zh: '迁移回执与工程位置不符，请保留目录并检查 data-dir.json。' }));
   return true;
 }
+async function cleanSource(plan: StorageRelocation, entries: CopyEntry[]): Promise<void> {
+  const source = await canonical(plan.source);
+  const destination = await canonical(plan.destination);
+  const moving = !same(source, destination);
+  const media = await canonical(plan.destinationMedia);
+  const roots = await Promise.all([source, plan.sourceMedia, ...(plan.sourceMediaRoots ?? [])].map(canonical));
+  const retainedTrees = [destination, media];
+  const directories = new Set<string>();
+  const skipped: string[] = [];
+  for (const entry of entries) {
+    if (same(entry.source, entry.destination)) continue;
+    if (retainedTrees.some(tree => contains(tree, entry.source))) continue;
+    try {
+      await unlink(entry.source);
+    } catch {
+      skipped.push(entry.source);
+      continue;
+    }
+    if (moving && entry.database) {
+      for (const suffix of ['-wal', '-shm']) {
+        const sidecar = entry.source + suffix;
+        if (!retainedTrees.some(tree => contains(tree, sidecar))) {
+          await unlink(sidecar).catch(() => undefined);
+        }
+      }
+    }
+    for (let dir = dirname(entry.source); roots.some(root => contains(root, dir)); dir = dirname(dir)) {
+      if (dir === dirname(dir)) break;
+      directories.add(dir);
+    }
+  }
+  for (const dir of [...directories].sort((a, b) => b.length - a.length)) {
+    if (!retainedTrees.some(tree => same(dir, tree) || contains(dir, tree)) && (moving || !same(dir, source))) {
+      await rmdir(dir).catch(() => undefined);
+    }
+  }
+  if (skipped.length) {
+    console.warn(`[storage-relocation] skipped ${skipped.length} locked source file(s) during post-migration cleanup`);
+  }
+}
+
 /** Called while holding the desktop single-instance lock, before importing any store modules. */
 export async function runPendingStorageRelocation(configPath: string, home = homedir()): Promise<boolean> {
   let plan = await readPendingRelocation(home);
   if (!plan || plan.state === 'failed') return false;
+  if (same(configPath, join(plan.source, 'electron-user-data', '.env.local'))) {
+    configPath = join(plan.destination, 'electron-user-data', '.env.local');
+  }
+  let cleanup: CopyEntry[] | undefined;
   const databaseLocks: DatabaseSync[] = [];
   try {
     if (await hasCommitReceipt(plan, home)) {
@@ -303,7 +367,7 @@ export async function runPendingStorageRelocation(configPath: string, home = hom
     for (const [source, fingerprint] of fingerprints) {
       if (await databaseFingerprint(source) !== fingerprint) throw new Error(localized({ en: 'The project library changed during migration. Close other programs using it and try again.', zh: '工程库在迁移期间发生变化，请关闭其他使用工程库的程序后重试。' }));
     }
-    // The original tree is retained. Individual files are atomically installed; the pointer is last.
+    // Individual files are atomically installed; the pointer is last.
     for (const { temporary, entry } of staged) {
       if (await entryStat(entry.destination)) throw new StorageError('STORAGE_RELOCATION_CONFLICT', localized({ en: `The destination became occupied during migration: ${entry.destination}`, zh: `目标在迁移期间被占用：${entry.destination}` }));
       // Both publication methods refuse an existing name atomically. Filesystems
@@ -326,6 +390,8 @@ export async function runPendingStorageRelocation(configPath: string, home = hom
       mergeEnvText(original.replaceAll('\r\n', '\n'), new Map([['MEDIA_DIR', plan.mediaSetting.replaceAll('\\', '/')]]))
         .replaceAll('\n', original.includes('\r\n') ? '\r\n' : '\n'));
     await writeDataDirPointer(plan.dataDir, home, plan.id);
+    if (!await hasCommitReceipt(plan, home)) throw new StorageError('STORAGE_POINTER_INVALID', 'Missing migration receipt');
+    if (plan.removeSource === true) cleanup = entries;
     // Pointer commit is authoritative; cleanup failure must not report a rolled-back migration.
     await unlink(pendingPath(home)).catch(() => undefined);
     return true;
@@ -349,6 +415,7 @@ export async function runPendingStorageRelocation(configPath: string, home = hom
       try { lock.exec('ROLLBACK'); } catch { /* close still releases the transaction */ }
       try { lock.close(); } catch { /* continue releasing the remaining handles */ }
     }
+    if (cleanup) await cleanSource(plan, cleanup).catch(() => undefined);
   }
 }
 export async function cancelStorageRelocation(home = homedir()): Promise<void> {

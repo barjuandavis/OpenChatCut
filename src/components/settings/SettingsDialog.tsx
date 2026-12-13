@@ -109,7 +109,11 @@ function syncLocalAsrModel(saved: string | undefined): void {
   }
 }
 
-function useSaveKeys(values: Values, onSaved: (next: KeyStatusResponse) => void): {
+function useSaveKeys(
+  values: Values,
+  removeSource: boolean,
+  onSaved: (next: KeyStatusResponse) => void,
+): {
   save: () => Promise<void>; saving: boolean; msg: string | null; error: string | null;
 } {
   const [saving, setSaving] = useState(false);
@@ -120,18 +124,25 @@ function useSaveKeys(values: Values, onSaved: (next: KeyStatusResponse) => void)
     if (Object.keys(patch).length === 0) { setMsg(t('No changes')); return; }
     setSaving(true); setError(null); setMsg(null);
     try {
-      if (window.openChatCutDesktop && ('OPENCHATCUT_DATA_DIR' in patch || 'MEDIA_DIR' in patch)) {
+      const storageChanged = Boolean(window.openChatCutDesktop) && ('OPENCHATCUT_DATA_DIR' in patch || 'MEDIA_DIR' in patch);
+      const payload: Record<string, unknown> = storageChanged && removeSource
+        ? { ...patch, removeSource: true }
+        : patch;
+      if (storageChanged) {
         const response = await fetch('/api/keys/storage/preview', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
         });
         const preview = await response.json() as { destination: string; destinationMedia: string; files: number; bytes: number; error?: string };
         if (!response.ok) throw new Error(preview.error || t('Could not prepare storage relocation'));
-        if (!window.confirm(t('Save relocation task?\nProject folder: {data}\nMedia folder: {media}\nCopy {count} required files, approximately {size} GiB.\nThen close the project store and restart to migrate. The original folder is retained.', {
-          data: preview.destination, media: preview.destinationMedia, count: preview.files, size: (preview.bytes / 2 ** 30).toFixed(2),
+        const retentionNote = removeSource
+          ? t('Then close the project store and restart to migrate. Copied original files will be removed after verified migration (locked files are skipped safely).')
+          : t('Then close the project store and restart to migrate. The original folder is retained.');
+        if (!window.confirm(t('Save relocation task?\nProject folder: {data}\nMedia folder: {media}\nCopy {count} required files, approximately {size} GiB.\n{retention}', {
+          data: preview.destination, media: preview.destinationMedia, count: preview.files, size: (preview.bytes / 2 ** 30).toFixed(2), retention: retentionNote,
         }))) return;
       }
       const res = await fetch('/api/keys', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
       const body = await res.json().catch(() => ({})) as Partial<KeyStatusResponse> & { error?: string };
       if (!res.ok) throw new Error(body.error || t('Save failed ({n})', { n: res.status }));
@@ -235,6 +246,8 @@ function useFieldContext(
   refreshStatus: () => Promise<void>,
   copilotEnabled: boolean,
   openPage: (route: string) => void,
+  removeSourceOnRelocate: boolean,
+  onRemoveSourceOnRelocateChange: (checked: boolean) => void,
 ): FieldCtx {
   const [modelOptions, setModelOptions] = useState<Record<string, readonly string[]>>({});
   const [autoClearedEffort, setAutoClearedEffort] = useState<string | null>(null);
@@ -270,6 +283,7 @@ function useFieldContext(
   return {
     status, values, reveal, onStage, onToggleClear, modelOptions, codex, copilot, claudeCode, antigravity,
     refreshStatus, openPage,
+    removeSourceOnRelocate, onRemoveSourceOnRelocateChange,
     onModelsDiscovered: (name, models) => {
       setModelOptions((previous) => ({ ...previous, [name]: [...new Set(models)] }));
     },
@@ -285,6 +299,7 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
   );
   const { status, setStatus, loadError } = useKeyStatus();
   const [values, setValues] = useState<Values>({});
+  const [removeSourceOnRelocate, setRemoveSourceOnRelocate] = useState(false);
   const { group, page, selectGroup, selectVendor, openPage } = useTreeSelection(initialVendor);
   const [reveal, setReveal] = useState(false);
   const refreshStatus = async (): Promise<void> => {
@@ -298,14 +313,15 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
     }
   };
   const ctx = useFieldContext(status, values, setValues, reveal, refreshStatus,
-    page.connection === 'copilot', openPage);
+    page.connection === 'copilot', openPage, removeSourceOnRelocate, setRemoveSourceOnRelocate);
   useEffect(() => {
     if (!status?.models) return;
     syncTranscriptionPreferences(status.models);
     syncLocalAsrModel(status.models.LOCAL_ASR_MODEL);
   }, [status]);
-  const { save, saving, msg, error } = useSaveKeys(values, (next) => {
+  const { save, saving, msg, error } = useSaveKeys(values, removeSourceOnRelocate, (next) => {
     setStatus(next);
+    setRemoveSourceOnRelocate(false);
     // Desktop: the main process owns the zoom factor; re-apply after the
     // saved UI_SCALE changed so the change is visible immediately.
     void window.openChatCutDesktop?.windowAction('apply-ui-scale');

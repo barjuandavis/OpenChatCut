@@ -146,6 +146,7 @@ export function replaceTimelineItemAsset(
           gapCapsMs: _gapCapsMs,
           transcriptPlayOrder: _transcriptPlayOrder,
           normalizedAudioSrc: _normalizedAudioSrc,
+          normalizedAudioStartFrame: _normalizedAudioStartFrame,
           processedAudioSrc: _processedAudioSrc,
           denoisedSrc: _denoisedSrc,
           denoiseStrength: _denoiseStrength,

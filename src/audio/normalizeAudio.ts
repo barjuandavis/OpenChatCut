@@ -8,8 +8,17 @@ import { deleteImportedServerMedia } from '../persist/mediaBlobStore';
 
 export interface AudioRenderReceipt {
   src: string;
+  startFrame?: number;
   rollbackToken?: string;
   created?: boolean;
+}
+
+/** Source-clock frame where `item.normalizedAudioSrc` starts (0 for legacy full-length WAVs). */
+export function normalizedAudioOffsetFrame(
+  item: Pick<TimelineItem, 'normalizedAudioSrc' | 'normalizedAudioStartFrame'>,
+): number {
+  if (!item.normalizedAudioSrc || !Number.isFinite(item.normalizedAudioStartFrame)) return 0;
+  return Math.max(0, item.normalizedAudioStartFrame!);
 }
 
 export type AudioRenderActionType = 'setProcessedAudio' | 'setNormalizedAudio';
@@ -49,7 +58,7 @@ export function evaluateAudioRenderCommit(
     || live.denoiseStrength !== before.denoiseStrength
     || (type === 'setNormalizedAudio' && normalizationStale(before, live));
   if (stale) return { ok: false, reason: 'stale', rollback };
-  const next = reduce(liveState, { type, id: before.id, src: receipt?.src });
+  const next = reduce(liveState, { type, id: before.id, src: receipt?.src, startFrame: receipt?.startFrame });
   if (next === liveState) return { ok: false, reason: 'rejected', rollback };
   return { ok: true, rollback: false };
 }
@@ -74,7 +83,7 @@ export async function commitAudioRenderOrRollback(options: {
   before: TimelineItem;
   liveState: TimelineState;
   receipt: AudioRenderReceipt | undefined;
-  commit: (src: string | undefined) => void;
+  commit: (src: string | undefined, startFrame?: number) => void;
   errorMessage: (reason: 'deleted' | 'stale' | 'rejected') => string;
   rollbackMedia?: (created: { src: string; rollbackToken: string }) => Promise<void>;
   onRollbackError?: (error: unknown) => void;
@@ -82,7 +91,7 @@ export async function commitAudioRenderOrRollback(options: {
   const decision = evaluateAudioRenderCommit(options.type, options.before, options.liveState, options.receipt);
   if (decision.ok) {
     try {
-      options.commit(options.receipt?.src);
+      options.commit(options.receipt?.src, options.receipt?.startFrame);
       return;
     } catch (error) {
       await rollbackAudioRenderReceipt(options.receipt, options.rollbackMedia, options.onRollbackError);
@@ -115,6 +124,14 @@ export async function normalizeClipAudio(
       ...itemEditOpts(item), window: itemWindow(item),
     }), { durationInFrames: item.durationInFrames, deletedWordCount: item.deletedWordIdx?.length ?? 0, sourceDurationInFrames })
     : null;
+  const baseStartFrame = sourceFrameAt(item, 0);
+  const baseEndFrame = sourceFrameAt(item, item.durationInFrames);
+  const startFrame = segments?.length
+    ? Math.min(baseStartFrame, ...segments.map(({ srcStartFrame }) => srcStartFrame))
+    : baseStartFrame;
+  const endFrame = segments?.length
+    ? Math.max(baseEndFrame, ...segments.map(({ srcEndFrame }) => srcEndFrame))
+    : baseEndFrame;
   const response = await fetch('/api/normalize-audio', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -123,13 +140,13 @@ export async function normalizeClipAudio(
       wet: item.processedAudioSrc ? undefined : item.denoisedSrc,
       strength: item.denoiseStrength,
       ranges: segments?.map(({ srcStartFrame, srcEndFrame }) => [srcStartFrame / fps, srcEndFrame / fps]),
-      start: sourceFrameAt(item, 0) / fps,
-      end: sourceFrameAt(item, item.durationInFrames) / fps,
+      start: startFrame / fps,
+      end: endFrame / fps,
     }),
   });
   if (!response.ok) throw new Error('Audio normalization failed');
   const body = await response.json() as { path?: unknown; rollbackToken?: unknown };
   if (typeof body.path !== 'string' || !body.path.startsWith('/media/uploads/')) throw new Error('Missing audio file');
   const rollbackToken = typeof body.rollbackToken === 'string' && body.rollbackToken ? body.rollbackToken : undefined;
-  return { src: body.path, ...(rollbackToken ? { rollbackToken } : {}), created: true };
+  return { src: body.path, startFrame, ...(rollbackToken ? { rollbackToken } : {}), created: true };
 }

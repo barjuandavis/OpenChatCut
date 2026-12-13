@@ -172,8 +172,10 @@ export async function isolateToFile(
   throw lastErr ?? new Error('isolate-voice failed');
 }
 
-// Keep the full source clock so trims, splits and transcript jumps use the same
-// offsets as the picture. Measure only the current clip window after compression.
+// Trim normalized audio to the clip's [start, end] span (enclosing all measured
+// ranges) and encode compact AAC .m4a (or PCM WAV when explicitly requested by
+// a .wav output path). The client records normalizedAudioStartFrame so playback
+// and export align the trimmed file back onto the original source clock.
 export async function normalizeAudioFile(
   input: string, output: string, start: number, end: number, wet?: string, strength?: number,
   ranges: [number, number][] = [[start, end]],
@@ -204,8 +206,17 @@ export async function normalizeAudioFile(
     if (level !== '-inf') peak = Math.max(peak, Number(level));
   }
   const gain = peak === -Infinity ? 0 : -1 - peak;
-  await runFfmpeg([...inputs, '-filter_complex', `${chain},volume=${gain}dB:precision=double[out]`,
-    '-map', '[out]', '-c:a', 'pcm_s24le', '-rf64', 'auto', '-n', output], FFMPEG_TIMEOUT_MS);
+  const trimStart = Math.max(0, Math.min(start, ...ranges.map(([from]) => from)));
+  const trimEnd = Math.max(end, ...ranges.map(([, to]) => to));
+  const codecArgs = output.toLowerCase().endsWith('.wav')
+    ? ['-c:a', 'pcm_s24le', '-rf64', 'auto']
+    : ['-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart'];
+  await runFfmpeg([
+    ...inputs,
+    '-filter_complex',
+    `${chain},atrim=start=${trimStart}:end=${trimEnd},asetpts=PTS-STARTPTS,volume=${gain}dB:precision=double[out]`,
+    '-map', '[out]', ...codecArgs, '-n', output,
+  ], FFMPEG_TIMEOUT_MS);
 }
 
 // Decode the original media with the same FFmpeg as export. This also works
@@ -240,10 +251,10 @@ async function vst3Input(req: IncomingMessage, res: ServerResponse) {
 
 async function normalizeAudio(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST' });
-  const name = `normalized-${randomUUID()}.wav`;
+  const name = `normalized-${randomUUID()}.m4a`;
   const directory = uploadDir();
   const output = join(directory, name);
-  const part = join(directory, `.${randomUUID()}.part.wav`);
+  const part = join(directory, `.${randomUUID()}.part.m4a`);
   try {
     const body = await readJson(req, 128 * 1024) as Record<string, unknown>;
     const resolve = (src: unknown) => {

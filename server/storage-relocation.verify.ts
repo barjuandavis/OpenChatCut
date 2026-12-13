@@ -55,7 +55,7 @@ try {
   assert.match(await readFile(config, 'utf8'), /MEDIA_DIR=/);
 
   // A collision appearing after scheduling must fail without changing the pointer or original.
-  const conflict = { ...plan, id: randomUUID(), destination: join(fixture, 'conflict'), destinationMedia: media,
+  const conflict = { ...plan, removeSource: true, id: randomUUID(), destination: join(fixture, 'conflict'), destinationMedia: media,
     dataDir: join(fixture, 'conflict'), previousDataDir: destination };
   await queueStorageRelocation(conflict, home);
   await mkdir(conflict.destination, { recursive: true });
@@ -64,12 +64,33 @@ try {
   assert.equal(readDataDirPointer(home), destination);
   assert.equal((await readPendingRelocation(home))?.state, 'failed');
   assert.equal(await runPendingStorageRelocation(config, home), false, 'failed jobs never retry silently');
+  assert.ok(existsSync(join(source, 'project-store-v1.sqlite3')));
   await cancelStorageRelocation(home);
   assert.equal(await readPendingRelocation(home), null);
 
   // Custom MEDIA_DIR staying in place copies only the project database.
   const keepMedia = { ...plan, destination: join(fixture, 'keep'), dataDir: join(fixture, 'keep'), destinationMedia: media };
   assert.equal((await previewStorageRelocation(keepMedia)).files, 1);
+  const model = join('asr-models', 'model.bin');
+  const scoped = join('electron-user-data', '.env.local');
+  for (const dir of ['asr-models', 'electron-user-data', 'temp']) await mkdir(join(destination, dir));
+  await writeFile(join(destination, model), 'weights');
+  await writeFile(join(destination, scoped), 'OTHER=value');
+  await writeFile(join(destination, 'unrelated'), 'keep');
+  const moved = join(fixture, 'moved');
+  const move = { ...plan, id: randomUUID(), source: destination, previousDataDir: destination,
+    sourceMedia: destinationMedia, destination: moved, dataDir: moved, removeSource: true,
+    destinationMedia: join(moved, 'media', 'uploads'), mediaSetting: '' };
+  await queueStorageRelocation(move, home);
+  assert.equal(await runPendingStorageRelocation(join(destination, scoped), home), true);
+  assert.equal(readDataDirPointer(home), moved);
+  assert.equal(await readFile(join(moved, model), 'utf8'), 'weights');
+  assert.match(await readFile(join(moved, scoped), 'utf8'), /OTHER=value/);
+  for (const name of ['project-store-v1.sqlite3', 'asr-models', 'electron-user-data', 'media']) {
+    assert.equal(existsSync(join(destination, name)), false, name);
+  }
+  assert.ok(existsSync(join(destination, 'unrelated')));
+  assert.ok(existsSync(join(destination, 'temp')));
   console.log('storage-relocation.verify: WAL, FTS/vector, references, collision, cancellation, space and original retention passed');
 } finally {
   sourceDb?.close(); destinationDb?.close();

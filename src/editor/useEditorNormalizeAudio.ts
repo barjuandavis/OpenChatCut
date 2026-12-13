@@ -128,7 +128,7 @@ export function useEditorNormalizeAudio({
         targetIds: entries,
         takePending: () => pendingQueueRef.current.splice(0, pendingQueueRef.current.length),
         getLiveState: () => stateRef.current,
-        commitItem: (id, src) => commands.batch([{ type: 'setNormalizedAudio', id, src }], 'Normalize audio'),
+        commitItem: (id, src, startFrame) => commands.batch([{ type: 'setNormalizedAudio', id, src, startFrame }], 'Normalize audio'),
         errorMessage: (reason) => reason === 'rejected'
           ? t('Clip is locked or cannot be updated.')
           : t('Clip changed. Try again.'),

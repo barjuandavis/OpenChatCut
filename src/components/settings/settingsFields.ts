@@ -61,7 +61,13 @@ export interface KeyStatusResponse {
   restartRequired?: boolean;
   storage?: {
     desktop: boolean; dataDir: string; mediaDir: string; availableBytes: number | null;
-    pending: { destination: string; destinationMedia: string; state: 'queued' | 'committing' | 'failed'; error?: string } | null;
+    pending: {
+      destination: string;
+      destinationMedia: string;
+      state: 'queued' | 'committing' | 'failed';
+      removeSource?: boolean;
+      error?: string;
+    } | null;
   };
 }
 export const secret = (name: string, label: string): SettingsField => ({ name, label, kind: 'secret' });

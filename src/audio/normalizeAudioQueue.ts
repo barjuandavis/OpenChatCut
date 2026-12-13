@@ -141,7 +141,7 @@ export async function runNormalizeAudioQueue(options: {
   /** Optional dynamic pull callback so newly queued items (e.g. rapid splits) drain in the same run. */
   takePending?: () => NormalizeAudioQueueEntry[];
   getLiveState: () => TimelineState;
-  commitItem: (id: string, src: string | undefined) => void;
+  commitItem: (id: string, src: string | undefined, startFrame?: number) => void;
   errorMessage: (reason: 'deleted' | 'stale' | 'rejected') => string;
   normalizeFailureMessage?: string;
   isCancelled: () => boolean;
@@ -266,7 +266,7 @@ export async function runNormalizeAudioQueue(options: {
         before,
         liveState: getLiveState(),
         receipt,
-        commit: (src) => commitItem(before.id, src),
+        commit: (src, startFrame) => commitItem(before.id, src, startFrame),
         errorMessage,
         rollbackMedia,
         onRollbackError,

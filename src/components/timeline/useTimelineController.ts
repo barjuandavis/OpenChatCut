@@ -27,6 +27,7 @@ import { newManualCaptions } from '../../captions/manualCaptions';
 import { createFrameCoalescer, type FrameCoalescer } from './frameCoalescer';
 import { useTimelineShortcuts } from './useTimelineShortcuts';
 import { useTimelinePointer } from './useTimelinePointer';
+import { normalizedAudioOffsetFrame } from '../../audio/normalizeAudio';
 import { usePlayheadPaint, type AudibleAudioItem } from './usePlayheadPaint';
 import { useTimelineZoomController } from './useTimelineZoomController';
 import { timelineFitTotalFrames } from './timelineFitRange';
@@ -118,7 +119,7 @@ export function useTimelineController({
     return {
       startFrame: audible.startFrame,
       playbackRate: audible.playbackRate ?? 1,
-      srcInFrame: audible.srcInFrame ?? 0,
+      srcInFrame: Math.max(0, (audible.srcInFrame ?? 0) - normalizedAudioOffsetFrame(audible)),
       src: audible.normalizedAudioSrc
         ?? audible.processedAudioSrc
         ?? ((audible.denoisedSrc && (audible.denoiseStrength ?? 0) >= 100) ? audible.denoisedSrc : audible.src!),

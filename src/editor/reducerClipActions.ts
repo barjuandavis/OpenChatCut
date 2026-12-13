@@ -66,6 +66,7 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       const {
         sourceAssetId: _sourceAssetId,
         normalizedAudioSrc: _normalizedAudioSrc,
+        normalizedAudioStartFrame: _normalizedAudioStartFrame,
         processedAudioSrc: _processedAudioSrc,
         denoisedSrc: _denoisedSrc,
         denoiseStrength: _denoiseStrength,
@@ -148,12 +149,14 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       const item = s.items.find((it) => it.id === a.id);
       if (!item || lockedItem(s, a.id) || (item.kind !== 'audio' && item.kind !== 'video')) return s;
       const processed = a.type === 'setProcessedAudio';
+      const nextStartFrame = a.src && Number.isFinite(a.startFrame) ? Math.max(0, a.startFrame!) : undefined;
       if ((processed ? item.processedAudioSrc : item.normalizedAudioSrc) === a.src
+        && (processed || item.normalizedAudioStartFrame === nextStartFrame)
         && !(processed && a.src && (item.denoisedSrc || item.normalizedAudioSrc))) return s;
       const patch = processed
-        ? { processedAudioSrc: a.src, normalizedAudioSrc: undefined,
+        ? { processedAudioSrc: a.src, normalizedAudioSrc: undefined, normalizedAudioStartFrame: undefined,
             ...(a.src && { denoisedSrc: null, denoiseStrength: null }) }
-        : { normalizedAudioSrc: a.src };
+        : { normalizedAudioSrc: a.src, normalizedAudioStartFrame: nextStartFrame };
       return { ...s, items: s.items.map((it) => it === item ? { ...it, ...patch } : it) };
     }
     case 'setVolume':

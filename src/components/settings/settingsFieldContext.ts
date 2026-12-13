@@ -21,4 +21,7 @@ export interface FieldCtx {
   refreshStatus: () => Promise<void>;
   /** Show another settings page, addressed by its vendor key (e.g. 'local/asr'). */
   openPage: (route: string) => void;
+  /** Desktop storage offload option: remove copied source files after verified migration. */
+  removeSourceOnRelocate: boolean;
+  onRemoveSourceOnRelocateChange: (checked: boolean) => void;
 }

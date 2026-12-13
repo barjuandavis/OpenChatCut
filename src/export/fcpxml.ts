@@ -2,6 +2,7 @@
 // Pure function: read TimelineState → spit FCPXML 1.10 string. No DOM/fetch/fs, excluding
 // Date.now()/Math.random(), the same input always has the same output, which is convenient for headless testing and
 // Server/client is reused at both ends. The integrator is responsible for connecting it to the xml branch of submit_export.
+import { normalizedAudioOffsetFrame } from '../audio/normalizeAudio';
 import {
   timelineDuration,
   timelineTrackIds,
@@ -123,12 +124,16 @@ function collectAssets(state: TimelineState): Map<string, AssetInfo> {
   for (const item of state.items) {
     if (!item.src) continue;
     // The source interval used in segmented parts is determined by the last paragraph, which may far exceed the duration after editing (word deletion removes the middle)
+    const audioOffset = item.kind === 'audio' && item.src === item.normalizedAudioSrc
+      ? normalizedAudioOffsetFrame(item)
+      : 0;
     const segs = transcriptSegments(item, state.fps);
-    const usedTo = segs?.length
+    const rawUsedTo = segs?.length
       ? Math.max(...segs.map((seg) => seg.srcEndFrame))
       : sourceWindowForTimelineRange(item, 0, item.durationInFrames).endFrame;
+    const usedTo = Math.max(1, rawUsedTo - audioOffset);
     const libraryAsset = state.assets?.find((asset) => asset.src === item.src);
-    const full = Math.max(usedTo, libraryAsset?.durationInFrames ?? 0);
+    const full = audioOffset > 0 ? usedTo : Math.max(usedTo, libraryAsset?.durationInFrames ?? 0);
     const existing = bySrc.get(item.src);
     if (existing) {
       existing.durationFrames = Math.max(existing.durationFrames, full);
@@ -309,15 +314,19 @@ function itemToSpineElement(
     // In-points count from the file's own start timecode (asset time).
     const start = asset?.media.start;
     const tcFormat = timecodeFormatAttr(start);
+    const audioOffset = item.kind === 'audio' && item.src === item.normalizedAudioSrc
+      ? normalizedAudioOffsetFrame(item)
+      : 0;
+    const effectiveSrcInFrame = Math.max(0, (item.srcInFrame ?? 0) - audioOffset);
     const segs = transcriptSegments(item, fps);
     if (segs?.length) {
       // One clip for each reserved segment:offset is already the absolute frame of the timeline (keptSegments passed in startFrame)
       return segs
-        .map((seg) => `<asset-clip ref="${ref}" lane="${lane}" offset="${rationalTime(seg.fromFrame, fps)}" duration="${rationalTime(seg.durFrames, fps)}" start="${mediaTime(start, seg.srcStartFrame, fps)}" name="${name}"${tcFormat}/>`)
+        .map((seg) => `<asset-clip ref="${ref}" lane="${lane}" offset="${rationalTime(seg.fromFrame, fps)}" duration="${rationalTime(seg.durFrames, fps)}" start="${mediaTime(start, Math.max(0, seg.srcStartFrame - audioOffset), fps)}" name="${name}"${tcFormat}/>`)
         .join('\n        ');
     }
-    const retime = retimeOf(item, fps, start);
-    const clipStart = retime?.start ?? mediaTime(start, item.srcInFrame ?? 0, fps);
+    const retime = retimeOf(audioOffset > 0 ? { ...item, srcInFrame: effectiveSrcInFrame } : item, fps, start);
+    const clipStart = retime?.start ?? mediaTime(start, effectiveSrcInFrame, fps);
     const videoOnly = item.kind === 'video' && (item.normalizedAudioSrc || item.processedAudioSrc);
     const attributes = `ref="${ref}" lane="${lane}" offset="${offset}" duration="${duration}" start="${clipStart}" name="${name}"${tcFormat}${videoOnly ? ' srcEnable="video"' : ''}`;
     const children = [retime?.xml ?? '', backgroundFillActive ? backgroundFillMetadataXml(item) : '']

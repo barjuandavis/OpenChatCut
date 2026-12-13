@@ -3,6 +3,7 @@
 // temporary fixture home: nothing reads the developer's real storage root, and no
 // network request exists in this file.
 import assert from 'node:assert/strict';
+import { defaultRootDir, resolveRuntimeProfile } from './runtime-profile.ts';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -40,7 +41,19 @@ try {
   assert.equal(dataDirPointerPath(home), join(home, '.openchatcut', 'data-dir.json'));
   assert.equal(readDataDirPointer(home), null);
   const chosen = join(fixture, 'chosen');
+  const sibling = join(fixture, 'sibling');
+  const env = { OPENCHATCUT_DEFAULT_DATA_DIR: sibling };
+  const locations = { homeDir: home };
+  assert.equal(resolveRuntimeProfile({}, locations).rootDir, join(home, '.openchatcut'));
+  const fallback = resolveRuntimeProfile(env, locations);
+  assert.equal(fallback.rootDir, sibling);
+  assert.equal(fallback.mediaDir, join(sibling, 'media', 'uploads'));
   await writeDataDirPointer(chosen, home);
+  const pointed = resolveRuntimeProfile(env, locations);
+  assert.equal(pointed.rootDir, chosen);
+  assert.equal(defaultRootDir(pointed, home, env), sibling);
+  assert.equal(defaultRootDir(pointed, home, {}), join(home, '.openchatcut'));
+  assert.equal(resolveRuntimeProfile({ ...env, OPENCHATCUT_DATA_DIR: home }, locations).rootDir, home);
   assert.equal(readDataDirPointer(home), chosen);
   // POSIX permission bits: Windows reports no owner-only mode.
   if (process.platform !== 'win32') {

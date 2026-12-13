@@ -8,6 +8,7 @@
 // can trim its draft segment instead of starting every clip at source 0. A draft
 // cannot nest, so sequence items are flattened into the clips and captions they
 // show (sequenceFlatten).
+import { normalizedAudioOffsetFrame } from '../audio/normalizeAudio';
 import { captionPages } from '../captions/exportCaptions';
 import { joinCaptionWords } from '../captions/types';
 import {
@@ -118,12 +119,14 @@ function placedClips(placement: TimelinePlacement, lanes: Map<TrackId, ExportLan
     if (!placed) return [];
     const still = item.kind === 'image' || item.kind === 'gif';
     const replacement = item.normalizedAudioSrc ?? item.processedAudioSrc;
+    const audioOffset = item.normalizedAudioSrc ? normalizedAudioOffsetFrame(item) : 0;
+    const rawSrcInFrame = still ? 0 : sourceFrameAt(span, placed.localStart - span.startFrame);
     const clip: JianyingDraftClip = {
       kind: item.kind,
       src: item.kind === 'audio' ? replacement ?? item.denoisedSrc ?? item.src ?? '' : item.src ?? '',
       startFrame: placed.rootStart,
       durationInFrames: placed.rootDuration,
-      srcInFrame: still ? 0 : sourceFrameAt(span, placed.localStart - span.startFrame),
+      srcInFrame: item.kind === 'audio' ? Math.max(0, rawSrcInFrame - audioOffset) : rawSrcInFrame,
       playbackRate: still ? 1 : span.playbackRate * placement.rate,
       volume: ancestorMuted || timeline.tracks?.[item.track]?.muted ? 0 : item.volume,
       name: item.name,
@@ -132,7 +135,13 @@ function placedClips(placement: TimelinePlacement, lanes: Map<TrackId, ExportLan
     if (item.kind !== 'video' || !replacement) return [clip];
     return [
       { ...clip, volume: 0 },
-      { ...clip, kind: 'audio' as const, src: replacement, trackName: `${clip.trackName} Audio` },
+      {
+        ...clip,
+        kind: 'audio' as const,
+        src: replacement,
+        srcInFrame: Math.max(0, rawSrcInFrame - audioOffset),
+        trackName: `${clip.trackName} Audio`,
+      },
     ];
   }));
 }

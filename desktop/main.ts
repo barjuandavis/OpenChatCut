@@ -408,7 +408,7 @@ async function boot(): Promise<void> {
   const hardware = await detectDesktopHardwareProfile(app);
   const desktopInference = installDesktopInferenceIpc(
     origin,
-    modelCachePath(app.getPath('home')),
+    modelCachePath(app.getPath('home'), runtimeProfile().rootDir),
     hardware,
   );
   onAcceptedShutdown(app, () => desktopInference.dispose(), (error) => console.error('[desktop] inference shutdown failed:', error));

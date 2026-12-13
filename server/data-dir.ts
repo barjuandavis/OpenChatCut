@@ -214,7 +214,7 @@ export function relocatedMediaDestination(
   destination: string,
   defaultUploadDir: string,
 ): string {
-  return target ? relocatedUploadDir(destination) : defaultUploadDir;
+  return target || process.env.OPENCHATCUT_DEFAULT_DATA_DIR?.trim() ? relocatedUploadDir(destination) : defaultUploadDir;
 }
 
 /** Create the storage root up-front so a first run never races the first write. */

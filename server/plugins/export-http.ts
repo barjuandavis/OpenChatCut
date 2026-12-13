@@ -8,7 +8,7 @@ import {
 } from '../../src/export/exportFailure.ts';
 import type { ExportRequest } from './export-plan.ts';
 
-const MAX_BODY_BYTES = 32 * 1024 * 1024; // 32MB — timelines carry inlined template code.
+const MAX_BODY_BYTES = 256 * 1024 * 1024; // 256MB — large multi-split timelines carry transcripts and inlined template code.
 
 // RFC 5987: filename= is a latin-1 field. If Chinese UTF-8 bytes are inserted directly, the browser will press latin-1
 // decode into gibberish. Give an ASCII backend filename= + filename*=UTF-8'' percent encoding (same as server/plugins/captions).
@@ -21,23 +21,29 @@ export function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let overflow = false;
     req.on('data', (chunk: Buffer) => {
+      if (overflow) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
+        overflow = true;
+        chunks.length = 0;
         reject(new Error('request body too large'));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (overflow) return;
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch {
         reject(new Error('invalid JSON body'));
       }
     });
-    req.on('error', reject);
+    req.on('error', (error) => {
+      if (!overflow) reject(error);
+    });
   });
 }
 

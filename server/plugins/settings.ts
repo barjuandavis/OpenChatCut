@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { Plugin } from 'vite';
 import { getKey, keyStatus, setKeys } from '../keystore.ts';
 import { availableStorageBytes, previewStorageRelocation, queueStorageRelocation, readPendingRelocation, cancelStorageRelocation, type StorageRelocation } from '../storage-relocation.ts';
+import { cleanStorageCache, inspectStorageCache } from '../storage-cache-gc.ts';
 import { runProbe } from '../key-probes.ts';
 import {
   checkMediaDir,
@@ -128,9 +129,12 @@ function storagePlan(patch: Record<string, unknown>, profile: RuntimeProfile): S
   const mediaRaw = (Object.hasOwn(patch, 'MEDIA_DIR') ? String(patch.MEDIA_DIR ?? '') : getKey('MEDIA_DIR')).trim();
   if (mediaRaw.trim() && !expandMediaDir(mediaRaw)) throw new StorageError('STORAGE_RELOCATION_INVALID', localized({ en: 'The media location must be an absolute path.', zh: '媒体位置必须是绝对路径。' }));
   const destinationMedia = expandMediaDir(mediaRaw) ?? relocatedMediaDestination(dataDir, destination, DEFAULT_UPLOAD_DIR);
+  const removeSource = patch.removeSource === true || patch.removeSource === 'true' || patch.removeSource === '1';
   return { version: 1, id: randomUUID(), source: profile.rootDir, destination,
     sourceMedia: uploadDir(profile), sourceMediaRoots: [...uploadReadDirs(profile)], destinationMedia, dataDir, previousDataDir,
-    ...(Object.hasOwn(patch, 'MEDIA_DIR') ? { mediaSetting: mediaRaw } : {}), state: 'queued' };
+    ...(Object.hasOwn(patch, 'MEDIA_DIR') ? { mediaSetting: mediaRaw } : {}),
+    ...(removeSource ? { removeSource: true } : {}),
+    state: 'queued' };
 }
 
 /** Apply a storage-root change: validate, copy the existing data, record the
@@ -190,7 +194,16 @@ export function settingsPlugin(): Plugin {
       server.middlewares.use('/api/keys', async (req, res) => {
         let storageRequest = req.url?.startsWith('/storage/') ?? false;
         try {
+          if (req.method === 'GET' && req.url === '/storage/cache') {
+            sendJson(res, 200, await inspectStorageCache());
+            return;
+          }
           if (req.method === 'GET') { sendJson(res, 200, await settingsBody()); return; }
+          if (req.method === 'POST' && req.url === '/storage/cache/clean') {
+            const result = await cleanStorageCache();
+            sendJson(res, 200, { result, summary: await inspectStorageCache() });
+            return;
+          }
           if (req.method === 'POST' && req.url === '/storage/preview') {
             sendJson(res, 200, await previewStorageRelocation(storagePlan(await readBody(req), runtimeProfile())));
             return;
@@ -219,11 +232,12 @@ export function settingsPlugin(): Plugin {
             if (process.versions.electron && (Object.hasOwn(patch, DATA_DIR_ENV) || Object.hasOwn(patch, 'MEDIA_DIR'))) {
               const plan = storagePlan(patch, profile);
               await previewStorageRelocation(plan);
-              delete patch[DATA_DIR_ENV]; delete patch.MEDIA_DIR;
+              delete patch[DATA_DIR_ENV]; delete patch.MEDIA_DIR; delete patch.removeSource;
               await setKeys(patch);
               await queueStorageRelocation(plan);
               sendJson(res, 200, await settingsBody(true)); return;
             }
+            delete patch.removeSource;
             // The storage root is not a keystore key (the keystore lives inside
             // it): handle and strip it before setKeys sees the patch.
             let dataDirChanged = false;
