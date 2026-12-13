@@ -39,10 +39,14 @@ function packTracks<T extends TimelineState>(state: T, tracks: string[], fromZer
   return introducesTrackOverlap(state, next) ? null : next;
 }
 
+export function isMagnetisedTrack(state: Pick<TimelineState, 'tracks'>, track: string | undefined): boolean {
+  if (!track) return false;
+  const config = state.tracks?.[track];
+  return !!config?.magnetise && config.kind !== 'caption';
+}
+
 export function magnetiseTracks<T extends TimelineState>(state: T): T | null {
-  const tracks = Object.entries(state.tracks ?? {})
-    .filter(([, config]) => config?.magnetise && config.kind !== 'caption')
-    .map(([track]) => track);
+  const tracks = Object.keys(state.tracks ?? {}).filter((track) => isMagnetisedTrack(state, track));
   return packTracks(state, tracks, true);
 }
 

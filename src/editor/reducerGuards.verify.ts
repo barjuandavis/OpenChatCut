@@ -97,6 +97,46 @@ for (const mode of ['linked', 'sync-lock'] as const) {
   assert.equal(reduce(packed, { ...toggle, track: 'A1' }), packed);
 }
 
+// Magnetised track trimming: lengthening or shortening any clip ripples downstream clips
+// (and their linked/sync-locked partners) while keeping the track flush from 0.
+{
+  const state: TimelineState = {
+    fps: 30, width: 1920, height: 1080, selectedId: null,
+    tracks: { V1: { magnetise: true }, A1: { kind: 'audio' } },
+    items: [
+      clip({ id: 'a', startFrame: 0, durationInFrames: 60, srcInFrame: 100 }),
+      clip({ id: 'b', startFrame: 60, durationInFrames: 60, srcInFrame: 200 }),
+      clip({ id: 'c', startFrame: 120, durationInFrames: 60, srcInFrame: 300 }),
+      clip({ id: 'audioC', kind: 'audio', track: 'A1', startFrame: 120, durationInFrames: 60, srcInFrame: 300 }),
+    ],
+    linkGroups: [{ id: 'lg-c', anchorItemId: 'c', itemIds: ['c', 'audioC'], mode: 'linked' }],
+  };
+  // Right-extend clip b without explicit ripple flag (e.g. Selection mode): c + audioC push forward.
+  const rightExtended = reduce(state, { type: 'retime', id: 'b', durationInFrames: 90 });
+  assert.deepEqual(
+    rightExtended.items.map((it) => [it.id, it.startFrame, it.durationInFrames]),
+    [['a', 0, 60], ['b', 60, 90], ['c', 150, 60], ['audioC', 150, 60]],
+    'right-extend on a magnetised track ripples later clips and linked partners forward',
+  );
+  // Right-shorten clip b: c + audioC pull back to stay flush.
+  const rightShortened = reduce(rightExtended, { type: 'retime', id: 'b', durationInFrames: 40 });
+  assert.deepEqual(
+    rightShortened.items.map((it) => [it.id, it.startFrame, it.durationInFrames]),
+    [['a', 0, 60], ['b', 60, 40], ['c', 100, 60], ['audioC', 100, 60]],
+    'right-shorten on a magnetised track pulls later clips and linked partners backward',
+  );
+  // Left-extend clip a at 00:00 (revealing earlier source frames): a stays at 0, grows, b/c/audioC push forward.
+  const firstLeftExtended = reduce(state, { type: 'retime', id: 'a', startFrame: 0, durationInFrames: 80, srcInFrame: 80, ripple: true });
+  assert.deepEqual(
+    firstLeftExtended.items.map((it) => [it.id, it.startFrame, it.durationInFrames, it.srcInFrame]),
+    [['a', 0, 80, 80], ['b', 80, 60, 200], ['c', 140, 60, 300], ['audioC', 140, 60, 300]],
+    'left-extend on first clip at 00:00 pushes downstream clips forward',
+  );
+  // Locked linked partner track rejects the magnetised ripple cleanly.
+  const lockedPartner: TimelineState = { ...state, tracks: { ...state.tracks, A1: { kind: 'audio', locked: true } } };
+  assert.equal(reduce(lockedPartner, { type: 'retime', id: 'b', durationInFrames: 90 }), lockedPartner);
+}
+
 // ── no-op reference stability(有转场在场时被拒/被夹为 0 的 action 不得产生新 state) ──
 {
   const s = seamState();

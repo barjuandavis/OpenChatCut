@@ -9,7 +9,7 @@ import {
 } from '../../editor/types';
 import { upsertKeyframe } from '../../editor/keyframes';
 import { getKeyframePropertyDefinition } from '../../editor/keyframeRegistry';
-import { remainingSourceFrames, sourceFramesToTimelineFrames } from '../../editor/sourceLimit';
+import { remainingSourceFrames } from '../../editor/sourceLimit';
 import {
   collectTimelineSnapPoints, snapDraggedEdges, sortTimelineSnapPoints,
   type SnapHold, type SnapPoint,
@@ -22,10 +22,13 @@ import {
   resolveItemDragSelection,
 } from '../../captions/captionGroupMove';
 import { emitSelectionRef, resolveTimelinePick, type TimelinePickDrag } from '../../agent/selection-refs';
-import { hasOperationalTranscript } from '../../transcript/types';
-import { isWindowedMotionGraphic } from '../../editor/motionGraphicTime';
 import { SNAP_PX, type Drag, type DragMode, type EditMode } from './timelineUtil';
-import { commitTimelineDragGesture, predecessorRightEdge } from './timelineDragCommit';
+import {
+  commitTimelineDragGesture,
+  isMagnetisedTrimTarget,
+  leftTrimFloor,
+  magnetisedTrimSnapExcludeIds,
+} from './timelineDragCommit';
 export { commitTimelineDragGesture } from './timelineDragCommit';
 
 export interface PenDrag {
@@ -155,9 +158,14 @@ export function useTimelinePointer(deps: PointerDeps) {
     }
     // Only start move drag when not pure multi-toggle without drag intent — still allow drag
     snapHold.current = null;
+    const magnetisedTrim = (mode === 'trim-left' || mode === 'trim-right')
+      && editMode !== 'rate-stretch'
+      && isMagnetisedTrimTarget(state, id);
     const excluded = mode === 'move' && dragSelectionRef.current.itemIds.includes(id)
       ? dragSelectionRef.current.itemIds
-      : [id];
+      : magnetisedTrim
+        ? magnetisedTrimSnapExcludeIds(state, id)
+        : [id];
     gestureSnapPoints.current = sortTimelineSnapPoints(
       collectTimelineSnapPoints(state, { excludeItemIds: excluded }),
     );
@@ -165,10 +173,27 @@ export function useTimelinePointer(deps: PointerDeps) {
   };
   // All snap targets come from the editor snap registry. Group moves exclude
   // every selected clip so members never snap to each other.
-  const applySnap = (mode: DragMode, baseStart: number, baseDur: number, rawDelta: number): { deltaF: number; snapAt: number | null } => {
+  const applySnap = (
+    id: string,
+    mode: DragMode,
+    baseStart: number,
+    baseDur: number,
+    rawDelta: number,
+  ): { deltaF: number; snapAt: number | null } => {
     if (mode === 'slip') return { deltaF: rawDelta, snapAt: null };
     if (!snapping) return { deltaF: rawDelta, snapAt: null };
     const points = gestureSnapPoints.current;
+    // On a magnetised track, trim-left keeps startFrame anchored and shifts the
+    // right seam + downstream clips, so snap the actual moving right edge instead.
+    if (mode === 'trim-left' && editMode !== 'rate-stretch' && isMagnetisedTrimTarget(state, id)) {
+      const result = snapDraggedEdges({
+        mode: 'trim-right', baseStart, baseDuration: baseDur, rawDelta: -rawDelta, points,
+        thresholdFrames: SNAP_PX / px, hold: snapHold.current,
+        dynamicPlayheadFrame: playheadRef.current,
+      });
+      snapHold.current = result.hold;
+      return { deltaF: -result.deltaF, snapAt: result.snapAt };
+    }
     const result = snapDraggedEdges({
       mode, baseStart, baseDuration: baseDur, rawDelta, points,
       thresholdFrames: SNAP_PX / px, hold: snapHold.current,
@@ -197,18 +222,7 @@ export function useTimelinePointer(deps: PointerDeps) {
   const trimLeftFloor = (id: string, baseStart: number): number => {
     const it = state.items.find((x) => x.id === id);
     if (!it) return -baseStart;
-    let floor = -baseStart;
-    if (it.kind === 'video' || it.kind === 'audio' || it.kind === 'sequence' || isWindowedMotionGraphic(it)) {
-      const wordDriven = it.kind === 'audio' && hasOperationalTranscript(it);
-      const sourceBacktrack = wordDriven
-        ? (it.srcInFrame ?? 0)
-        : sourceFramesToTimelineFrames(it, it.srcInFrame ?? 0);
-      floor = Math.max(floor, -Math.floor(sourceBacktrack));
-    }
-    return Math.max(
-      floor,
-      predecessorRightEdge(state, id, it.track, baseStart) - baseStart,
-    );
+    return leftTrimFloor(state, id, baseStart, it.srcInFrame ?? 0, it.track, editMode);
   };
   const applyPointerMove = (clientX: number, clientY: number, publish = true) => {
     const currentMarquee = marqueeRef.current;
@@ -245,7 +259,7 @@ export function useTimelinePointer(deps: PointerDeps) {
       setDrag({ ...currentDrag, deltaF: rawDelta, targetTrack: currentDrag.baseTrack, snapAt: null }, publish);
       return;
     }
-    const snapped = applySnap(currentDrag.mode, currentDrag.baseStart, currentDrag.baseDur, rawDelta);
+    const snapped = applySnap(currentDrag.id, currentDrag.mode, currentDrag.baseStart, currentDrag.baseDur, rawDelta);
     const cap = currentDrag.mode === 'trim-right'
       ? trimRightCap(currentDrag.id, currentDrag.baseDur)
       : Infinity;
