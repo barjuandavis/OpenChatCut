@@ -89,6 +89,7 @@ function editingActions(deps: EditorActionDeps): ActionBindings {
     'interaction-mode-rate-stretch': () => tl()?.setEditMode('rate-stretch'),
     'interaction-mode-blade': () => tl()?.setEditMode('blade'),
     'interaction-mode-pen': () => tl()?.setEditMode('pen'),
+    'add-text': () => tl()?.addTextAtPlayhead(),
     'nudge-left': ({ shift }) => tl()?.nudgeSelected(-(shift ? 5 : 1)),
     'nudge-right': ({ shift }) => tl()?.nudgeSelected(shift ? 5 : 1),
     'trim-start': () => tl()?.trimSelectedToPlayhead('start'),

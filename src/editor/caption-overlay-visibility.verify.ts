@@ -34,6 +34,8 @@ assert.equal(
 // ── 其余默认分支 ───────────────────────────────────────────────────────────
 assert.equal(captionOverlayVisible(base({ tracks: captionTrack(true) })), true, '有启用的字幕轨');
 assert.equal(captionOverlayVisible(base({ tracks: captionTrack(false) })), false, '既无字幕也无文字/MG 片段');
+const textItem = { id: 't1', track: 'V2', kind: 'text', startFrame: 0, durationInFrames: 60, name: 'Text' } as TimelineState['items'][number];
+assert.equal(captionOverlayVisible(base({ tracks: captionTrack(false), items: [textItem] })), false, 'standalone text clips stay independent of captions toggle');
 
 // ── 两个调用点都必须走这个 helper,不能再各自内联 ───────────────────────────
 for (const file of ['./TimelineComposition.tsx', '../components/timeline/useTimelineController.ts']) {

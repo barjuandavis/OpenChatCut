@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import {
   clearNormalizedAudioSelection,
+  detectNormalizedSplitIds,
   runNormalizeAudioQueue,
   summarizeNormalizeAudioSelection,
+  type NormalizeAudioQueueEntry,
 } from '../audio/normalizeAudioQueue';
 import type { NormalizeAudioControlProps } from '../components/inspector/InspectorTypes';
 import type { t as translate } from '../i18n/locale';
@@ -14,6 +16,7 @@ import type { ProjectDoc, TimelineItem, TimelineState } from './types';
 type Translate = typeof translate;
 
 interface UseEditorNormalizeAudioOptions {
+  state: TimelineState;
   stateRef: MutableRefObject<TimelineState>;
   docRef: MutableRefObject<ProjectDoc>;
   commands: EditorCommands;
@@ -39,6 +42,7 @@ interface ActiveRun {
 }
 
 export function useEditorNormalizeAudio({
+  state,
   stateRef,
   docRef,
   commands,
@@ -50,6 +54,12 @@ export function useEditorNormalizeAudio({
   const [queue, setQueue] = useState<ActiveQueueState | null>(null);
   const [errorState, setErrorState] = useState<{ selectionKey: string; message: string } | null>(null);
   const activeRunRef = useRef<ActiveRun | null>(null);
+  const pendingQueueRef = useRef<NormalizeAudioQueueEntry[]>([]);
+  const prevSnapshotRef = useRef<{ projectId: string; timelineId: string; items: readonly TimelineItem[] }>({
+    projectId,
+    timelineId,
+    items: state.items,
+  });
   const runIdRef = useRef(0);
   const selectionKeyRef = useRef(selectionKey);
   const scopeRef = useRef({ projectId, timelineId });
@@ -69,6 +79,7 @@ export function useEditorNormalizeAudio({
       runIdRef.current += 1;
       if (activeRunRef.current) activeRunRef.current.cancelled = true;
       activeRunRef.current = null;
+      pendingQueueRef.current = [];
       setQueue(null);
       setErrorState(null);
     };
@@ -77,44 +88,33 @@ export function useEditorNormalizeAudio({
   const onCancel = useCallback(() => {
     if (!activeRunRef.current) return;
     activeRunRef.current.cancelled = true;
+    pendingQueueRef.current = [];
     setQueue((current) => (current ? { ...current, cancelling: true } : current));
   }, []);
 
-  const onToggle = useCallback(async (items: readonly TimelineItem[], enabled: boolean) => {
-    if (activeRunRef.current) return;
+  const enqueueNormalize = useCallback(async (entries: readonly NormalizeAudioQueueEntry[]) => {
+    if (!entries.length) return;
+    if (activeRunRef.current && !activeRunRef.current.cancelled) {
+      for (const entry of entries) {
+        const existing = pendingQueueRef.current.find((item) => item.id === entry.id);
+        if (existing) {
+          if (entry.force) existing.force = true;
+        } else {
+          pendingQueueRef.current.push({ ...entry });
+        }
+      }
+      return;
+    }
+
     const originSelectionKey = selectionKeyRef.current;
     const expectedProjectId = scopeRef.current.projectId;
     const expectedTimelineId = docRef.current.activeTimelineId;
     setErrorState(null);
 
-    if (!enabled) {
-      const result = clearNormalizedAudioSelection({
-        targetIds: items.map((item) => item.id),
-        liveState: stateRef.current,
-        commitBatch: (actions) => commands.batch(actions, 'Normalize audio'),
-      });
-      if (result.locked > 0 && result.cleared === 0) {
-        setErrorState({ selectionKey: originSelectionKey, message: t('Clip is locked or cannot be updated.') });
-      } else if (result.locked > 0) {
-        showAppToast(
-          t('Cleared audio normalization for {cleared} clips ({locked} locked)', {
-            cleared: result.cleared,
-            locked: result.locked,
-          }),
-          { error: true },
-        );
-      }
-      return;
-    }
-
-    const summary = summarizeNormalizeAudioSelection(items);
-    const targetIds = summary.unnormalized.map((item) => item.id);
-    if (targetIds.length === 0) return;
-
     const run: ActiveRun = { id: ++runIdRef.current, cancelled: false };
     activeRunRef.current = run;
     setQueue({
-      total: targetIds.length,
+      total: entries.length,
       completed: 0,
       failed: 0,
       skipped: 0,
@@ -125,7 +125,8 @@ export function useEditorNormalizeAudio({
 
     try {
       const result = await runNormalizeAudioQueue({
-        targetIds,
+        targetIds: entries,
+        takePending: () => pendingQueueRef.current.splice(0, pendingQueueRef.current.length),
         getLiveState: () => stateRef.current,
         commitItem: (id, src) => commands.batch([{ type: 'setNormalizedAudio', id, src }], 'Normalize audio'),
         errorMessage: (reason) => reason === 'rejected'
@@ -175,6 +176,46 @@ export function useEditorNormalizeAudio({
       if (runIdRef.current === run.id) setQueue(null);
     }
   }, [commands, docRef, stateRef, t]);
+
+  useEffect(() => {
+    const prev = prevSnapshotRef.current;
+    prevSnapshotRef.current = { projectId, timelineId, items: state.items };
+    if (prev.projectId !== projectId || prev.timelineId !== timelineId) return;
+    const splitIds = detectNormalizedSplitIds(prev.items, state.items);
+    if (!splitIds.length) return;
+    void enqueueNormalize(splitIds.map((id) => ({ id, force: true })));
+  }, [enqueueNormalize, projectId, state.items, timelineId]);
+
+  const onToggle = useCallback(async (items: readonly TimelineItem[], enabled: boolean) => {
+    if (activeRunRef.current) return;
+    const originSelectionKey = selectionKeyRef.current;
+    setErrorState(null);
+
+    if (!enabled) {
+      const result = clearNormalizedAudioSelection({
+        targetIds: items.map((item) => item.id),
+        liveState: stateRef.current,
+        commitBatch: (actions) => commands.batch(actions, 'Normalize audio'),
+      });
+      if (result.locked > 0 && result.cleared === 0) {
+        setErrorState({ selectionKey: originSelectionKey, message: t('Clip is locked or cannot be updated.') });
+      } else if (result.locked > 0) {
+        showAppToast(
+          t('Cleared audio normalization for {cleared} clips ({locked} locked)', {
+            cleared: result.cleared,
+            locked: result.locked,
+          }),
+          { error: true },
+        );
+      }
+      return;
+    }
+
+    const summary = summarizeNormalizeAudioSelection(items);
+    const targetIds = summary.unnormalized.map((item) => ({ id: item.id, force: false }));
+    if (targetIds.length === 0) return;
+    await enqueueNormalize(targetIds);
+  }, [commands, enqueueNormalize, stateRef, t]);
 
   return useMemo(() => ({
     busy: queue !== null,

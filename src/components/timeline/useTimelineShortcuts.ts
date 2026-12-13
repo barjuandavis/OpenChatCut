@@ -103,6 +103,9 @@ export function useTimelineShortcuts(deps: ShortcutDeps): { zoneIn: number | nul
       fitToView: () => fitToView(),
       zoomBy: (f) => zoomBy(f),
       splitAtPlayhead: () => bladeSelected(),
+      addTextAtPlayhead: () => {
+        commands.addTextClip({ startFrame: playheadRef.current });
+      },
       nudgeSelected: (delta) => {
         const ids = selectedIdsOf(state);
         const actions: AtomicAction[] = [];

@@ -4,9 +4,10 @@ import assert from 'node:assert';
 import { SHORTCUT_CATALOG, SHORTCUT_BY_ID } from './catalog';
 import { matchShortcut, normalizeKey, parseBindingAlts, parseChord } from './match';
 
-assert.strictEqual(SHORTCUT_CATALOG.length, 58);
+assert.strictEqual(SHORTCUT_CATALOG.length, 59);
 assert.ok(SHORTCUT_BY_ID['play-pause']);
 assert.ok(SHORTCUT_BY_ID['shuttle-back']);
+assert.strictEqual(SHORTCUT_BY_ID['add-text']?.keys, 'T');
 
 const space = parseChord('Space');
 assert.ok(space);

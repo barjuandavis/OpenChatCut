@@ -1,6 +1,7 @@
 import type { TimelineItem, TimelineState } from '../editor/types';
 import {
   commitAudioRenderOrRollback,
+  normalizationStale,
   normalizeClipAudio,
   rollbackAudioRenderReceipt,
   type AudioRenderReceipt,
@@ -94,8 +95,51 @@ export function clearNormalizedAudioSelection(options: {
   return { total, cleared: actions.length, locked };
 }
 
+export interface NormalizeAudioQueueEntry {
+  id: string;
+  /** When true, re-normalize even if the clip already carries `normalizedAudioSrc` (e.g. after splitting). */
+  force?: boolean;
+}
+
+/**
+ * Detect clips produced by splitting a normalized audio/video clip.
+ * Returns both halves (`[left.id, right.id]`) in timeline order so each half can
+ * be freshly normalized for its own loudness window while keeping the parent audio
+ * playing until the new render commits.
+ */
+export function detectNormalizedSplitIds(
+  prevItems: readonly TimelineItem[],
+  nextItems: readonly TimelineItem[],
+): string[] {
+  if (!prevItems.length || !nextItems.length) return [];
+  const prevById = new Map(prevItems.map((item) => [item.id, item]));
+  const shortenedByNorm = new Map<string, TimelineItem[]>();
+  for (const item of nextItems) {
+    const prev = prevById.get(item.id);
+    if (!prev || !item.normalizedAudioSrc || !isNormalizeAudioEligible(item)) continue;
+    if (prev.normalizedAudioSrc !== item.normalizedAudioSrc) continue;
+    if (item.durationInFrames >= prev.durationInFrames) continue;
+    const list = shortenedByNorm.get(item.normalizedAudioSrc) ?? [];
+    list.push(item);
+    shortenedByNorm.set(item.normalizedAudioSrc, list);
+  }
+  if (!shortenedByNorm.size) return [];
+  const result = new Set<string>();
+  for (const item of nextItems) {
+    if (prevById.has(item.id) || !item.normalizedAudioSrc || !isNormalizeAudioEligible(item)) continue;
+    const parents = shortenedByNorm.get(item.normalizedAudioSrc);
+    const parent = parents?.find((candidate) => candidate.track === item.track && candidate.src === item.src);
+    if (!parent) continue;
+    result.add(parent.id);
+    result.add(item.id);
+  }
+  return [...result];
+}
+
 export async function runNormalizeAudioQueue(options: {
-  targetIds: readonly string[];
+  targetIds: readonly (string | NormalizeAudioQueueEntry)[];
+  /** Optional dynamic pull callback so newly queued items (e.g. rapid splits) drain in the same run. */
+  takePending?: () => NormalizeAudioQueueEntry[];
   getLiveState: () => TimelineState;
   commitItem: (id: string, src: string | undefined) => void;
   errorMessage: (reason: 'deleted' | 'stale' | 'rejected') => string;
@@ -113,6 +157,7 @@ export async function runNormalizeAudioQueue(options: {
 }): Promise<NormalizeAudioQueueResult> {
   const {
     targetIds,
+    takePending,
     getLiveState,
     commitItem,
     errorMessage,
@@ -124,26 +169,50 @@ export async function runNormalizeAudioQueue(options: {
     rollbackMedia,
     onRollbackError,
   } = options;
-  const total = targetIds.length;
+  const queue: NormalizeAudioQueueEntry[] = targetIds.map((entry) =>
+    typeof entry === 'string' ? { id: entry, force: false } : entry);
+  let total = queue.length;
   let completed = 0;
   let failed = 0;
   let skipped = 0;
   let cancelled = false;
   let lastError: string | null = null;
 
+  const drainPending = (currentIndex: number) => {
+    const extra = takePending?.();
+    if (!extra?.length) return;
+    for (const entry of extra) {
+      let existing: NormalizeAudioQueueEntry | undefined;
+      for (let i = currentIndex + 1; i < queue.length; i += 1) {
+        if (queue[i]!.id === entry.id) {
+          existing = queue[i];
+          break;
+        }
+      }
+      if (existing) {
+        if (entry.force) existing.force = true;
+      } else {
+        queue.push({ ...entry });
+        total += 1;
+      }
+    }
+  };
+
   const stopped = () => isCancelled() || !isScopeValid();
   const emit = (currentItemId: string | null, currentItemName: string | null) => {
     onProgress?.({ total, completed, failed, skipped, currentItemId, currentItemName });
   };
 
-  for (const id of targetIds) {
+  for (let index = 0; index < queue.length; index += 1) {
+    drainPending(index - 1);
     if (stopped()) {
       cancelled = true;
       break;
     }
+    const { id, force } = queue[index]!;
     const startState = getLiveState();
     const before = startState.items.find((candidate) => candidate.id === id);
-    if (!before || !isNormalizeAudioEligible(before) || before.normalizedAudioSrc) {
+    if (!before || !isNormalizeAudioEligible(before) || (!force && before.normalizedAudioSrc)) {
       skipped += 1;
       emit(null, null);
       continue;
@@ -170,6 +239,7 @@ export async function runNormalizeAudioQueue(options: {
       }
       failed += 1;
       lastError = normalizeFailureMessage;
+      drainPending(index);
       emit(null, null);
       continue;
     }
@@ -178,6 +248,16 @@ export async function runNormalizeAudioQueue(options: {
       await rollbackAudioRenderReceipt(receipt, rollbackMedia, onRollbackError);
       cancelled = true;
       break;
+    }
+
+    if (receipt?.src && before.normalizedAudioSrc === receipt.src) {
+      const live = getLiveState().items.find((candidate) => candidate.id === before.id);
+      if (live && live.normalizedAudioSrc === receipt.src && !normalizationStale(before, live)) {
+        completed += 1;
+        drainPending(index);
+        emit(null, null);
+        continue;
+      }
     }
 
     try {
@@ -196,6 +276,7 @@ export async function runNormalizeAudioQueue(options: {
       failed += 1;
       lastError = error instanceof Error && error.message ? error.message : errorMessage('rejected');
     }
+    drainPending(index);
     emit(null, null);
   }
 
