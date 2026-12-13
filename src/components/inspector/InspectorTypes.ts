@@ -39,6 +39,18 @@ export interface AutoGradeControlProps {
   onCancel: () => void;
 }
 
+export interface NormalizeAudioControlProps {
+  busy: boolean;
+  total: number;
+  completed: number;
+  failed: number;
+  skipped: number;
+  cancelling: boolean;
+  error: string | null;
+  onToggle: (items: readonly TimelineItem[], enabled: boolean) => Promise<void>;
+  onCancel: () => void;
+}
+
 export interface InspectorPanelProps {
   templates: Tpl[];
   selectedItem: TimelineItem | null;
@@ -52,7 +64,7 @@ export interface InspectorPanelProps {
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
   onItemPropChange: (key: string, value: unknown) => void;
-  onNormalizeAudio?: (item: TimelineItem, enabled: boolean) => Promise<void>;
+  normalizeAudio?: NormalizeAudioControlProps;
   onItemVolumeChange: (volume: number) => void;
   onItemFadeChange: (fade: FadePatch) => void;
   onItemTransformChange: (patch: ClipTransform) => void;
