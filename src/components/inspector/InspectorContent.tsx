@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, type KeyboardEvent } from 'react';
 import type { PropSpec } from '../../types';
 import type { TimelineItem } from '../../editor/types';
 import { backgroundFillStrengthOf } from '../../editor/backgroundFill';
@@ -12,6 +12,7 @@ import { FadeControl, IsolateVoiceControl, SpeedControl, TextControl, Transition
 import { BackgroundFillControl, EffectsControl, FilterControl, SectionLabel } from './InspectorVisualControls';
 import type { InspectorPanelProps } from './InspectorTypes';
 import { Vst3Control } from './Vst3Control';
+import { NormalizeAudioControl } from './NormalizeAudioControl';
 import { InspectorSlipControl } from './InspectorSlipControl';
 import { groupInspectorPropSchema } from './inspectorPropSchemaLayout';
 
@@ -197,43 +198,14 @@ function VideoTab({ panel, item }: InspectorContentProps) {
   );
 }
 
-function NormalizeAudioControl({ item, onChange }: {
-  item: TimelineItem;
-  onChange: NonNullable<InspectorPanelProps['onNormalizeAudio']>;
-}) {
-  const t = useT();
-  const [status, setStatus] = useState<'idle' | 'busy' | 'error'>('idle');
-  return (
-    <>
-      <div className="cc-bg-fill-head">
-        <label>
-          <input type="checkbox" checked={!!item.normalizedAudioSrc} disabled={!item.src || status === 'busy'}
-            onChange={async (event) => {
-              setStatus('busy');
-              try {
-                await onChange(item, event.target.checked);
-                setStatus('idle');
-              } catch {
-                setStatus('error');
-              }
-            }} />
-          <span>
-            <strong>{t('Normalize audio')}</strong>
-            <small role="status">{status === 'busy' ? t('Processing audio…') : t('Compress and set peak to −1 dBFS before volume')}</small>
-          </span>
-        </label>
-      </div>
-      {status === 'error' && <div className="cc-insp-muted" role="alert">{t('Could not normalize audio. Check the clip and try again.')}</div>}
-    </>
-  );
-}
-
 function AudioTab({ panel, item, playheadLocal }: InspectorContentProps) {
   const t = useT();
+  const selection = panel.selectedItems.length ? panel.selectedItems : [item];
+  const allAudioOrVideo = selection.every((entry) => entry.kind === 'audio' || entry.kind === 'video');
   return (
     <>
-      {panel.onNormalizeAudio && panel.selectedItems.length === 1 && (item.kind === 'audio' || item.kind === 'video') &&
-        <NormalizeAudioControl key={item.id} item={item} onChange={panel.onNormalizeAudio} />}
+      {panel.normalizeAudio && allAudioOrVideo &&
+        <NormalizeAudioControl items={selection} control={panel.normalizeAudio} />}
       <SectionLabel>{t('Volume')}</SectionLabel>
       <VolumeControl item={item} mixed={isMixed(panel, (entry) => entry.volume ?? 1)} onChange={panel.onItemVolumeChange} onNormalize={panel.selectedItems.every((entry) => entry.kind === 'audio') ? panel.onNormalizeLoudness : undefined} onReset={panel.onResetItemKeyframes} kf={{
         ...playheadLocal,
@@ -243,7 +215,7 @@ function AudioTab({ panel, item, playheadLocal }: InspectorContentProps) {
       }} />
       {panel.selectedItems.length === 1 && panel.onProcessedAudio && item.src &&
         (item.kind === 'audio' || item.kind === 'video') &&
-        <Vst3Control key={item.id} item={item} onChange={panel.onProcessedAudio} />}
+        <Vst3Control key={`vst3:${item.id}`} item={item} onChange={panel.onProcessedAudio} />}
       {panel.onIsolateVoice && panel.selectedItems.length === 1 && <><SectionLabel>{t('Voice Isolation')}</SectionLabel><IsolateVoiceControl item={item} onIsolate={panel.onIsolateVoice} /></>}
     </>
   );

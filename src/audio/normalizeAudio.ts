@@ -54,15 +54,18 @@ export function evaluateAudioRenderCommit(
   return { ok: true, rollback: false };
 }
 
-async function runAudioRenderRollback(
-  receipt: { src: string; rollbackToken: string },
+export async function rollbackAudioRenderReceipt(
+  receipt: AudioRenderReceipt | undefined,
   rollbackMedia: (created: { src: string; rollbackToken: string }) => Promise<void> = deleteImportedServerMedia,
   onRollbackError: (error: unknown) => void = (error) => { console.warn('[audio-render] rollback failed', error); },
-): Promise<void> {
+): Promise<boolean> {
+  if (!canRollbackAudioRender(receipt)) return false;
   try {
     await rollbackMedia({ src: receipt.src, rollbackToken: receipt.rollbackToken });
+    return true;
   } catch (error) {
     onRollbackError(error);
+    return false;
   }
 }
 
@@ -82,14 +85,12 @@ export async function commitAudioRenderOrRollback(options: {
       options.commit(options.receipt?.src);
       return;
     } catch (error) {
-      if (canRollbackAudioRender(options.receipt)) {
-        await runAudioRenderRollback(options.receipt, options.rollbackMedia, options.onRollbackError);
-      }
+      await rollbackAudioRenderReceipt(options.receipt, options.rollbackMedia, options.onRollbackError);
       throw error;
     }
   }
-  if (decision.rollback && canRollbackAudioRender(options.receipt)) {
-    await runAudioRenderRollback(options.receipt, options.rollbackMedia, options.onRollbackError);
+  if (decision.rollback) {
+    await rollbackAudioRenderReceipt(options.receipt, options.rollbackMedia, options.onRollbackError);
   }
   throw new Error(options.errorMessage(decision.reason ?? 'rejected'));
 }
