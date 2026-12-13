@@ -7,6 +7,8 @@ import {
   isHardwareEncoderFailure,
   remotionHardwareAcceleration,
   resolveH264VideoBitrate,
+  resolveMediaCacheSizeInBytes,
+  resolveOffthreadVideoCacheSizeInBytes,
   resolveOffthreadVideoThreads,
   resolveRenderConcurrency,
   withHardwareEncoderFallback,
@@ -29,6 +31,18 @@ assert.equal(resolveOffthreadVideoThreads({ cores: 2 }), 1);
 assert.equal(resolveOffthreadVideoThreads({ cores: 4 }), 2);
 assert.equal(resolveOffthreadVideoThreads({ cores: 10 }), 3);
 assert.equal(resolveOffthreadVideoThreads({ cores: 24 }), 4);
+
+const MIB = 1024 ** 2;
+assert.equal(resolveOffthreadVideoCacheSizeInBytes({ memoryBytes: 32 * 1024 ** 3, override: '' }), 512 * MIB);
+assert.equal(resolveOffthreadVideoCacheSizeInBytes({ memoryBytes: 8 * 1024 ** 3, override: '' }), 256 * MIB);
+assert.equal(resolveOffthreadVideoCacheSizeInBytes({ memoryBytes: 32 * 1024 ** 3, override: '768' }), 768 * MIB);
+assert.equal(resolveOffthreadVideoCacheSizeInBytes({ memoryBytes: 32 * 1024 ** 3, override: 'invalid' }), 512 * MIB);
+
+assert.equal(resolveMediaCacheSizeInBytes({ memoryBytes: 32 * 1024 ** 3, concurrency: 1, override: '' }), 256 * MIB);
+assert.equal(resolveMediaCacheSizeInBytes({ memoryBytes: 32 * 1024 ** 3, concurrency: 12, override: '' }), Math.floor((1024 * MIB) / 12));
+assert.equal(resolveMediaCacheSizeInBytes({ memoryBytes: 32 * 1024 ** 3, concurrency: 24, override: '' }), 64 * MIB);
+assert.equal(resolveMediaCacheSizeInBytes({ memoryBytes: 8 * 1024 ** 3, concurrency: 4, override: '' }), 128 * MIB);
+assert.equal(resolveMediaCacheSizeInBytes({ memoryBytes: 32 * 1024 ** 3, concurrency: 12, override: '192' }), 192 * MIB);
 
 assert.equal(remotionHardwareAcceleration('h264', { platform: 'darwin', disabled: false }), 'required');
 assert.equal(remotionHardwareAcceleration('h264', { platform: 'win32', disabled: false }), 'required');
@@ -191,6 +205,11 @@ console.log('remotion performance verification passed');
     'nothing else renders from the hardware mirror');
   assert.match(render, /attempt\.ffmpegOverride\s*\?\s*renderDirectHardware/,
     'the custom ffmpeg override, not the binaries directory, marks the direct-hardware attempt');
+  assert.match(render, /prepareRenderInputProps/, 'server inputProps are trimmed before serialization');
+  assert.ok((render.match(/offthreadVideoCacheSizeInBytes:/g) ?? []).length >= 4,
+    'every composition selection, media render and still render bounds offthreadVideoCacheSizeInBytes');
+  assert.ok((render.match(/mediaCacheSizeInBytes:/g) ?? []).length >= 4,
+    'every composition selection, media render and still render bounds mediaCacheSizeInBytes');
 }
 
 // ── Hardware H.264 frame-size ceiling ─────────────────────────────────────────

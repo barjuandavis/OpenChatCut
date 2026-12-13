@@ -112,6 +112,8 @@ export interface ExportWorkflowModel {
   renderEngine: RenderEngine;
   resetFeedback: () => void;
   selectedJobId: string | null;
+  dismissJob: (jobId: string) => void;
+  clearFinishedJobs: () => void;
   cancelJob: (jobId: string) => void;
   viewJob: (jobId: string | null) => void;
   run: () => Promise<void>;

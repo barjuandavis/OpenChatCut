@@ -8,15 +8,17 @@ import {
 } from './runtime-profile.ts';
 
 const packaged = {
-  isPackaged: true, platform: 'win32', execPath: 'D:/Apps/OpenChatCut.exe',
+  isPackaged: true, platform: 'win32', execPath: 'D:/Apps/OpenChatCut/OpenChatCut.exe',
   homeDir: 'C:/Users/test', canWriteDir: () => true,
 };
-assert.equal(resolvePackagedSiblingDataDir(packaged), win32.join('D:/Apps', 'data'));
+assert.equal(resolvePackagedSiblingDataDir(packaged), win32.join('D:/Apps', 'OpenChatCut-data'));
 for (const overrides of [
   { platform: 'linux' }, { isPackaged: false },
   { execPath: 'D:/Users/test/aPpDaTa/Local/App.exe' },
+  { execPath: 'D:/Apps/OpenChatCut.exe' },
+  { execPath: 'D:/OpenChatCut.exe' },
   { appDataDir: 'd:/apps' }, { localAppDataDir: 'D:/Apps' },
-  { execPath: 'C:/Program Files/App.exe', canWriteDir: () => false },
+  { execPath: 'C:/Program Files/OpenChatCut/App.exe', canWriteDir: () => false },
 ]) assert.equal(resolvePackagedSiblingDataDir({ ...packaged, ...overrides }), null);
 
 const homeDir = resolve('desktop-runtime-profile-fixtures', 'home');

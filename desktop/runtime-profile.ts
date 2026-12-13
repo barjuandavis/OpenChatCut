@@ -13,6 +13,16 @@ function canWriteDirectory(path: string): boolean {
   } catch { return false; }
 }
 
+function isUnderAppData(target: string, roots: Array<string | undefined>): boolean {
+  if (target.toLowerCase().split(win32.sep).includes('appdata')) return true;
+  for (const root of roots) {
+    if (!root) continue;
+    const rel = win32.relative(root, target);
+    if (!win32.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + win32.sep)) return true;
+  }
+  return false;
+}
+
 export function resolvePackagedSiblingDataDir({
   isPackaged, platform, execPath, appDataDir, localAppDataDir, homeDir, canWriteDir = canWriteDirectory,
 }: {
@@ -22,13 +32,13 @@ export function resolvePackagedSiblingDataDir({
 }): string | null {
   if (!isPackaged || platform !== 'win32') return null;
   const dir = win32.dirname(win32.normalize(execPath));
-  if (dir.toLowerCase().split(win32.sep).includes('appdata')) return null;
-  for (const root of [appDataDir, localAppDataDir, win32.join(homeDir, 'AppData')]) {
-    if (!root) continue;
-    const rel = win32.relative(root, dir);
-    if (!win32.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + win32.sep)) return null;
-  }
-  const candidate = win32.join(dir, 'data');
+  const parent = win32.dirname(dir);
+  // Avoid placing shared data directly at a drive root (e.g. D:\OpenChatCut-data)
+  // where unrelated installs could collide or permissions may be restricted.
+  if (parent === dir || win32.dirname(parent) === parent) return null;
+  const appDataRoots = [appDataDir, localAppDataDir, win32.join(homeDir, 'AppData')];
+  if (isUnderAppData(dir, appDataRoots) || isUnderAppData(parent, appDataRoots)) return null;
+  const candidate = win32.join(parent, 'OpenChatCut-data');
   return canWriteDir(candidate) ? candidate : null;
 }
 

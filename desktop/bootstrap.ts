@@ -18,7 +18,7 @@ import { app, dialog } from 'electron';
 import { RUNTIME_ASSET_ADVICE } from './runtime-preflight.ts';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { resolvePackagedSiblingDataDir } from './runtime-profile.ts';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -46,12 +46,21 @@ async function start(): Promise<void> {
   const originalUserData = app.getPath('userData');
   const home = homedir();
   if (!process.env.OPENCHATCUT_DEV_PROFILE_ID?.trim() && !process.env.OPENCHATCUT_DATA_DIR?.trim()) {
+    const legacyInstallData = app.isPackaged && process.platform === 'win32'
+      ? join(dirname(process.execPath), 'data')
+      : null;
+    const legacyInstallHasStore = Boolean(
+      legacyInstallData && existsSync(join(legacyInstallData, 'project-store-v1.sqlite3')),
+    );
     const sibling = resolvePackagedSiblingDataDir({
       isPackaged: app.isPackaged, platform: process.platform, execPath: process.execPath,
       appDataDir: app.getPath('appData'), localAppDataDir: process.env.LOCALAPPDATA, homeDir: home,
     });
     const siblingHasStore = Boolean(sibling && existsSync(join(sibling, 'project-store-v1.sqlite3')));
-    if (sibling && (siblingHasStore || !hasLegacyPackagedData(home, originalUserData))) {
+    if (legacyInstallData && legacyInstallHasStore) {
+      // Preserve an existing install-local data/ store so upgrades do not hide user projects.
+      process.env.OPENCHATCUT_DEFAULT_DATA_DIR = legacyInstallData;
+    } else if (sibling && (siblingHasStore || !hasLegacyPackagedData(home, originalUserData))) {
       process.env.OPENCHATCUT_DEFAULT_DATA_DIR = sibling;
     }
   }
@@ -94,7 +103,7 @@ async function start(): Promise<void> {
     const { resolveRuntimeProfile } = await import('../server/runtime-profile.ts');
     const { rootDir } = resolveRuntimeProfile();
     // Redirect Electron userData & temp into the active storage root whenever a
-    // dedicated storage root (sibling data/ or configured pointer) is active,
+    // dedicated storage root (sibling OpenChatCut-data/ or configured pointer) is active,
     // keeping legacy upgrades on their existing userData until migrated.
     const usingDedicatedRoot = Boolean(
       process.env.OPENCHATCUT_DATA_DIR?.trim()

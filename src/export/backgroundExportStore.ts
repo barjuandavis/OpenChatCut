@@ -72,6 +72,7 @@ export interface ExportJobStore {
   start(input: StartBackgroundExport): string;
   recover(input: RecoverBackgroundExport): boolean;
   cancel(jobId: string): boolean;
+  dismiss(jobId: string): boolean;
   clearTerminal(): void;
 }
 
@@ -253,10 +254,20 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
       markCancelled(jobId);
       return true;
     },
+    dismiss(jobId) {
+      const job = snapshot.jobs.find((item) => item.id === jobId);
+      if (!job || !isTerminalExportJob(job)) return false;
+      publish(snapshot.jobs.filter((item) => item.id !== jobId));
+      return true;
+    },
     clearTerminal() {
       publish(snapshot.jobs.filter((job) => !TERMINAL_PHASE[job.progress.phase]));
     },
   };
+}
+
+export function isTerminalExportJob(job: BackgroundExportJob): boolean {
+  return TERMINAL_PHASE[job.progress.phase] === true;
 }
 
 export function countActiveExportJobs(snapshot: BackgroundExportSnapshot): number {
