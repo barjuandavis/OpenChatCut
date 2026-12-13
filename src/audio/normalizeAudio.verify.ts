@@ -41,11 +41,16 @@ const originalFetch = globalThis.fetch;
 try {
   globalThis.fetch = async (_, init) => {
     assert.deepEqual(JSON.parse(String(init?.body)).ranges, [[0, 1], [2, 3]]);
-    return Response.json({ path: src });
+    return Response.json({ path: src, rollbackToken: 'tok-norm-1' });
   };
-  await normalizeClipAudio({ ...clip(), kind: 'audio', srcInFrame: 0, durationInFrames: 60,
+  const receipt = await normalizeClipAudio({ ...clip(), kind: 'audio', srcInFrame: 0, durationInFrames: 60,
     transcript: [0, 1, 2].map((i) => ({ text: String(i), start: i * 1000, end: (i + 1) * 1000 })),
     deletedWordIdx: [1] }, 30);
+  assert.deepEqual(receipt, { src, rollbackToken: 'tok-norm-1', created: true });
+
+  globalThis.fetch = async () => Response.json({ path: src });
+  const withoutToken = await normalizeClipAudio({ ...clip(), kind: 'audio', srcInFrame: 0, durationInFrames: 60 }, 30);
+  assert.deepEqual(withoutToken, { src, created: true });
 } finally {
   globalThis.fetch = originalFetch;
 }

@@ -14,12 +14,13 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { ffmpegBin } from '../media-binaries.ts';
-import { isSafeUploadName, resolveUploadFile, uploadDir } from '../media-dir.ts';
+import { deleteLocalUploadIfIdentity, publishPartIfAbsent, writeUploadOwner } from './upload-route-storage.ts';
+import { enqueueUploadMutation, isSafeUploadName, resolveUploadFile, uploadDir } from '../media-dir.ts';
 import { ffmpegThreadArgs, spawnMediaProcess } from '../media-process.ts';
 
 const MAX_JSON = 8 * 1024;
 const FFMPEG_TIMEOUT_MS = 30 * 60_000;
-export const VOICE_ISOLATION_ENGINE_VERSION = 'ffmpeg-afftdn-v2';
+export const VOICE_ISOLATION_ENGINE_VERSION = 'ffmpeg-afftdn-v3';
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
@@ -123,8 +124,8 @@ function filterChains(strength: number): string[] {
   const nr = nrFromStrength(strength).toFixed(1);
   const nf = (-40 + (strength / 100) * 10).toFixed(1); // noise floor estimate
   return [
-    // Primary: FFT denoise + speech band
-    `highpass=f=80,lowpass=f=8000,afftdn=nr=${nr}:nf=${nf}:tn=1`,
+    // Flush and trim afftdn's 25 ms analysis delay to keep the wet signal on the source clock.
+    `highpass=f=80,lowpass=f=8000,apad=pad_dur=0.025,afftdn=nr=${nr}:nf=${nf}:tn=1,atrim=start=0.025,asetpts=PTS-STARTPTS`,
     // Fallback without afftdn
     `highpass=f=100,lowpass=f=7000,anlmdn=s=0.0001:p=0.02:r=0.002:m=15`,
     // Last resort: band-limit only (still clarifies voice vs rumble)
@@ -132,7 +133,9 @@ function filterChains(strength: number): string[] {
   ];
 }
 
-async function isolateToFile(
+const alignAudio = 'aresample=async=1:first_pts=0';
+
+export async function isolateToFile(
   inputPath: string,
   finalPath: string,
   strength: number,
@@ -147,7 +150,7 @@ async function isolateToFile(
           '-i', inputPath,
           '-vn',
           '-map', '0:a:0?',
-          '-af', af,
+          '-af', `${alignAudio},${af}`,
           '-c:a', 'aac', '-b:a', '128k',
           partPath,
         ],
@@ -179,8 +182,8 @@ export async function normalizeAudioFile(
   const inputs = ['-hide_banner', '-nostats', '-i', input];
   if (wet) inputs.push('-i', wet);
   const source = wet
-    ? `[0:a:0][1:a:0]amix=inputs=2:duration=first:normalize=0:weights='${mix.dry} ${mix.wet}',`
-    : '[0:a:0]';
+    ? `[0:a:0]${alignAudio}[dry];[1:a:0]${alignAudio}[wet];[dry][wet]amix=inputs=2:duration=first:normalize=0:weights='${mix.dry} ${mix.wet}',`
+    : `[0:a:0]${alignAudio},`;
   const chain = source + 'acompressor=threshold=0.125:ratio=3:attack=10:release=150:link=maximum';
   // Bound filter graph size for Windows command lines. Each batch measures
   // the same compressed source, with sample-accurate cuts before peak analysis.
@@ -212,7 +215,7 @@ export async function vst3InputWav(input: string): Promise<Buffer> {
   const limit = 128 * 1024 * 1024;
   try {
     await runFfmpeg(['-nostdin', '-loglevel', 'error', '-i', input, '-map', '0:a:0',
-      '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-fs', String(limit + 1), '-n', output], FFMPEG_TIMEOUT_MS);
+      '-af', alignAudio, '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-fs', String(limit + 1), '-n', output], FFMPEG_TIMEOUT_MS);
     if ((await stat(output)).size > limit) throw new RangeError('Decoded audio exceeds the 128 MiB VST3 limit.');
     return await readFile(output);
   } finally {
@@ -238,7 +241,9 @@ async function vst3Input(req: IncomingMessage, res: ServerResponse) {
 async function normalizeAudio(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST' });
   const name = `normalized-${randomUUID()}.wav`;
-  const output = join(uploadDir(), name);
+  const directory = uploadDir();
+  const output = join(directory, name);
+  const part = join(directory, `.${randomUUID()}.part.wav`);
   try {
     const body = await readJson(req, 128 * 1024) as Record<string, unknown>;
     const resolve = (src: unknown) => {
@@ -257,12 +262,26 @@ async function normalizeAudio(req: IncomingMessage, res: ServerResponse) {
     if (!input || (body.wet && !wet) || !Number.isFinite(start) || start < 0 || !Number.isFinite(end) || end <= start) {
       return sendJson(res, 400, { error: 'Invalid audio source or clip range' });
     }
-    await normalizeAudioFile(input, output, start, end, wet || undefined,
+    await normalizeAudioFile(input, part, start, end, wet || undefined,
       typeof body.strength === 'number' ? body.strength : undefined, ranges as [number, number][] | undefined);
-    sendJson(res, 200, { path: `/media/uploads/${name}` });
+    const rollbackToken = randomUUID();
+    await enqueueUploadMutation(name, async () => {
+      const identity = await publishPartIfAbsent(part, output);
+      if (!identity) throw new Error('Normalized file already exists');
+      try {
+        if (!await writeUploadOwner(directory, name, output, rollbackToken, identity)) {
+          throw new Error('Normalized file replaced');
+        }
+      } catch (error) {
+        await deleteLocalUploadIfIdentity(output, identity);
+        throw error;
+      }
+    });
+    sendJson(res, 200, { path: `/media/uploads/${name}`, rollbackToken });
   } catch {
-    await unlink(output).catch(() => {});
     sendJson(res, 422, { error: 'Could not normalize this audio track' });
+  } finally {
+    await unlink(part).catch(() => {});
   }
 }
 

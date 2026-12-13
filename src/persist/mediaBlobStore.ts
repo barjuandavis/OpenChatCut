@@ -241,7 +241,7 @@ async function clearPublishedMediaIdentity(publication: MediaBlobImportPublicati
   }
   if (failures.length) throw new AggregateError(failures, 'Could not clear all media publication markers');
 }
-async function deleteImportedServerMedia(created: CreatedServerMediaPublication): Promise<void> {
+export async function deleteImportedServerMedia(created: CreatedServerMediaPublication): Promise<void> {
   if (!created.src.startsWith('/media/uploads/')) {
     throw new Error(`Invalid server media path: ${created.src}`);
   }
@@ -250,8 +250,13 @@ async function deleteImportedServerMedia(created: CreatedServerMediaPublication)
   const response = await fetch(`/upload?${query.toString()}`, {
     method: 'DELETE',
   });
-  if (response.ok) return;
-  const info = (await response.json().catch(() => null)) as { error?: string } | null;
+  const info = (await response.json().catch(() => null)) as { error?: string; ownershipMatched?: unknown } | null;
+  if (response.ok) {
+    if (info?.ownershipMatched === false) {
+      throw new Error(`server media rollback ownership mismatch: ${created.src}`);
+    }
+    return;
+  }
   throw new Error(info?.error ?? `server media rollback failed (${response.status}): ${created.src}`);
 }
 

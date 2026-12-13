@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-  type RefObject,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import type { PlayerRef } from '@remotion/player';
 import type { FlexCrop, ClipTransform, KeyframeProp, TimelineItem, TimelineState } from '../../editor/types';
 import { t } from '../../i18n/locale';
@@ -109,6 +101,9 @@ export function PreviewTransformOverlay({
 }: PreviewTransformOverlayProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState(() => Math.round(playerRef.current?.getCurrentFrame() ?? 0));
+  const [isPlaying, setIsPlaying] = useState(() => {
+    try { return Boolean(playerRef.current?.isPlaying?.()); } catch { return false; }
+  });
   const [previewSize, setPreviewSize] = useState<PreviewSize>({ width: state.width, height: state.height });
   const [textAutoEdit, setTextAutoEdit] = useState(false);
   const lastClickRef = useRef<{ id: string; at: number } | null>(null);
@@ -118,6 +113,8 @@ export function PreviewTransformOverlay({
   const commitRafRef = useRef(0);
   const endHistoryRef = useRef(onEndHistoryGesture);
   endHistoryRef.current = onEndHistoryGesture;
+  const selectedIdRef = useRef(state.selectedId);
+  selectedIdRef.current = state.selectedId;
 
   useEffect(() => {
     const root = rootRef.current;
@@ -132,10 +129,15 @@ export function PreviewTransformOverlay({
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return undefined;
+    let playing = false;
+    try { playing = Boolean(player.isPlaying?.()); } catch { /* ignore */ }
+    setIsPlaying(playing);
     setFrame(Math.round(player.getCurrentFrame()));
     let paintRaf = 0;
     let pendingFrame: number | null = null;
+    const cancelPaint = () => { if (paintRaf) { cancelAnimationFrame(paintRaf); paintRaf = 0; } pendingFrame = null; };
     const onFrame = (event: { detail: { frame: number } }) => {
+      if (playing || !selectedIdRef.current) return;
       pendingFrame = Math.round(event.detail.frame);
       if (paintRaf) return;
       paintRaf = requestAnimationFrame(() => {
@@ -144,10 +146,18 @@ export function PreviewTransformOverlay({
         pendingFrame = null;
       });
     };
+    const onPlay = () => { playing = true; setIsPlaying(true); cancelPaint(); };
+    const onStop = () => { playing = false; setIsPlaying(false); cancelPaint(); setFrame(Math.round(player.getCurrentFrame())); };
     player.addEventListener('frameupdate', onFrame);
+    player.addEventListener('play', onPlay);
+    player.addEventListener('pause', onStop);
+    player.addEventListener('ended', onStop);
     return () => {
-      if (paintRaf) cancelAnimationFrame(paintRaf);
+      cancelPaint();
       player.removeEventListener('frameupdate', onFrame);
+      player.removeEventListener('play', onPlay);
+      player.removeEventListener('pause', onStop);
+      player.removeEventListener('ended', onStop);
     };
   }, [playerRef]);
 
@@ -170,7 +180,8 @@ export function PreviewTransformOverlay({
   useEffect(() => {
     setTextAutoEdit(false);
     lastClickRef.current = null;
-  }, [state.selectedId]);
+    if (state.selectedId && playerRef.current) setFrame(Math.round(playerRef.current.getCurrentFrame()));
+  }, [playerRef, state.selectedId]);
 
   const commitPending = useCallback(() => {
     if (commitRafRef.current) {
@@ -295,12 +306,16 @@ export function PreviewTransformOverlay({
     const pointClient = clientPoint(event);
     const { ui: pointUi, composition: pointComposition } = previewPointerFromClient(pointClient, rect, state);
     const modeFromHandle = handleMode(event.target);
-    let candidate = selectedCandidate;
+    const currentFrame = Math.round(playerRef.current?.getCurrentFrame() ?? frame);
+    let candidate = modeFromHandle
+      ? (state.width > 0 && state.height > 0
+        ? visiblePreviewCandidates(state, currentFrame).find(({ item }) => item.id === state.selectedId) ?? null
+        : null)
+      : selectedCandidate;
     let mode: GestureMode = modeFromHandle?.mode ?? 'move';
     let edge = modeFromHandle?.edge;
-
     if (!modeFromHandle) {
-      const hits = hitPreviewCandidates(state, frame, pointComposition);
+      const hits = hitPreviewCandidates(state, currentFrame, pointComposition);
       const cycled = cyclePreviewCandidate(cycleRef.current, pointUi, hits, CLICK_TOLERANCE);
       if (!cycled) {
         cycleRef.current = null;
@@ -319,7 +334,7 @@ export function PreviewTransformOverlay({
     event.preventDefault();
     event.stopPropagation();
     playerRef.current?.pause();
-    setFrame(Math.round(playerRef.current?.getCurrentFrame() ?? frame));
+    setFrame(Math.round(playerRef.current?.getCurrentFrame() ?? currentFrame));
     event.currentTarget.setPointerCapture(event.pointerId);
     gestureRef.current = {
       pointerId: event.pointerId,
@@ -409,7 +424,7 @@ export function PreviewTransformOverlay({
       onPointerCancel={onPointerCancel}
       onLostPointerCapture={() => finishGesture(true)}
     >
-      {selection && rotateHandle && (
+      {!isPlaying && selection && rotateHandle && (
         <>
           <svg
             className="cc-preview-transform-outline"

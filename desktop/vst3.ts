@@ -9,21 +9,8 @@ type Effect = {
 };
 
 export function createVst3Host(script: string, interpreter?: string) {
-  let busy = false;
-  let known = new Map<string, Set<string>>();
-
-  async function exclusive<T>(work: () => Promise<T>) {
-    if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('VST3 requires Windows x64');
-    if (busy) throw new Error('VST3 host is busy');
-    busy = true;
-    try {
-      return await work();
-    } finally {
-      busy = false;
-    }
-  }
-
   function run(request: object, wav?: Uint8Array): Promise<Buffer> {
+    if (process.platform !== 'win32' || process.arch !== 'x64') return Promise.reject(new Error('VST3 requires Windows x64'));
     const python = interpreter ?? join(process.env.LOCALAPPDATA!, 'OpenChatCut', 'vst3', 'Scripts', 'python.exe');
     return new Promise((resolve, reject) => {
       const child = execFile(python, ['-I', script], {
@@ -41,11 +28,29 @@ export function createVst3Host(script: string, interpreter?: string) {
     });
   }
 
+  return createVst3Session(run);
+}
+
+export function createVst3Session(run: (request: { action: string; id?: string; parameters?: Record<string, number> }, wav?: Uint8Array) => Promise<Buffer>) {
+  const busy = new Set<'scan' | 'render'>();
+  let known = new Map<string, Set<string>>();
+
+  async function exclusive<T>(kind: 'scan' | 'render', work: () => Promise<T>) {
+    if (busy.has(kind)) throw new Error('VST3 host is busy');
+    busy.add(kind);
+    try {
+      return await work();
+    } finally {
+      busy.delete(kind);
+    }
+  }
+
   return {
-    list: () => exclusive(async () => {
+    list: () => exclusive('scan', async () => {
       const ids: string[] = JSON.parse((await run({ action: 'list' })).toString());
       const effects: Effect[] = [];
       const next = new Map<string, Set<string>>();
+      let failures = 0;
       for (const id of ids) {
         try {
           const data = await run({ action: 'inspect', id });
@@ -54,13 +59,15 @@ export function createVst3Host(script: string, interpreter?: string) {
           next.set(id, new Set(effect.parameters.map((p) => p.key)));
           effects.push(effect);
         } catch {
-          // Skip incompatible, unlicensed or crashing plug-ins.
+          // Skip individual incompatible, unlicensed or crashing plug-ins.
+          failures++;
         }
       }
+      if (failures && failures === ids.length) throw new Error('VST3 inspection failed for every plug-in');
       known = next;
       return effects;
     }),
-    processEffect: (id: string, wav: Uint8Array, parameters: Record<string, number>) => exclusive(async () => {
+    processEffect: (id: string, wav: Uint8Array, parameters: Record<string, number>) => exclusive('render', async () => {
       const keys = known.get(id);
       if (!keys) throw new Error('Scan for VST3 effects before processing');
       if (!(wav instanceof Uint8Array) || wav.length < 44 || wav.length > maxBytes ||

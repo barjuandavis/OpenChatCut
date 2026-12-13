@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ViteDevServer } from 'vite';
-import { constants as fsConstants, createReadStream, type Stats } from 'node:fs';
+import { constants as fsConstants, createReadStream, existsSync, type Stats } from 'node:fs';
 import {
   copyFile, link, open, readFile, rename, stat, unlink, writeFile, type FileHandle,
 } from 'node:fs/promises';
@@ -57,6 +57,10 @@ async function handleDeleteUpload(req: IncomingMessage, res: ServerResponse): Pr
       return;
     }
     const result = await enqueueUploadMutation(name, async () => {
+      if (!rollbackToken && /^normalized-[0-9a-f-]{36}\.wav$/i.test(name) &&
+          uploadReadDirs().some(directory => existsSync(uploadOwnerPath(directory, name)))) {
+        return null;
+      }
       let removed = 0;
       let derivativesRemoved = 0;
       let r2Removed = false;
@@ -103,6 +107,7 @@ async function handleDeleteUpload(req: IncomingMessage, res: ServerResponse): Pr
         ownershipMatched: !rollbackToken || removed > 0 || r2Removed,
       };
     });
+    if (!result) return sendError(res, 403, 'normalized audio requires a rollback token');
     sendJson(res, 200, result);
   } catch (error) {
     sendError(res, 500, error instanceof Error ? error.message : String(error));
@@ -331,6 +336,7 @@ export {
   mirrorUpload,
   rejectDeclaredSize,
   publishPartIfAbsent,
+  uploadFileIdentity,
   writeUploadOwner,
 };
 export type { UploadFileIdentity };

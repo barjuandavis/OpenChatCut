@@ -29,6 +29,19 @@ export function IsolateVoiceControl({
   const [strength, setStrength] = useState(item.denoiseStrength ?? 70);
   const active = Boolean(item.denoisedSrc);
   const canApply = Boolean(item.src?.startsWith('/media/uploads/'));
+  const hasVst3 = Boolean(item.processedAudioSrc);
+  const hasNorm = Boolean(item.normalizedAudioSrc);
+  const clearNotice = hasVst3 && hasNorm
+    ? (active
+      ? t('Changing or clearing voice isolation removes the rendered VST3 effect and audio normalization.')
+      : t('Applying voice isolation removes the rendered VST3 effect and audio normalization.'))
+    : hasVst3
+      ? t('Applying voice isolation removes the rendered VST3 effect.')
+      : hasNorm
+        ? (active
+          ? t('Changing or clearing voice isolation removes audio normalization.')
+          : t('Applying voice isolation removes audio normalization.'))
+        : null;
 
   const run = (action: 'apply' | 'clear', nextStrength?: number) => {
     setBusy(true);
@@ -88,6 +101,9 @@ export function IsolateVoiceControl({
           ? t('Applied · playback uses isolated audio · master unchanged')
           : t('Open-box ffmpeg denoise (not DeepFilterNet3)')}
       </div>
+      {clearNotice && (
+        <div className="cc-insp-muted" role="note" style={{ fontSize: 10, marginTop: 4 }}>{clearNotice}</div>
+      )}
       {err && (
         <div style={{ fontSize: 10, color: 'var(--cc-danger, #f66)', marginTop: 4 }}>{err}</div>
       )}

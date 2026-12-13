@@ -7,9 +7,14 @@ import { InspectorContent, type InspectorTab } from './inspector/InspectorConten
 import type { InspectorPanelProps } from './inspector/InspectorTypes';
 import { CaptionInspectorControls } from './inspector/CaptionInspectorControls';
 
-function useInspectorPlayhead(getPlayhead: () => number, playerRef: RefObject<PlayerRef | null>): number {
+function useInspectorPlayhead(
+  getPlayhead: () => number,
+  playerRef: RefObject<PlayerRef | null>,
+  active: boolean,
+): number {
   const [playhead, setPlayhead] = useState(getPlayhead);
   useEffect(() => {
+    if (!active) return undefined;
     const player = playerRef.current;
     if (!player) return undefined;
     let lastUpdate = 0;
@@ -33,7 +38,7 @@ function useInspectorPlayhead(getPlayhead: () => number, playerRef: RefObject<Pl
       clearTimeout(trailing);
       player.removeEventListener('frameupdate', onFrame);
     };
-  }, [playerRef]);
+  }, [active, playerRef]);
   return playhead;
 }
 
@@ -63,8 +68,8 @@ function InspectorHeader({ panel }: { panel: InspectorPanelProps }) {
 export function InspectorPanel(panel: InspectorPanelProps) {
   const t = useT();
   const [activeTab, setActiveTab] = useState<InspectorTab>('basic');
-  const playhead = useInspectorPlayhead(panel.getPlayhead, panel.playerRef);
   const item = panel.selectedItem;
+  const playhead = useInspectorPlayhead(panel.getPlayhead, panel.playerRef, !panel.collapsed && Boolean(item));
   const schema = item ? panel.templates.find((template) => template.id === item.templateId)?.propSchema ?? [] : [];
   const rawLocalFrame = item ? Math.round(playhead) - item.startFrame : 0;
   const playheadLocal = {

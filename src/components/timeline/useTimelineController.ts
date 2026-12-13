@@ -119,7 +119,9 @@ export function useTimelineController({
       startFrame: audible.startFrame,
       playbackRate: audible.playbackRate ?? 1,
       srcInFrame: audible.srcInFrame ?? 0,
-      src: audible.src!,
+      src: audible.normalizedAudioSrc
+        ?? audible.processedAudioSrc
+        ?? ((audible.denoisedSrc && (audible.denoiseStrength ?? 0) >= 100) ? audible.denoisedSrc : audible.src!),
     };
   }, []);
   const {
