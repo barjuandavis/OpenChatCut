@@ -34,7 +34,7 @@ export interface ProjectDocumentMutationResponse extends ProjectStoreMutationRes
 }
 
 export type ProjectStoreRequest =
-  | { operation: 'snapshot' }
+  | { operation: 'snapshot'; prefix?: string }
   | { operation: 'entry'; key: string }
   | { operation: 'merge'; entries: Record<string, unknown> }
   | { operation: 'set'; key: string; value: unknown }

@@ -58,22 +58,115 @@ export class ExternalEditSessionOutcomeError extends Error {
   }
 }
 
-function canonicalProjectJson(doc: ProjectDoc): string {
-  return JSON.stringify(doc, (_key, value: unknown) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-    const record = value as Record<string, unknown>;
-    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, record[key]]));
-  });
+const revisionCache = new WeakMap<ProjectDoc, string>();
+
+function canonicalStringOf(value: unknown, arrayCache: Map<readonly unknown[], string>): string {
+  if (value === null) return 'null';
+  const type = typeof value;
+  if (type === 'string') return JSON.stringify(value);
+  if (type === 'number') return Number.isFinite(value as number) ? String(value) : 'null';
+  if (type === 'boolean') return value ? 'true' : 'false';
+  if (type !== 'object') return 'null';
+  const maybeToJson = (value as { toJSON?: unknown }).toJSON;
+  if (typeof maybeToJson === 'function') {
+    return canonicalStringOf((maybeToJson as () => unknown).call(value), arrayCache);
+  }
+  if (Array.isArray(value)) {
+    const cached = value.length >= 32 ? arrayCache.get(value) : undefined;
+    if (cached !== undefined) return cached;
+    let out = '[';
+    for (let i = 0; i < value.length; i += 1) {
+      if (i > 0) out += ',';
+      const el = value[i];
+      out += (el === undefined || typeof el === 'function' || typeof el === 'symbol')
+        ? 'null'
+        : canonicalStringOf(el, arrayCache);
+    }
+    out += ']';
+    if (value.length >= 32) arrayCache.set(value, out);
+    return out;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  let out = '{';
+  let first = true;
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i]!;
+    const prop = record[key];
+    if (prop === undefined || typeof prop === 'function' || typeof prop === 'symbol') continue;
+    if (!first) out += ',';
+    first = false;
+    out += JSON.stringify(key) + ':' + canonicalStringOf(prop, arrayCache);
+  }
+  out += '}';
+  return out;
+}
+
+function hashFnv1a(hash: number, text: string): number {
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash;
+}
+
+function hashCanonicalValue(value: unknown, hash: number, arrayCache: Map<readonly unknown[], string>): number {
+  if (value === null) return hashFnv1a(hash, 'null');
+  const type = typeof value;
+  if (type === 'string') return hashFnv1a(hash, JSON.stringify(value));
+  if (type === 'number') return hashFnv1a(hash, Number.isFinite(value as number) ? String(value) : 'null');
+  if (type === 'boolean') return hashFnv1a(hash, value ? 'true' : 'false');
+  if (type !== 'object') return hashFnv1a(hash, 'null');
+  const maybeToJson = (value as { toJSON?: unknown }).toJSON;
+  if (typeof maybeToJson === 'function') {
+    return hashCanonicalValue((maybeToJson as () => unknown).call(value), hash, arrayCache);
+  }
+  if (Array.isArray(value)) {
+    if (value.length >= 32) {
+      let cached = arrayCache.get(value);
+      if (cached === undefined) {
+        cached = canonicalStringOf(value, arrayCache);
+        arrayCache.set(value, cached);
+      }
+      return hashFnv1a(hash, cached);
+    }
+    hash = hashFnv1a(hash, '[');
+    for (let i = 0; i < value.length; i += 1) {
+      if (i > 0) hash = hashFnv1a(hash, ',');
+      const el = value[i];
+      hash = (el === undefined || typeof el === 'function' || typeof el === 'symbol')
+        ? hashFnv1a(hash, 'null')
+        : hashCanonicalValue(el, hash, arrayCache);
+    }
+    return hashFnv1a(hash, ']');
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  hash = hashFnv1a(hash, '{');
+  let first = true;
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i]!;
+    const prop = record[key];
+    if (prop === undefined || typeof prop === 'function' || typeof prop === 'symbol') continue;
+    if (!first) hash = hashFnv1a(hash, ',');
+    first = false;
+    hash = hashFnv1a(hash, JSON.stringify(key) + ':');
+    hash = hashCanonicalValue(prop, hash, arrayCache);
+  }
+  return hashFnv1a(hash, '}');
 }
 
 export function revisionOf(doc: ProjectDoc): string {
-  const input = canonicalProjectJson(doc);
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < input.length; index += 1) {
-    hash ^= input.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `v${doc.version}-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  const cached = revisionCache.get(doc);
+  if (cached !== undefined) return cached;
+  // Stream canonical JSON directly into FNV-1a while caching large shared arrays
+  // (e.g. asset.transcript shared across 100+ clips) so the hash stays bit-for-bit
+  // identical to legacy canonicalProjectJson without allocating 50+ MB strings.
+  const arrayCache = new Map<readonly unknown[], string>();
+  const hash = hashCanonicalValue(doc, 0x811c9dc5, arrayCache);
+  const revision = `v${doc.version}-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  revisionCache.set(doc, revision);
+  return revision;
 }
 
 function normalizedClientName(value: unknown): string {

@@ -105,7 +105,7 @@ function parseStoredExternalProposal(raw: unknown): StoredExternalProposal | nul
   if (typeof value.sessionId !== 'string' || typeof value.clientName !== 'string'
       || typeof value.baseRevision !== 'string' || !finiteTime(value.createdAt)) return null;
   const approvalMode: ExternalApprovalMode = value.approvalMode === 'auto' ? 'auto' : 'manual';
-  const proposal = parseProposal(value.proposal);
+  const proposal = status === 'awaiting_review' ? parseProposal(value.proposal) : null;
   const common: Pick<
     StoredExternalProposal,
     'sessionId' | 'clientName' | 'approvalMode' | 'baseRevision' | 'createdAt'
@@ -128,7 +128,7 @@ function parseStoredExternalProposal(raw: unknown): StoredExternalProposal | nul
       ? value.appliedOperationCount : undefined,
     agentRunId: typeof value.agentRunId === 'string' ? value.agentRunId : proposal?.agentRunId,
     draftCheckpoint: checkpoint ?? undefined,
-    proposal: status === 'drafting' ? null : proposal,
+    proposal: status === 'awaiting_review' ? proposal : null,
   };
 }
 

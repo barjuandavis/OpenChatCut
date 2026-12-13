@@ -84,8 +84,11 @@ function textOfProject(value: unknown): { captions: string; transcript: string }
   // project document and bucket text fields accordingly.
   const captions: string[] = [];
   const transcript: string[] = [];
+  const seen = new WeakSet<object>();
   const walk = (node: unknown): void => {
     if (!node || typeof node !== 'object') return;
+    if (seen.has(node)) return;
+    seen.add(node);
     if (Array.isArray(node)) {
       for (const item of node) walk(item);
       return;

@@ -1,6 +1,7 @@
 // Version history (/api/versions): List of named snapshots saved by project, reused during recovery
 // migrateProjectDoc verification. Share native server KV with projectStore.
 import { migrateProjectDoc } from './projectStore';
+import { compactProjectDocForStorage } from '../../shared/project-storage-codec';
 import { kvGet as idbGet, kvSet as idbSet } from './sharedKv';
 import { partitionRecords, withPreservedRecords } from './recordPartition';
 import type { ProjectDoc } from '../editor/types';
@@ -71,7 +72,8 @@ function sameDocument(left: ProjectDoc, right: ProjectDoc): boolean {
   const normalizedRight = migrateProjectDoc(right);
   return normalizedLeft !== null
     && normalizedRight !== null
-    && JSON.stringify(normalizedLeft) === JSON.stringify(normalizedRight);
+    && JSON.stringify(compactProjectDocForStorage(normalizedLeft))
+      === JSON.stringify(compactProjectDocForStorage(normalizedRight));
 }
 function serializeMutation<T>(projectId: string, operation: () => Promise<T>): Promise<T> {
   const previous = mutationQueues.get(projectId) ?? Promise.resolve();
@@ -112,6 +114,22 @@ export function saveVersion(projectId: string, name: string, doc: ProjectDoc): P
   return serializeMutation(projectId, () => persistVersion(projectId, name, doc, false));
 }
 
+async function readLatestValidVersion(projectId: string): Promise<ProjectVersion | null> {
+  const raw = await idbGet<unknown>(versionsKey(projectId));
+  if (!Array.isArray(raw)) return null;
+  // Sort raw envelopes by createdAt desc and only migrate the newest valid entry.
+  const candidates = raw
+    .filter((entry): entry is Partial<ProjectVersion> & { createdAt: number } => (
+      !!entry && typeof entry === 'object' && typeof (entry as Partial<ProjectVersion>).createdAt === 'number'
+    ))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  for (const candidate of candidates) {
+    const valid = toValidVersion(candidate);
+    if (valid) return valid;
+  }
+  return null;
+}
+
 /** Save a deduplicated automatic snapshot while preserving every manual version. */
 export function saveAutomaticVersion(
   projectId: string,
@@ -119,7 +137,7 @@ export function saveAutomaticVersion(
   doc: ProjectDoc,
 ): Promise<ProjectVersion | null> {
   return serializeMutation(projectId, async () => {
-    const latest = (await readAll(projectId)).sort((a, b) => b.createdAt - a.createdAt)[0];
+    const latest = await readLatestValidVersion(projectId);
     if (latest && sameDocument(latest.doc, doc)) return null;
     return persistVersion(projectId, name, doc, true);
   });

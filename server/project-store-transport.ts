@@ -29,7 +29,7 @@ export async function executeProjectStoreRequest(
   const request: ProjectStoreRequest = value;
   switch (request.operation) {
     case 'snapshot':
-      return readStore();
+      return readStore(request.prefix);
     case 'entry':
       return getStoredEntry(request.key);
     case 'merge': {

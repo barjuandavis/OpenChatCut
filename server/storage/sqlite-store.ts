@@ -6,6 +6,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { projectIdFromProjectStoreKey } from '../../shared/project-store-validation.ts';
+import { compactStoredKvValue, hydrateStoredKvValue } from '../../shared/project-storage-codec.ts';
 import { runtimeProfile } from '../runtime-profile.ts';
 import {
   RECEIPT_PHASE,
@@ -117,8 +118,24 @@ export function closeSqliteProjectStore(): void {
 
 export const resetSqliteStoreForTests = closeSqliteProjectStore;
 
-const encode = (value: unknown): string => JSON.stringify(value);
-const decode = (raw: string): unknown => JSON.parse(raw);
+const AUTO_COMPACT_MIN_RAW_BYTES = 1_000_000;
+
+const encode = (key: string, value: unknown): string => JSON.stringify(compactStoredKvValue(key, value));
+const decode = (key: string, raw: string): unknown => hydrateStoredKvValue(key, JSON.parse(raw));
+
+function maybeCompactLegacyRow(db: DatabaseSync, key: string, raw: string, hydrated: unknown): void {
+  if (raw.length < AUTO_COMPACT_MIN_RAW_BYTES) return;
+  if (!key.startsWith('project:') && !key.startsWith('versions:') && !key.startsWith('external-proposal:')) return;
+  try {
+    const compacted = encode(key, hydrated);
+    if (compacted.length * 2 <= raw.length) {
+      db.prepare('UPDATE kv SET v = ? WHERE k = ? AND v = ?')
+        .run(compacted, key, raw);
+    }
+  } catch {
+    // Best-effort self-healing; never fail a read on a read-only or busy database.
+  }
+}
 
 export interface SQLiteImmediateStore {
   readEntry(key: string): StoredEntryValue;
@@ -135,9 +152,9 @@ function immediateStore(db: DatabaseSync): SQLiteImmediateStore {
   return {
     readEntry: (key) => {
       const row = read.get(key) as { v: string } | undefined;
-      return row ? { found: true, value: decode(row.v) } : { found: false };
+      return row ? { found: true, value: decode(key, row.v) } : { found: false };
     },
-    writeEntry: (key, value) => { write.run(key, encode(value)); },
+    writeEntry: (key, value) => { write.run(key, encode(key, value)); },
     deleteEntry: (key) => { remove.run(key); },
   };
 }
@@ -158,28 +175,66 @@ export function sqliteImmediateTransaction<T>(work: (store: SQLiteImmediateStore
 
 /** Full snapshot (equivalent of readDirectoryEntries). */
 export async function sqliteReadAll(): Promise<Record<string, unknown>> {
-  const rows = requireDatabase().prepare('SELECT k, v FROM kv').all() as Array<{
+  const db = requireDatabase();
+  const rows = db.prepare('SELECT k, v FROM kv').all() as Array<{
     k: string;
     v: string;
   }>;
   const entries: Record<string, unknown> = {};
-  for (const row of rows) entries[row.k] = decode(row.v);
+  for (const row of rows) {
+    const value = decode(row.k, row.v);
+    maybeCompactLegacyRow(db, row.k, row.v, value);
+    entries[row.k] = value;
+  }
   return entries;
+}
+
+/** Prefix-filtered snapshot without reading or parsing unrelated rows. */
+export async function sqliteReadByPrefix(prefix: string): Promise<Record<string, unknown>> {
+  const db = requireDatabase();
+  const escaped = prefix.replace(/[\\%_]/g, '\\$&');
+  const rows = db.prepare("SELECT k, v FROM kv WHERE k LIKE ? ESCAPE '\\'").all(`${escaped}%`) as Array<{
+    k: string;
+    v: string;
+  }>;
+  const entries: Record<string, unknown> = {};
+  for (const row of rows) {
+    const value = decode(row.k, row.v);
+    maybeCompactLegacyRow(db, row.k, row.v, value);
+    entries[row.k] = value;
+  }
+  return entries;
+}
+
+/** List all stored keys without reading or parsing their JSON values. */
+export async function sqliteReadKeys(): Promise<string[]> {
+  const rows = requireDatabase().prepare('SELECT k FROM kv').all() as Array<{ k: string }>;
+  return rows.map((row) => row.k);
+}
+
+/** Existence check without reading or parsing the JSON payload. */
+export async function sqliteHasEntry(key: string): Promise<boolean> {
+  const row = requireDatabase().prepare('SELECT 1 FROM kv WHERE k = ?').get(key);
+  return row !== undefined;
 }
 
 /** Single key read (equivalent of readEntryFile). */
 export async function sqliteReadEntry(key: string): Promise<StoredEntryValue> {
-  const row = requireDatabase().prepare('SELECT v FROM kv WHERE k = ?').get(key) as
+  const db = requireDatabase();
+  const row = db.prepare('SELECT v FROM kv WHERE k = ?').get(key) as
     | { v: string }
     | undefined;
-  return row ? { found: true, value: decode(row.v) } : { found: false };
+  if (!row) return { found: false };
+  const value = decode(key, row.v);
+  maybeCompactLegacyRow(db, key, row.v, value);
+  return { found: true, value };
 }
 
 /** Single key write (equivalent of writeStoredEntry). */
 export async function sqliteWriteEntry(key: string, value: unknown): Promise<void> {
   requireDatabase()
     .prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
-    .run(key, encode(value));
+    .run(key, encode(key, value));
 }
 
 /** Full replace in one transaction (equivalent of writeEntries). */
@@ -190,7 +245,7 @@ export async function sqliteWriteAll(entries: Record<string, unknown>): Promise<
   );
   db.exec('BEGIN');
   try {
-    for (const [key, value] of Object.entries(entries)) stmt.run(key, encode(value));
+    for (const [key, value] of Object.entries(entries)) stmt.run(key, encode(key, value));
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');

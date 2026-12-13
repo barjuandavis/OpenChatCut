@@ -64,9 +64,9 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 
 /** The kv store lives behind /api/project-store; reuse its helpers via the same modules. */
 async function kvSkills(): Promise<CustomSkillPayload[]> {
-  const { readStore } = await import('./project-store.ts');
-  const store = await readStore();
-  const raw = store.entries?.['skills:custom'];
+  const { getStoredEntry } = await import('./project-store.ts');
+  const entry = await getStoredEntry('skills:custom');
+  const raw = entry.found ? entry.value : undefined;
   if (!Array.isArray(raw)) return [];
   return raw.filter((item): item is CustomSkillPayload => {
     const s = item as Partial<CustomSkillPayload>;
@@ -80,9 +80,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Mirror every write into the kv library: replace by slug/id, else append. */
 async function kvUpsertBySlug(payload: Partial<CustomSkillPayload> & { slug: string }): Promise<void> {
-  const { readStore, setStoredEntry } = await import('./project-store.ts');
-  const store = await readStore();
-  const raw = store.entries?.['skills:custom'];
+  const { getStoredEntry, setStoredEntry } = await import('./project-store.ts');
+  const stored = await getStoredEntry('skills:custom');
+  const raw = stored.found ? stored.value : undefined;
   const list = Array.isArray(raw) ? raw.filter(isRecord) : [];
   const idx = list.findIndex((item) => item.slug === payload.slug || item.id === payload.slug);
   const next = [...list];
@@ -98,9 +98,9 @@ async function kvUpsertBySlug(payload: Partial<CustomSkillPayload> & { slug: str
 
 /** Remove the kv entry matching a slug or id. */
 async function kvDeleteBySlug(slug: string): Promise<void> {
-  const { readStore, setStoredEntry } = await import('./project-store.ts');
-  const store = await readStore();
-  const raw = store.entries?.['skills:custom'];
+  const { getStoredEntry, setStoredEntry } = await import('./project-store.ts');
+  const entry = await getStoredEntry('skills:custom');
+  const raw = entry.found ? entry.value : undefined;
   if (!Array.isArray(raw)) return;
   const next = raw.filter((item) => !(isRecord(item) && (item.slug === slug || item.id === slug)));
   if (next.length !== raw.length) await setStoredEntry('skills:custom', next);

@@ -353,7 +353,7 @@ function legacyDeletePending(record: PersistedServerExportJob): boolean {
 async function readRemoteRecoverySnapshot(): Promise<RemoteRecoverySnapshot> {
   if (!projectStoreRemoteAvailable()) return { active: new Map(), known: new Set(), reachable: false };
   try {
-    const response = await requestProjectStore({ operation: 'snapshot' });
+    const response = await requestProjectStore({ operation: 'snapshot', prefix: REMOTE_PREFIX });
     const snapshot = response as { version: 1; entries: Record<string, unknown> };
     const active = new Map<string, PersistedServerExportJob>();
     const known = new Set<string>();

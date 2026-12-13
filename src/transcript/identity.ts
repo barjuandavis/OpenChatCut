@@ -19,6 +19,7 @@ const stableHash = (value: string): string => {
 };
 
 const validId = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+const verifiedTranscriptArrays = new WeakSet<readonly TranscriptWord[]>();
 const wordSeed = (word: TranscriptWord, index: number): string =>
   `${index}\u0000${word.start}\u0000${word.end}\u0000${word.text}\u0000${word.speaker ?? ''}`;
 
@@ -49,22 +50,29 @@ export function copyTranscriptIdentity(carrier: TranscriptCarrier): Partial<Tran
 /** Deterministically enrich an old persisted carrier; existing valid identities are never rewritten. */
 export function backfillTranscriptIdentity<T extends TranscriptCarrier>(carrier: T, seed: string): T {
   if (!carrier.transcript?.length) return carrier;
+  if (validId(carrier.transcriptGenerationId) && verifiedTranscriptArrays.has(carrier.transcript)) {
+    return carrier;
+  }
   const transcriptGenerationId = validId(carrier.transcriptGenerationId)
     ? carrier.transcriptGenerationId
     : `tg4_${stableHash(seed)}`;
   const seen = new Set<string>();
   let changed = transcriptGenerationId !== carrier.transcriptGenerationId;
+  let wordsChanged = false;
   const transcript = carrier.transcript.map((word, index) => {
     let id = validId(word.id) && !seen.has(word.id) ? word.id : '';
     if (!id) {
       id = `tw4_${stableHash(`${transcriptGenerationId}\u0000${wordSeed(word, index)}`)}`;
       while (seen.has(id)) id = `${id}_${index.toString(36)}`;
       changed = true;
+      wordsChanged = true;
     }
     seen.add(id);
     return id === word.id ? word : { ...word, id };
   });
-  return changed ? { ...carrier, transcriptGenerationId, transcript } : carrier;
+  const finalTranscript = wordsChanged ? transcript : carrier.transcript;
+  verifiedTranscriptArrays.add(finalTranscript);
+  return changed ? { ...carrier, transcriptGenerationId, transcript: finalTranscript } : carrier;
 }
 
 /** New manual cues carry a non-reusable identity; text/timing edits must retain it. */

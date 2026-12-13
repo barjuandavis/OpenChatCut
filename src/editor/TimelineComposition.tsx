@@ -132,167 +132,202 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
     for (const def of Object.values(state.fxDefs)) if (!(def.id in ALL_FX)) registerCustomFx(def);
   }
   const poolAssets = state.assets ?? project?.assets ?? [];
-  /** Media length from the pool, so the audio layer can reject a transcript
-   *  window that starts past the end of the file. */
-  const sourceDurationOf = (item: TimelineItem): number | undefined => {
-    const assetId = timelineItemAssetId(item, poolAssets);
-    const asset = assetId ? poolAssets.find((candidate) => candidate.id === assetId) : undefined;
-    return typeof asset?.durationInFrames === 'number' && asset.durationInFrames > 0
-      ? asset.durationInFrames
-      : undefined;
-  };
-  const isHidden = (t: TimelineItem['track']) => state.tracks?.[t]?.hidden ?? false;
-  const isMuted = (t: TimelineItem['track']) => forceMuted || (state.tracks?.[t]?.muted ?? false);
-  const trackIds = timelineTrackIds(state);
-  const visualTracks = trackIds.filter((id) => trackKind(state, id) === 'video');
-  // hidden track = fully disabled (no picture, no sound)
-  const visual = state.items.filter((it) => isVisualItemKind(it.kind) && visualTracks.includes(it.track) && !isHidden(it.track));
-  // Paint visual bottom-to-top. Timeline rows are stored top-to-bottom.
-  const ordered = [...visual].sort((a, b) => a.track === b.track
-    ? a.startFrame - b.startFrame
-    : visualTracks.indexOf(b.track) - visualTracks.indexOf(a.track));
-  const audio = state.items.filter((it) => it.kind === 'audio' && it.src && !isHidden(it.track));
-  const captionEntries = captionTrackEntries(state);
-  const anchorRanges = state.items.filter((item) => state.tracks?.[item.track]?.role === 'anchor'
-    && !isHidden(item.track) && !isMuted(item.track) && !!item.src)
-    .map((item) => [item.startFrame, item.startFrame + item.durationInFrames] as const);
-  const duckGain = (track: TimelineItem['track'], frame: number): number => {
-    const config = state.tracks?.[track];
-    if (config?.role !== 'follower' || !anchorRanges.some(([from, to]) => frame >= from && frame < to)) return 1;
-    return 10 ** ((config.audioRouting?.duckDepthDb ?? -12) / 20);
-  };
-  const fit: AspectFit = state.fit ?? 'contain';
-  // Preview mounts each clip 1s in advance (freezes first frame + transparency): video elements seek/decode in advance, GL compiles in advance,
-  // Eliminate the "last frame stuck" caused by cold start of three media elements at the starting point of the cut point/transition window in the same frame.
-  // Headless export renders deterministically frame by frame, preheating will only slow down the export, set to 0.
-  // A 2s premount window multiplied the decoding cost of every 2K/4K clip; 1s still covers element warm-up.
   const environment = getRemotionEnvironment();
-  const premountFrames = environment.isRendering ? 0 : Math.round(state.fps * 1);
-  const videoAudioGroups = continuousVideoAudioGroups(ordered, state.transitions);
-  const groupedVideoIds = new Set(videoAudioGroups.flatMap((group) => group.map((item) => item.id)));
+  const isRendering = environment.isRendering;
+  const isPlayer = environment.isPlayer;
 
-  // In the Player, only the transition into the selected clip pays the dual
-  // decoder + WebGL cost. It uses the same GlTransition component as export.
-  // Other transitions keep the existing CSS approximation. Non-texturable
-  // sources and missing custom shaders are explicit fallback states.
-  const byId = new Map(state.items.map((it) => [it.id, it]));
-  const texturable = (it?: TimelineItem) => !!it && isRasterMediaKind(it.kind) && it.kind !== 'svg' && it.kind !== 'gif';
-  const enabledTransitions = (state.transitions ?? []).filter((t) => t.enabled !== false);
-  const visualTransitions = enabledTransitions.filter((t) => !isAudioTransition(t.type));
-  type PreviewEdge = { type: CssTransitionType; frames: number; dir: TransitionDirection; line?: boolean; isolated: boolean };
-  const entranceOf = new Map<string, PreviewEdge>();
-  const extendBefore = new Map<string, number>();
-  const extendAfter = new Map<string, number>();
-  interface GlWindow { key: string; type: GlslTransitionType | 'custom-shader'; direction: TransitionDirection; from: number; L: number; outgoing: TimelineItem; incoming: TimelineItem; trimOut: number; trimIn: number; customFrag?: string; customUniforms?: Record<string, number>; previewTargetId?: string }
-  const glWindows: GlWindow[] = [];
-  const staticPreviewStatuses: SelectedPreviewStatus[] = [];
-  const selectedEffectItem = environment.isPlayer
-    ? state.items.find((item) => item.id === selectedItemId)
-    : undefined;
-  const selectedEffectStaticStatus = selectedEffectItem
-    ? staticEffectPreviewStatus({
-        targetId: selectedEffectItem.id,
-        effects: selectedEffectItem.effects ?? [],
-        registeredEffects: ALL_FX,
-        texturable: texturable(selectedEffectItem),
-      })
-    : null;
-  if (selectedEffectStaticStatus) staticPreviewStatuses.push(selectedEffectStaticStatus);
-  for (const t of visualTransitions) {
-    const half = Math.floor(t.durationInFrames / 2);
-    const out = byId.get(t.outgoingItemId);
-    const inc = byId.get(t.incomingItemId);
-    extendBefore.set(t.incomingItemId, half);
-    extendAfter.set(t.outgoingItemId, t.durationInFrames - half);
-    const selected = environment.isPlayer && t.incomingItemId === selectedItemId;
-    const adapter = selectTransitionPreviewAdapter({
-      mode: environment.isPlayer ? 'player' : 'render',
-      selected,
-      type: t.type,
-      texturable: texturable(out) && texturable(inc),
-      hasShader: t.type !== 'custom-shader' || !!t.customFrag,
-    });
-    if (adapter.adapter === 'gl-transition') {
-      const from = inc!.startFrame - half; // R = incoming.from - floor(L/2)
-      const fallbackType = previewTransitionType(t.type);
+  const derived = useMemo(() => {
+    const assetDurationById = new Map<string, number>();
+    for (const asset of poolAssets) {
+      if (typeof asset.durationInFrames === 'number' && asset.durationInFrames > 0) {
+        assetDurationById.set(asset.id, asset.durationInFrames);
+      }
+    }
+    const sourceDurationOf = (item: TimelineItem): number | undefined => {
+      const assetId = timelineItemAssetId(item, poolAssets);
+      return assetId ? assetDurationById.get(assetId) : undefined;
+    };
+    const isHidden = (t: TimelineItem['track']) => state.tracks?.[t]?.hidden ?? false;
+    const isMuted = (t: TimelineItem['track']) => forceMuted || (state.tracks?.[t]?.muted ?? false);
+    const trackIds = timelineTrackIds(state);
+    const visualTracks = trackIds.filter((id) => trackKind(state, id) === 'video');
+    const visualTrackSet = new Set(visualTracks);
+    const visualTrackOrder = new Map(visualTracks.map((id, idx) => [id, idx]));
+    // hidden track = fully disabled (no picture, no sound)
+    const visual = state.items.filter((it) => isVisualItemKind(it.kind) && visualTrackSet.has(it.track) && !isHidden(it.track));
+    // Paint visual bottom-to-top. Timeline rows are stored top-to-bottom.
+    const ordered = [...visual].sort((a, b) => a.track === b.track
+      ? a.startFrame - b.startFrame
+      : (visualTrackOrder.get(b.track) ?? 0) - (visualTrackOrder.get(a.track) ?? 0));
+    const audio = state.items.filter((it) => it.kind === 'audio' && it.src && !isHidden(it.track));
+    const captionEntries = captionTrackEntries(state);
+    const anchorRanges = state.items.filter((item) => state.tracks?.[item.track]?.role === 'anchor'
+      && !isHidden(item.track) && !isMuted(item.track) && !!item.src)
+      .map((item) => [item.startFrame, item.startFrame + item.durationInFrames] as const);
+    const duckGain = (track: TimelineItem['track'], frame: number): number => {
+      const config = state.tracks?.[track];
+      if (config?.role !== 'follower' || !anchorRanges.some(([from, to]) => frame >= from && frame < to)) return 1;
+      return 10 ** ((config.audioRouting?.duckDepthDb ?? -12) / 20);
+    };
+    const fit: AspectFit = state.fit ?? 'contain';
+    const premountFrames = isRendering ? 0 : Math.round(state.fps * 1);
+    const videoAudioGroups = continuousVideoAudioGroups(ordered, state.transitions);
+    const groupedVideoIds = new Set(videoAudioGroups.flatMap((group) => group.map((item) => item.id)));
+
+    const byId = new Map(state.items.map((it) => [it.id, it]));
+    const texturable = (it?: TimelineItem) => !!it && isRasterMediaKind(it.kind) && it.kind !== 'svg' && it.kind !== 'gif';
+    const enabledTransitions = (state.transitions ?? []).filter((t) => t.enabled !== false);
+    const visualTransitions = enabledTransitions.filter((t) => !isAudioTransition(t.type));
+    type PreviewEdge = { type: CssTransitionType; frames: number; dir: TransitionDirection; line?: boolean; isolated: boolean };
+    const entranceOf = new Map<string, PreviewEdge>();
+    const extendBefore = new Map<string, number>();
+    const extendAfter = new Map<string, number>();
+    interface GlWindow { key: string; type: GlslTransitionType | 'custom-shader'; direction: TransitionDirection; from: number; L: number; outgoing: TimelineItem; incoming: TimelineItem; trimOut: number; trimIn: number; customFrag?: string; customUniforms?: Record<string, number>; previewTargetId?: string }
+    const glWindows: GlWindow[] = [];
+    const staticPreviewStatuses: SelectedPreviewStatus[] = [];
+    const selectedEffectItem = isPlayer && selectedItemId ? byId.get(selectedItemId) : undefined;
+    const selectedEffectStaticStatus = selectedEffectItem
+      ? staticEffectPreviewStatus({
+          targetId: selectedEffectItem.id,
+          effects: selectedEffectItem.effects ?? [],
+          registeredEffects: ALL_FX,
+          texturable: texturable(selectedEffectItem),
+        })
+      : null;
+    if (selectedEffectStaticStatus) staticPreviewStatuses.push(selectedEffectStaticStatus);
+    for (const t of visualTransitions) {
+      const half = Math.floor(t.durationInFrames / 2);
+      const out = byId.get(t.outgoingItemId);
+      const inc = byId.get(t.incomingItemId);
+      extendBefore.set(t.incomingItemId, half);
+      extendAfter.set(t.outgoingItemId, t.durationInFrames - half);
+      const selected = isPlayer && t.incomingItemId === selectedItemId;
+      const adapter = selectTransitionPreviewAdapter({
+        mode: isPlayer ? 'player' : 'render',
+        selected,
+        type: t.type,
+        texturable: texturable(out) && texturable(inc),
+        hasShader: t.type !== 'custom-shader' || !!t.customFrag,
+      });
+      if (adapter.adapter === 'gl-transition') {
+        const from = inc!.startFrame - half; // R = incoming.from - floor(L/2)
+        const fallbackType = previewTransitionType(t.type);
+        entranceOf.set(t.incomingItemId, {
+          type: fallbackType,
+          frames: t.durationInFrames,
+          dir: t.direction ?? 'left',
+          line: t.type === 'clean-line-wipe',
+          isolated: false,
+        });
+        glWindows.push({
+          key: t.id,
+          type: t.type as GlslTransitionType | 'custom-shader',
+          direction: t.direction ?? 'left',
+          from,
+          L: t.durationInFrames,
+          outgoing: out!,
+          incoming: inc!,
+          trimOut: sourceFrameAt(out!, from - out!.startFrame),
+          trimIn: sourceFrameAt(inc!, from - inc!.startFrame),
+          previewTargetId: selected ? t.id : undefined,
+          ...(t.type === 'custom-shader' ? { customFrag: t.customFrag, customUniforms: t.customUniforms } : {}),
+        });
+        continue;
+      }
+      const cssType = isPlayer
+        ? previewTransitionType(t.type)
+        : CSS_TRANSITION_TYPES.has(t.type) ? t.type as CssTransitionType : 'cross-dissolve';
       entranceOf.set(t.incomingItemId, {
-        type: fallbackType,
+        type: cssType,
         frames: t.durationInFrames,
         dir: t.direction ?? 'left',
         line: t.type === 'clean-line-wipe',
         isolated: false,
       });
-      glWindows.push({
-        key: t.id,
-        type: t.type as GlslTransitionType | 'custom-shader',
-        direction: t.direction ?? 'left',
-        from,
-        L: t.durationInFrames,
-        outgoing: out!,
-        incoming: inc!,
-        trimOut: sourceFrameAt(out!, from - out!.startFrame),
-        trimIn: sourceFrameAt(inc!, from - inc!.startFrame),
-        previewTargetId: selected ? t.id : undefined,
-        // custom-shader carries its GLSL + uniforms from the item to GlTransition
-        ...(t.type === 'custom-shader' ? { customFrag: t.customFrag, customUniforms: t.customUniforms } : {}),
-      });
-      continue;
-    }
-    const cssType = environment.isPlayer
-      ? previewTransitionType(t.type)
-      : CSS_TRANSITION_TYPES.has(t.type) ? t.type as CssTransitionType : 'cross-dissolve';
-    entranceOf.set(t.incomingItemId, {
-      type: cssType,
-      frames: t.durationInFrames,
-      dir: t.direction ?? 'left',
-      line: t.type === 'clean-line-wipe',
-      isolated: false,
-    });
-    if (selected) {
-      const status = staticPreviewFallbackStatus({
-        kind: 'transition',
-        targetId: t.id,
-        adapter: adapter.adapter,
-        fallbackReason: adapter.fallbackReason,
-      });
-      if (status) staticPreviewStatuses.push(status);
-    }
-  }
-  const glVisibilityWindows = glWindows.map((window) => ({
-    key: window.key,
-    from: window.from,
-    durationInFrames: window.L,
-    itemIds: [window.outgoing.id, window.incoming.id],
-  }));
-
-  // Consecutive same-source video clips share ONE decoding video element per
-  // group (audio already shares via ContinuousVideoAudio). Any per-clip
-  // rendering concern (GL effects, background fill, transitions, denoise)
-  // keeps the clip on its own element.
-  const sharedVisualGroups = videoAudioGroups.flatMap((group) => {
-    // Split each audio-continuous group into shareable runs: a clip with GL
-    // effects/transitions/animations keeps its own element and breaks the run.
-    const runs: TimelineItem[][] = [];
-    for (const item of group) {
-      const shareable = shareableVisualItem({
-        item,
-        hasGlEffect: !!firstGlEffect(item),
-        hasBackgroundFill: isBackgroundFillActive(state, item),
-        hasExtendBefore: !!extendBefore.get(item.id),
-        hasExtendAfter: !!extendAfter.get(item.id),
-        hasEntrance: !!entranceOf.get(item.id),
-      });
-      if (shareable) {
-        const run = runs.at(-1);
-        if (run) run.push(item);
-        else runs.push([item]);
-      } else {
-        runs.push([]);
+      if (selected) {
+        const status = staticPreviewFallbackStatus({
+          kind: 'transition',
+          targetId: t.id,
+          adapter: adapter.adapter,
+          fallbackReason: adapter.fallbackReason,
+        });
+        if (status) staticPreviewStatuses.push(status);
       }
     }
-    return runs.filter((run) => run.length > 1);
-  });
-  const sharedVisualIds = new Set(sharedVisualGroups.flatMap((group) => group.map((item) => item.id)));
+    const glVisibilityWindows = glWindows.map((window) => ({
+      key: window.key,
+      from: window.from,
+      durationInFrames: window.L,
+      itemIds: [window.outgoing.id, window.incoming.id],
+    }));
+
+    const sharedVisualGroups = videoAudioGroups.flatMap((group) => {
+      const runs: TimelineItem[][] = [];
+      for (const item of group) {
+        const shareable = shareableVisualItem({
+          item,
+          hasGlEffect: !!firstGlEffect(item),
+          hasBackgroundFill: isBackgroundFillActive(state, item),
+          hasExtendBefore: !!extendBefore.get(item.id),
+          hasExtendAfter: !!extendAfter.get(item.id),
+          hasEntrance: !!entranceOf.get(item.id),
+        });
+        if (shareable) {
+          const run = runs.at(-1);
+          if (run) run.push(item);
+          else runs.push([item]);
+        } else {
+          runs.push([]);
+        }
+      }
+      return runs.filter((run) => run.length > 1);
+    });
+    const sharedVisualIds = new Set(sharedVisualGroups.flatMap((group) => group.map((item) => item.id)));
+
+    return {
+      sourceDurationOf,
+      isMuted,
+      ordered,
+      audio,
+      captionEntries,
+      duckGain,
+      fit,
+      premountFrames,
+      videoAudioGroups,
+      groupedVideoIds,
+      entranceOf,
+      extendBefore,
+      extendAfter,
+      glWindows,
+      glVisibilityWindows,
+      staticPreviewStatuses,
+      selectedEffectStaticStatus,
+      sharedVisualGroups,
+      sharedVisualIds,
+    };
+  }, [state, poolAssets, forceMuted, isRendering, isPlayer, selectedItemId]);
+
+  const {
+    sourceDurationOf,
+    isMuted,
+    ordered,
+    audio,
+    captionEntries,
+    duckGain,
+    fit,
+    premountFrames,
+    videoAudioGroups,
+    groupedVideoIds,
+    entranceOf,
+    extendBefore,
+    extendAfter,
+    glWindows,
+    glVisibilityWindows,
+    staticPreviewStatuses,
+    selectedEffectStaticStatus,
+    sharedVisualGroups,
+    sharedVisualIds,
+  } = derived;
 
   return (
     <AbsoluteFill style={{ background: transparent ? undefined : GRID }}>
