@@ -24,7 +24,7 @@ export interface ProjectStoreHttpOperations {
   getEntry(key: string): Promise<ProjectStoreResponse>;
   mergeEntries(entries: Record<string, unknown>): Promise<{ entries: Record<string, unknown> }>;
   purgeProject(projectId: string): Promise<void>;
-  readSnapshot(): Promise<ProjectStoreResponse>;
+  readSnapshot(prefix?: string): Promise<ProjectStoreResponse>;
   setEntry(key: string, value: unknown): Promise<void>;
   rotateAgentSession(projectId: string): Promise<ProjectStoreMutationResponse>;
   updateAgentRunLease(
@@ -81,8 +81,14 @@ async function handleGet(
   operations: ProjectStoreHttpOperations,
 ): Promise<boolean> {
   if (req.method !== 'GET') return false;
-  if (req.url === '/' || req.url === '') {
-    sendProjectStoreJson(res, 200, await operations.readSnapshot());
+  if (req.url === '/' || req.url === '' || req.url?.startsWith('/?prefix=')) {
+    const prefix = req.url?.startsWith('/?prefix=')
+      ? new URL(req.url, 'http://localhost').searchParams.get('prefix') ?? undefined
+      : undefined;
+    if (prefix !== undefined && !/^[a-zA-Z0-9:_-]{1,80}$/.test(prefix)) {
+      throw new Error('invalid snapshot prefix');
+    }
+    sendProjectStoreJson(res, 200, await operations.readSnapshot(prefix));
     return true;
   }
   if (!req.url?.startsWith('/entry?')) return false;

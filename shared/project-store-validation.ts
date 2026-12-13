@@ -333,7 +333,11 @@ function isExportRecoveryLeaseRequest(value: Record<string, unknown>): boolean {
 
 export function isProjectStoreRequest(value: unknown): value is ProjectStoreRequest {
   if (!isProjectStoreRecord(value) || typeof value.operation !== 'string') return false;
-  if (value.operation === 'snapshot') return Object.keys(value).length === 1;
+  if (value.operation === 'snapshot') {
+    const keys = Object.keys(value);
+    if (keys.length === 1) return true;
+    return keys.length === 2 && typeof value.prefix === 'string' && /^[a-zA-Z0-9:_-]{1,80}$/.test(value.prefix);
+  }
   if (value.operation === 'entry') {
     return Object.keys(value).length === 2 && isProjectStoreKey(value.key);
   }

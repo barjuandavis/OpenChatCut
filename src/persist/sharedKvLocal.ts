@@ -1,4 +1,5 @@
 import type { ProjectStoreMutationResponse, ProjectStoreRequest } from '../../shared/project-store-transport';
+import { compactStoredKvValue, hydrateStoredKvValue } from '../../shared/project-storage-codec';
 
 type AgentRuntimeWriteRequest = Extract<ProjectStoreRequest, { operation: 'agent-runtime-write' }>;
 type AgentRunLeaseRequest = Extract<ProjectStoreRequest, { operation: 'agent-run-lease' }>;
@@ -55,7 +56,9 @@ export async function localGet<T>(key: string): Promise<T | undefined> {
   const db = await openDb();
   return new Promise<T | undefined>((resolve, reject) => {
     const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(key);
-    request.onsuccess = () => resolve(request.result as T | undefined);
+    request.onsuccess = () => resolve(
+      request.result === undefined ? undefined : hydrateStoredKvValue(key, request.result) as T,
+    );
     request.onerror = () => reject(request.error);
   });
 }
@@ -70,7 +73,7 @@ export async function localSet(key: string, value: unknown): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction(STORE, 'readwrite');
-    transaction.objectStore(STORE).put(value, key);
+    transaction.objectStore(STORE).put(compactStoredKvValue(key, value), key);
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
   });

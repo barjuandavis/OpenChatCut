@@ -26,8 +26,11 @@ import {
   initializeSqliteProjectStore,
   sqliteDeleteEntry,
   sqliteDeleteProjectEntries,
+  sqliteHasEntry,
   sqliteReadAll,
+  sqliteReadByPrefix,
   sqliteReadEntry,
+  sqliteReadKeys,
   sqliteImmediateTransaction,
   sqliteWriteAll,
   sqliteWriteEntry,
@@ -73,11 +76,24 @@ async function readDeletedProjects(): Promise<Record<string, number>> {
 }
 
 
-export async function readStore(): Promise<StoreFile> {
+export async function listStoredKeys(): Promise<string[]> {
   return serializeProjectStore(async () => {
     await initializeSqliteProjectStore();
     const deletedIds = new Set(Object.keys(await readDeletedProjects()));
-    const entries = withoutDeletedProjects(await sqliteReadAll(), deletedIds);
+    const keys = await sqliteReadKeys();
+    return keys.filter((key) => {
+      const projectId = projectIdFromProjectStoreKey(key);
+      return !projectId || !deletedIds.has(projectId);
+    });
+  });
+}
+
+export async function readStore(prefix?: string): Promise<StoreFile> {
+  return serializeProjectStore(async () => {
+    await initializeSqliteProjectStore();
+    const deletedIds = new Set(Object.keys(await readDeletedProjects()));
+    const raw = prefix ? await sqliteReadByPrefix(prefix) : await sqliteReadAll();
+    const entries = withoutDeletedProjects(raw, deletedIds);
     if (!isProjectStoreEntries(entries)) throw new Error('invalid project store entries');
     return { version: 1, entries };
   });
@@ -125,7 +141,7 @@ export async function setStoredEntry(key: string, value: unknown): Promise<void>
       const existing: unknown[] = [];
       for (const item of merged) {
         if (!isProjectStoreRecord(item) || typeof item.id !== 'string') continue;
-        const present = (await sqliteReadEntry(`project:${item.id}`)).found;
+        const present = await sqliteHasEntry(`project:${item.id}`);
         if (present) existing.push(item);
       }
       await writeStoredEntry(key, existing);
@@ -184,7 +200,14 @@ export async function getStoredEntry(key: string): Promise<StoredEntryValue> {
   await initializeSqliteProjectStore();
   const projectId = projectIdFromProjectStoreKey(key);
   if (projectId && Object.hasOwn(await readDeletedProjects(), projectId)) return { found: false };
-  return sqliteReadEntry(key);
+  const entry = await sqliteReadEntry(key);
+  if (key === 'projects' && entry.found) {
+    const deletedIds = new Set(Object.keys(await readDeletedProjects()));
+    if (deletedIds.size > 0) {
+      return { found: true, value: withoutDeletedProjects({ projects: entry.value }, deletedIds).projects };
+    }
+  }
+  return entry;
 }
 
 

@@ -1,4 +1,5 @@
 import { CURRENT_PROJECT_VERSION } from '../../../shared/project-version.js';
+import { hydrateProjectDocFromStorage } from '../../../shared/project-storage-codec.js';
 import type { ProjectDoc } from '../../editor/types.js';
 import { fitTimelineItems } from '../../editor/clipFit.js';
 import { sequenceGraphError } from '../../editor/sequenceGraph.js';
@@ -40,7 +41,8 @@ function collapseDevelopmentVersion(value: unknown, version: number): unknown {
   return { ...compatible, version: CURRENT_PROJECT_VERSION };
 }
 
-function finalize(value: unknown): ProjectDoc | null {
+function finalize(rawValue: unknown): ProjectDoc | null {
+  const value = hydrateProjectDocFromStorage(rawValue);
   if (!isProjectShape(value) || value.version !== CURRENT_PROJECT_VERSION) return null;
   const mediaFolders = normalizeFolders(value.mediaFolders);
   const folderIds = new Set(mediaFolders.map((folder) => folder.id));

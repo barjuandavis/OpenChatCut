@@ -56,7 +56,7 @@ export function storedExternalSession(
     appliedOperationCount,
     agentRunId: agentRunId ?? session.proposal?.agentRunId,
     draftCheckpoint: drafting ? checkpointExternalEditSession(session) : undefined,
-    proposal: drafting ? null : session.proposal,
+    proposal: status === 'awaiting_review' ? session.proposal : null,
   };
 }
 
