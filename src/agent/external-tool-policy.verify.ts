@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { isExternalServerDirectCall } from './external-tool-policy.ts';
+import { isExternalDraftTool, isExternalServerDirectCall } from './external-tool-policy.ts';
 
+assert.equal(isExternalDraftTool('apply_layout'), true);
+assert.equal(isExternalServerDirectCall('apply_layout', {}), true);
 assert.equal(isExternalServerDirectCall('edit_captions', { action: 'display_text' }), true);
 assert.equal(isExternalServerDirectCall('edit_captions', { action: 'language_mode', mode: 'original' }), true);
 assert.equal(isExternalServerDirectCall('edit_captions', { action: 'language_mode', mode: 'translation' }), true);

@@ -43,6 +43,20 @@ argument.
 - Keep generation and other immediate side effects outside a proposal unless
   the exposed tool explicitly supports the draft session.
 
+## Split-screen layouts and per-clip crops
+
+- Use `apply_layout` (`2up-vertical`, `2up-horizontal`, `3up-horizontal`,
+  `grid-4`, `pip`, `full`) in both browser and offline/draft MCP sessions to
+  arrange overlapping visual clips into named slots in one undoable step.
+- Every clip has its own independent `edit_item` `transform` (`crop` /
+  `flexCrop`, `scale`, `scaleX`, `scaleY`, `x`, `y`, `rotation`, `opacity`,
+  `borderRadius`), even when two clips reference the same source asset (for
+  example, stacking a facecam crop and a gameplay crop from one recording).
+- `transform.crop` insets (`left`, `right`, `top`, `bottom`) are in
+  **canvas/composition pixels**, not raw source pixels. On timelines using
+  `fit: "cover"` (or scaled clips), crop slices the fitted canvas layer—so
+  verify framing with `view_timeline_frames` after layout or crop changes.
+
 ## Review and finish
 
 1. Call `review_edit_session` after all draft edits are ready.

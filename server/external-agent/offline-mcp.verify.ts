@@ -101,6 +101,7 @@ try {
   const initialTools = new Set((await client.listTools()).tools.map((tool) => tool.name));
   assert.equal(initialTools.has('target_project'), true);
   assert.equal(initialTools.has('set_aspect_ratio'), true);
+  assert.equal(initialTools.has('apply_layout'), true);
   assert.equal(initialTools.has('submit_render_job'), false);
 
   const target = await client.callTool({ name: 'target_project', arguments: { projectId } });
@@ -176,6 +177,45 @@ try {
   assert.equal(resultField(takeoverReview, 'outcome'), 'stale');
   assert.deepEqual((await getStoredEntry(`project:${projectId}`)).value, concurrent);
   await unregisterEditor(projectId, 'browser-owner');
+
+  // apply_layout must execute in offline MCP drafts and persist per-clip transforms/crops.
+  const layoutDoc = projectDoc(1080, 1920, 'cover');
+  layoutDoc.timelines[0].trackOrder = ['track-v2', 'track-v1'];
+  layoutDoc.timelines[0].tracks = { 'track-v1': { kind: 'video' }, 'track-v2': { kind: 'video' } };
+  layoutDoc.timelines[0].items = [
+    { id: 'clip-top', kind: 'video', name: 'Top', track: 'track-v2', startFrame: 0, durationInFrames: 90, src: '/media/uploads/demo.mp4' },
+    { id: 'clip-bottom', kind: 'video', name: 'Bottom', track: 'track-v1', startFrame: 0, durationInFrames: 90, src: '/media/uploads/demo.mp4' },
+  ];
+  await setStoredEntry(`project:${projectId}`, layoutDoc);
+  const layoutClient = await connect('offline-layout');
+  await layoutClient.callTool({ name: 'target_project', arguments: { projectId } });
+  const layoutSessionId = sessionId(await layoutClient.callTool({
+    name: 'begin_edit_session',
+    arguments: { approvalMode: 'auto' },
+  }));
+  const layoutResult = await layoutClient.callTool({
+    name: 'apply_layout',
+    arguments: {
+      editSessionId: layoutSessionId,
+      layout: '2up-vertical',
+      assignments: [
+        { slot: 'top', itemId: 'clip-top' },
+        { slot: 'bottom', itemId: 'clip-bottom' },
+      ],
+    },
+  });
+  assert.notEqual(layoutResult.isError, true);
+  assert.equal(resultField(layoutResult, 'layout'), '2up-vertical');
+  const layoutReview = await layoutClient.callTool({
+    name: 'review_edit_session',
+    arguments: { editSessionId: layoutSessionId, summary: '2up vertical split' },
+  });
+  assert.equal(resultField(layoutReview, 'status'), 'applied');
+  const savedLayoutDoc = (await getStoredEntry(`project:${projectId}`)).value as ProjectDoc;
+  const savedTop = savedLayoutDoc.timelines[0].items.find((item) => item.id === 'clip-top');
+  const savedBottom = savedLayoutDoc.timelines[0].items.find((item) => item.id === 'clip-bottom');
+  assert.ok(savedTop?.transform?.crop && savedBottom?.transform?.crop, 'both clips receive independent layout crops');
+  assert.notEqual(savedTop.transform.y, savedBottom.transform.y, 'top and bottom slots have distinct vertical positions');
 } finally {
   await resetMcpSessionsForTest();
   await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
