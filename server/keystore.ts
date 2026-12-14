@@ -253,15 +253,22 @@ export async function setKeys(patch: Record<string, unknown>): Promise<void> {
       clean.get("LLM_BASE_URL") ? AI_SDK_BASE_URL_FORMAT : "",
     );
   }
-  const existing = await readFile(ENV_PATH, "utf8").catch(
-    (err: NodeJS.ErrnoException) => {
-      if (err.code === "ENOENT") return "";
+  let existing = "";
+  let fileExists = true;
+  try {
+    existing = await readFile(ENV_PATH, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      fileExists = false;
+    } else {
       throw err;
-    },
-  );
+    }
+  }
   const isolated = isIsolatedDevProfile(ACTIVE_PROFILE);
   const merged = mergeEnvText(existing, clean, isolated);
-  await atomicWriteFile(ENV_PATH, merged, { mode: 0o600 });
+  if (fileExists ? merged !== existing : merged.trim().length > 0) {
+    await atomicWriteFile(ENV_PATH, merged, { mode: 0o600 });
+  }
   for (const [name, v] of clean) {
     if (v) {
       store.set(name, v);
