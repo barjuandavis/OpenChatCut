@@ -3309,6 +3309,74 @@
       }
     },
     {
+      "name": "get_audio_waveform",
+      "description": "Read-only waveform peak envelope extraction for an audio or video clip (or media library asset). Wraps the cached server FFmpeg peak extractor and returns downsampled normalized peak amplitudes (0..1) over the requested source window.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Timeline audio or video clip id (prefix ok). Defaults window to the clip trimmed source range."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Media library asset id (prefix ok), if inspecting an unplaced asset."
+          },
+          "src": {
+            "type": "string",
+            "description": "Direct /media/uploads/<name> source path."
+          },
+          "startSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window start in seconds (defaults to clip sourceStart or 0)."
+          },
+          "endSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window end in seconds (defaults to clip source end or full duration)."
+          },
+          "maxBins": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 2000,
+            "description": "Maximum peak bins to return (default 200; max-pooled to preserve transients)."
+          }
+        }
+      }
+    },
+    {
+      "name": "measure_loudness",
+      "description": "Read-only broadcast loudness measurement (ITU-R BS.1770 / EBU R128 via FFmpeg ebur128) for audio and video clips or library assets. Returns integrated LUFS, LRA (LU), true peak (dBTP), and max momentary/short-term LUFS without mutating the timeline. Omit itemId/assetId/src to measure all audio and video clips on the active timeline.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Measure only this audio or video clip (prefix id ok). Omit to measure all audio and video clips."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Measure a specific media library asset (prefix id ok)."
+          },
+          "src": {
+            "type": "string",
+            "description": "Measure a direct /media/uploads/<name> source path."
+          },
+          "startSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window start in seconds (defaults to clip trimmed start or 0)."
+          },
+          "durationSec": {
+            "type": "number",
+            "minimum": 0.05,
+            "description": "Optional source window duration in seconds (defaults to clip trimmed duration or full file)."
+          }
+        }
+      }
+    },
+    {
       "name": "isolate_voice",
       "description": "AI Voice Isolation: reduce background noise on a video/audio clip so speech is clearer. action=apply (default) creates an immutable full-wet ffmpeg isolation artifact and attaches it as denoisedSrc; strength controls non-destructive dry/wet playback while the master src stays unchanged. action=attach points the clip at an existing audio asset after validating denoisedAssetId and sourceAssetId. action=clear removes isolation and restores original audio. strength 0..100 (default 70). Requires /media/uploads source (upload/finalize first).",
       "input_schema": {
@@ -4984,7 +5052,46 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "true = report the would-be cuts without editing."
+            "description": "true = report the would-be cuts without editing (works read-only without enabling VAD silence removal)."
+          }
+        }
+      }
+    },
+    {
+      "name": "detect_silence",
+      "description": "Read-only silence detection for audio and video clips (or media library assets). Analyzes the cached waveform peak envelope relative to the clip speech level and returns silent intervals (startSec, endSec, durationSec) without mutating the timeline or requiring the UI VAD silence-removal toggle. Available in both browser and offline MCP. Omit itemId/assetId/src to inspect every audio/video clip on the active timeline.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Only this audio/video clip (prefix id ok). Omit to inspect all audio/video clips."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Inspect a specific media library asset (prefix id ok)."
+          },
+          "src": {
+            "type": "string",
+            "description": "Inspect a direct /media/uploads/<name> source path."
+          },
+          "thresholdDb": {
+            "type": "number",
+            "minimum": -60,
+            "maximum": -6,
+            "description": "Silence gate relative to the clip speech level in dB (default -26)."
+          },
+          "minSilenceMs": {
+            "type": "number",
+            "minimum": 200,
+            "maximum": 10000,
+            "description": "Minimum silent interval duration in ms (default 600ms)."
+          },
+          "padMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Padding kept on each side of silence in ms (default 150ms)."
           }
         }
       }
@@ -6051,6 +6158,74 @@
       }
     },
     {
+      "name": "get_audio_waveform",
+      "description": "Read-only waveform peak envelope extraction for an audio or video clip (or media library asset). Wraps the cached server FFmpeg peak extractor and returns downsampled normalized peak amplitudes (0..1) over the requested source window.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Timeline audio or video clip id (prefix ok). Defaults window to the clip trimmed source range."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Media library asset id (prefix ok), if inspecting an unplaced asset."
+          },
+          "src": {
+            "type": "string",
+            "description": "Direct /media/uploads/<name> source path."
+          },
+          "startSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window start in seconds (defaults to clip sourceStart or 0)."
+          },
+          "endSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window end in seconds (defaults to clip source end or full duration)."
+          },
+          "maxBins": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 2000,
+            "description": "Maximum peak bins to return (default 200; max-pooled to preserve transients)."
+          }
+        }
+      }
+    },
+    {
+      "name": "measure_loudness",
+      "description": "Read-only broadcast loudness measurement (ITU-R BS.1770 / EBU R128 via FFmpeg ebur128) for audio and video clips or library assets. Returns integrated LUFS, LRA (LU), true peak (dBTP), and max momentary/short-term LUFS without mutating the timeline. Omit itemId/assetId/src to measure all audio and video clips on the active timeline.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Measure only this audio or video clip (prefix id ok). Omit to measure all audio and video clips."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Measure a specific media library asset (prefix id ok)."
+          },
+          "src": {
+            "type": "string",
+            "description": "Measure a direct /media/uploads/<name> source path."
+          },
+          "startSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window start in seconds (defaults to clip trimmed start or 0)."
+          },
+          "durationSec": {
+            "type": "number",
+            "minimum": 0.05,
+            "description": "Optional source window duration in seconds (defaults to clip trimmed duration or full file)."
+          }
+        }
+      }
+    },
+    {
       "name": "search_fonts",
       "description": "Search the font catalog the local/headless renderer can load (Google Fonts bundled in-app + locally bundled Chinese foundry faces, source:\"bundled\"). Use when export reports unsupported fonts or when picking fontFamily for motion-graphic items / captions. Returns canonical family names to use verbatim. Substring-matches family AND native-name aliases (case/punctuation-insensitive) — e.g. \"inter\", \"playfair\", \"noto sc\", \"思源黑体\", \"得意黑\", \"抖音美好体\". loadable=false means catalogued only; prefer a loadable alternative or confirmFontFallback on export.",
       "input_schema": {
@@ -6158,6 +6333,45 @@
         "required": [
           "name"
         ]
+      }
+    },
+    {
+      "name": "detect_silence",
+      "description": "Read-only silence detection for audio and video clips (or media library assets). Analyzes the cached waveform peak envelope relative to the clip speech level and returns silent intervals (startSec, endSec, durationSec) without mutating the timeline or requiring the UI VAD silence-removal toggle. Available in both browser and offline MCP. Omit itemId/assetId/src to inspect every audio/video clip on the active timeline.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Only this audio/video clip (prefix id ok). Omit to inspect all audio/video clips."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Inspect a specific media library asset (prefix id ok)."
+          },
+          "src": {
+            "type": "string",
+            "description": "Inspect a direct /media/uploads/<name> source path."
+          },
+          "thresholdDb": {
+            "type": "number",
+            "minimum": -60,
+            "maximum": -6,
+            "description": "Silence gate relative to the clip speech level in dB (default -26)."
+          },
+          "minSilenceMs": {
+            "type": "number",
+            "minimum": 200,
+            "maximum": 10000,
+            "description": "Minimum silent interval duration in ms (default 600ms)."
+          },
+          "padMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Padding kept on each side of silence in ms (default 150ms)."
+          }
+        }
       }
     },
     {

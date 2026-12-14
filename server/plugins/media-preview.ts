@@ -323,6 +323,39 @@ async function handleMediaPoster(req: IncomingMessage, res: ServerResponse, logE
   }
 }
 
+async function handleLoudness(req: IncomingMessage, res: ServerResponse, logError: (message: string) => void) {
+  try {
+    const hit = await resolveReq(req, res);
+    if (!hit) return;
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const rawStart = url.searchParams.get('startSec');
+    const rawDuration = url.searchParams.get('durationSec');
+    const startSec = rawStart !== null && rawStart !== '' ? Number(rawStart) : undefined;
+    const durationSec = rawDuration !== null && rawDuration !== '' ? Number(rawDuration) : undefined;
+    if (startSec !== undefined && (!Number.isFinite(startSec) || startSec < 0)) {
+      sendJson(res, 400, { error: 'startSec must be a non-negative number' });
+      return;
+    }
+    if (durationSec !== undefined && (!Number.isFinite(durationSec) || durationSec <= 0)) {
+      sendJson(res, 400, { error: 'durationSec must be a positive number' });
+      return;
+    }
+    const { measureLoudnessFile } = await import('../audio-analysis.ts');
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    res.once('close', onClose);
+    try {
+      const result = await measureLoudnessFile(hit.file, { startSec, durationSec }, controller.signal);
+      if (res.destroyed) return;
+      sendJson(res, 200, result);
+    } finally {
+      res.removeListener('close', onClose);
+    }
+  } catch (error) {
+    handleDerivativeError(res, logError, 'loudness', error);
+  }
+}
+
 export function mediaPreviewPlugin(): Plugin {
   return {
     name: 'openchatcut-media-preview',
@@ -339,6 +372,9 @@ export function mediaPreviewPlugin(): Plugin {
       server.httpServer?.once('close', () => clearInterval(cleanupTimer));
       server.middlewares.use('/api/waveform', (req, res) => {
         if (requireEditorRead(req, res)) void handleWaveform(req, res, logError);
+      });
+      server.middlewares.use('/api/loudness', (req, res) => {
+        if (requireEditorRead(req, res)) void handleLoudness(req, res, logError);
       });
       server.middlewares.use('/api/filmstrip', (req, res) => {
         if (requireEditorRead(req, res)) void handleFilmstrip(req, res, logError);

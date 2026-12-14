@@ -76,12 +76,13 @@ const ROUTING_GROUPS: readonly RoutingGroup[] = [
   },
   {
     requestKeywords: ['silence', 'pause', 'filler word', '静音', '停顿', '填充词', '赘词'],
-    tools: ['read_transcript', 'find_transcript', 'clean_script', 'edit_gap', 'delete_text', 'remove_silence'],
+    tools: ['read_transcript', 'find_transcript', 'clean_script', 'edit_gap', 'delete_text', 'remove_silence', 'detect_silence'],
   },
   {
-    requestKeywords: ['audio', 'music', 'sound', 'loudness', 'bgm', '音频', '声音', '音乐', '音效', '响度', '背景音乐'],
+    requestKeywords: ['audio', 'music', 'sound', 'loudness', 'waveform', 'lufs', 'bgm', '音频', '声音', '音乐', '音效', '响度', '背景音乐'],
     tools: [
-      'list_audio', 'add_audio', 'normalize_loudness', 'isolate_voice', 'detect_beats',
+      'list_audio', 'add_audio', 'normalize_loudness', 'measure_loudness', 'get_audio_waveform', 'detect_silence',
+      'isolate_voice', 'detect_beats',
       'analyze_music', 'inspect_music', 'music_edit_plan', 'sync_cuts_to_music',
       'music_image_plan', 'sync_images_to_music',
     ],

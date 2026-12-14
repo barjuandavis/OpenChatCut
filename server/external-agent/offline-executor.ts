@@ -129,5 +129,22 @@ export async function executeOfflineTool(
   if (name === 'read_transcript') return execReadTranscript(args, ctx);
   if (name === 'find_transcript') return execFindTranscript(args, ctx);
   if (name === 'import_timeline') return execTimelineImportTool(name, args, ctx);
+  if (name === 'get_audio_waveform' || name === 'measure_loudness') {
+    const [{ execLoudnessToolWithDeps }, { loadWaveformPeaksForSrc, measureLoudnessForSrc }] = await Promise.all([
+      import('../../src/agent/tools/loudness-tools.js'),
+      import('../audio-analysis.js'),
+    ]);
+    return execLoudnessToolWithDeps(name, args, ctx, {
+      loadWaveform: loadWaveformPeaksForSrc,
+      measureLoudness: measureLoudnessForSrc,
+    });
+  }
+  if (name === 'detect_silence') {
+    const [{ execSilenceToolWithDeps }, { loadWaveformPeaksForSrc }] = await Promise.all([
+      import('../../src/agent/tools/silence-tools.js'),
+      import('../audio-analysis.js'),
+    ]);
+    return execSilenceToolWithDeps(name, args, ctx, { loadWaveform: loadWaveformPeaksForSrc });
+  }
   return { error: `offline tool ${name} is not implemented` };
 }
