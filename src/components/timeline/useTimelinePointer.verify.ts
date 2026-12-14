@@ -3,6 +3,7 @@ import type { EditorCommands } from '../../editor/store';
 import type { TimelineState } from '../../editor/types';
 import type { Drag } from './timelineUtil';
 import { commitTimelineDragGesture } from './useTimelinePointer';
+import { computeMagnetisedTrimPreview, leftTrimFloor, magnetisedTrimSnapExcludeIds } from './timelineDragCommit';
 
 const state: TimelineState = {
   fps: 30,
@@ -167,3 +168,89 @@ commitTimelineDragGesture(state, commands, {
 assert.equal(calls.length, 1, 'slip release commits exactly one editor operation');
 assert.equal(calls[0]?.method, 'slipItem');
 assert.deepEqual(calls[0]?.args, ['clip-a', 7]);
+
+// Magnetised track trimming: left/right extend and shorten ripple automatically in both
+// selection and trim modes, even when clips sit flush against predecessors or at 00:00.
+{
+  const magState: TimelineState = {
+    fps: 30,
+    width: 1920,
+    height: 1080,
+    selectedId: 'b',
+    selectedIds: ['b'],
+    tracks: { V1: { magnetise: true }, A1: { kind: 'audio' } },
+    items: [
+      { id: 'a', track: 'V1', startFrame: 0, durationInFrames: 100, name: 'A', kind: 'video', srcInFrame: 50 },
+      { id: 'b', track: 'V1', startFrame: 100, durationInFrames: 100, name: 'B', kind: 'video', srcInFrame: 200 },
+      { id: 'c', track: 'V1', startFrame: 200, durationInFrames: 100, name: 'C', kind: 'video', srcInFrame: 400 },
+      { id: 'audioC', track: 'A1', startFrame: 200, durationInFrames: 100, name: 'Audio C', kind: 'audio', srcInFrame: 400 },
+    ],
+    linkGroups: [{ id: 'lg-c', anchorItemId: 'c', itemIds: ['c', 'audioC'], mode: 'linked' }],
+  };
+
+  assert.equal(
+    leftTrimFloor(magState, 'b', 100, 200, 'V1', 'selection'),
+    -200,
+    'magnetised left-trim floor is bounded by source media, not predecessor edge',
+  );
+  assert.equal(
+    leftTrimFloor(magState, 'a', 0, 50, 'V1', 'selection'),
+    -50,
+    'magnetised first clip at 00:00 can still extend left up to its srcInFrame',
+  );
+
+  // Left-extend clip b in selection mode: stays anchored at 100, grows to 130, srcInFrame 170, ripples.
+  calls.length = 0;
+  const leftExtendDrag: Drag = {
+    id: 'b', mode: 'trim-left', baseStart: 100, baseDur: 100, baseTrack: 'V1',
+    baseSrcIn: 200, startX: 0, deltaF: -30, targetTrack: 'V1', snapAt: null,
+  };
+  commitTimelineDragGesture(magState, commands, leftExtendDrag, 'selection');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.method, 'setItemTiming');
+  assert.deepEqual(
+    calls[0]?.args,
+    ['b', { startFrame: 100, durationInFrames: 130, srcInFrame: 170, ripple: true }],
+  );
+
+  // Live preview shifts downstream clip c and its linked partner audioC forward by +30.
+  const preview = computeMagnetisedTrimPreview(magState, leftExtendDrag, 'selection');
+  assert.ok(preview, 'magnetised trim produces a live neighbor preview');
+  assert.equal(preview.deltaDur, 30);
+  assert.equal(preview.deltaF, -30);
+  assert.equal(preview.rippleShifts.get('c'), 30);
+  assert.equal(preview.rippleShifts.get('audioC'), 30);
+  assert.equal(preview.rippleShifts.has('a'), false);
+
+  // Over-shortening clamps preview deltaF to match the 1-frame minimum commit.
+  const overShortenPreview = computeMagnetisedTrimPreview(magState, { ...leftExtendDrag, deltaF: 250 }, 'selection');
+  assert.ok(overShortenPreview);
+  assert.equal(overShortenPreview.deltaDur, -99);
+  assert.equal(overShortenPreview.deltaF, 99);
+
+  // Locked partner track zeroes preview instead of showing a bounce on release.
+  const lockedMagState: TimelineState = {
+    ...magState,
+    tracks: { ...magState.tracks, A1: { kind: 'audio', locked: true } },
+  };
+  const lockedPreview = computeMagnetisedTrimPreview(lockedMagState, leftExtendDrag, 'selection');
+  assert.ok(lockedPreview);
+  assert.equal(lockedPreview.deltaDur, 0);
+  assert.equal(lockedPreview.rippleShifts.size, 0);
+
+  // Snap exclusion skips the trimmed clip, downstream clips, and their linked partners (keeps predecessor).
+  const excluded = new Set(magnetisedTrimSnapExcludeIds(magState, 'b'));
+  assert.equal(excluded.has('b'), true);
+  assert.equal(excluded.has('c'), true);
+  assert.equal(excluded.has('audioC'), true);
+  assert.equal(excluded.has('a'), false);
+
+  // Right-extend clip b in selection mode: commits ripple retime instead of colliding.
+  calls.length = 0;
+  commitTimelineDragGesture(magState, commands, {
+    ...leftExtendDrag, mode: 'trim-right', deltaF: 40,
+  }, 'selection');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.method, 'setItemTiming');
+  assert.deepEqual(calls[0]?.args, ['b', { durationInFrames: 140, ripple: true }]);
+}

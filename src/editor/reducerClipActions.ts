@@ -11,6 +11,7 @@ import { isTimelineMediaAssetKind } from './mediaTypes';
 import { setBackgroundFillState } from './backgroundFill';
 import { normalizeSha256Hash } from '../../shared/content-hash.js';
 import { applyRippleShifts, linkedItemIds, moveItemWithGroups, retimeItemWithGroups } from './linkGroups';
+import { isMagnetisedTrack } from './reducerTrackActions';
 import { clampMoveDeltaToTrackGaps } from './trackCollision';
 import type { Action } from './reducerActions';
 import { contiguousFollowers, EMPTY_CURVE, isRelinkableMediaKind, lockedItem, relinkTiming, retimePatchForItem, type RelinkableTimelineItem } from './reducerTimelineHelpers';
@@ -65,6 +66,7 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       const {
         sourceAssetId: _sourceAssetId,
         normalizedAudioSrc: _normalizedAudioSrc,
+        normalizedAudioStartFrame: _normalizedAudioStartFrame,
         processedAudioSrc: _processedAudioSrc,
         denoisedSrc: _denoisedSrc,
         denoiseStrength: _denoiseStrength,
@@ -117,19 +119,20 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       const oldEnd = target.startFrame + target.durationInFrames;
       const newEnd = targetPatch.startFrame + targetPatch.durationInFrames;
       const deltaEnd = newEnd - oldEnd;
-      // ripple retime: when the clip's right edge moves, shift later same-track clips
-      // by the same delta (shorten = close gap; lengthen = push).
+      // ripple retime: when the clip's right edge moves on a ripple or magnetised edit,
+      // shift later same-track clips by the same delta (shorten = close gap; lengthen = push).
       const linkedIds = new Set(linkedItemIds(s, [a.id]));
+      const linkedMembers = s.items.filter((item) => linkedIds.has(item.id));
+      const magnetised = linkedMembers.some((item) => isMagnetisedTrack(s, item.track));
       const grouped = retimeItemWithGroups(s, a.id, targetPatch);
       if (!grouped) return s;
-      if (!a.ripple || deltaEnd === 0) return grouped;
-      const linkedMembers = s.items.filter((item) => linkedIds.has(item.id));
+      if ((!a.ripple && !magnetised) || deltaEnd === 0) return grouped;
       const shifts = new Map(s.items
         .filter((item) => !linkedIds.has(item.id) && linkedMembers.some((member) =>
           item.track === member.track
           && item.startFrame >= member.startFrame + member.durationInFrames))
         .map((item) => [item.id, deltaEnd]));
-      return applyRippleShifts(grouped, shifts, linkedIds) ?? s;
+      return applyRippleShifts(grouped, shifts, linkedIds, magnetised) ?? s;
     }
     case 'slip': {
       const plan = planSlip(s, a.id, a.deltaInFrames);
@@ -146,12 +149,14 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       const item = s.items.find((it) => it.id === a.id);
       if (!item || lockedItem(s, a.id) || (item.kind !== 'audio' && item.kind !== 'video')) return s;
       const processed = a.type === 'setProcessedAudio';
+      const nextStartFrame = a.src && Number.isFinite(a.startFrame) ? Math.max(0, a.startFrame!) : undefined;
       if ((processed ? item.processedAudioSrc : item.normalizedAudioSrc) === a.src
+        && (processed || item.normalizedAudioStartFrame === nextStartFrame)
         && !(processed && a.src && (item.denoisedSrc || item.normalizedAudioSrc))) return s;
       const patch = processed
-        ? { processedAudioSrc: a.src, normalizedAudioSrc: undefined,
+        ? { processedAudioSrc: a.src, normalizedAudioSrc: undefined, normalizedAudioStartFrame: undefined,
             ...(a.src && { denoisedSrc: null, denoiseStrength: null }) }
-        : { normalizedAudioSrc: a.src };
+        : { normalizedAudioSrc: a.src, normalizedAudioStartFrame: nextStartFrame };
       return { ...s, items: s.items.map((it) => it === item ? { ...it, ...patch } : it) };
     }
     case 'setVolume':

@@ -38,10 +38,27 @@ argument.
 - Keep every editor call in the same edit session.
 - Re-read the project after a failed mutation or when the timeline may be
   stale.
-- Use `view_timeline_frames`, `inspect_color`, or the verification skill after
-  visual edits.
+- Use `view_timeline_frames` (composed timeline stills, including uncommitted
+  draft edits) and `view_asset_frames` (source media contact sheet) to inspect
+  frames as MCP image blocks—both work in browser and offline/headless MCP
+  sessions. Use `inspect_color` or the verification skill when a browser editor
+  is connected.
 - Keep generation and other immediate side effects outside a proposal unless
   the exposed tool explicitly supports the draft session.
+
+## Split-screen layouts and per-clip crops
+
+- Use `apply_layout` (`2up-vertical`, `2up-horizontal`, `3up-horizontal`,
+  `grid-4`, `pip`, `full`) in both browser and offline/draft MCP sessions to
+  arrange overlapping visual clips into named slots in one undoable step.
+- Every clip has its own independent `edit_item` `transform` (`crop` /
+  `flexCrop`, `scale`, `scaleX`, `scaleY`, `x`, `y`, `rotation`, `opacity`,
+  `borderRadius`), even when two clips reference the same source asset (for
+  example, stacking a facecam crop and a gameplay crop from one recording).
+- `transform.crop` insets (`left`, `right`, `top`, `bottom`) are in
+  **canvas/composition pixels**, not raw source pixels. On timelines using
+  `fit: "cover"` (or scaled clips), crop slices the fitted canvas layer—so
+  verify framing with `view_timeline_frames` after layout or crop changes.
 
 ## Review and finish
 

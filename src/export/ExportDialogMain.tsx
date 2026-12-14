@@ -1,5 +1,6 @@
 import type { ProjectDoc, TimelineState } from '../editor/types';
 import { useT } from '../i18n/locale';
+import { isTerminalExportJob } from './backgroundExportStore';
 import { ExportDestinationBar } from './ExportDestinationBar';
 import { ExportFooter } from './ExportDialogFooter';
 import { ExportTabContent } from './ExportDialogTabs';
@@ -35,25 +36,33 @@ function ExportMainHeader({ model }: { model: ExportDialogModel }) {
 
 function BackgroundExportJobs({ model }: { model: ExportDialogModel }) {
   const t = useT();
-  const { jobs, selectedJobId, viewJob, cancelJob } = model.workflow;
+  const { jobs, selectedJobId, viewJob, cancelJob, dismissJob, clearFinishedJobs } = model.workflow;
   if (jobs.length === 0) return null;
   return (
     <section className="cc-export-progress" aria-label={t('Background export tasks')}>
       <div className="cc-export-progress-head">
         <strong>{t('Background export')}</strong>
         <span>{jobs.length}</span>
+        {jobs.some(isTerminalExportJob) && (
+          <button type="button" className="cc-export-job-clear" onClick={clearFinishedJobs}>
+            {t('Clear finished')}
+          </button>
+        )}
       </div>
       {jobs.map((job) => {
-        const terminal = job.progress.phase === 'completed'
-          || job.progress.phase === 'failed'
-          || job.progress.phase === 'cancelled';
+        const time = new Date(job.createdAt).toLocaleTimeString([], {
+          hour: '2-digit', minute: '2-digit', second: '2-digit',
+        });
         return (
           <div className="cc-export-progress-meta" key={job.id}>
-            <button type="button" onClick={() => viewJob(job.id)}
+            <button type="button" className="cc-export-job-pill" onClick={() => viewJob(job.id)}
               aria-pressed={selectedJobId === job.id}>
-              {job.label} · {job.progress.phase} · {job.progress.percent}%
+              {job.label} · {time} · {job.progress.phase} · {job.progress.percent}%
             </button>
-            {!terminal && (
+            {isTerminalExportJob(job) ? (
+              <button type="button" className="cc-export-job-dismiss" onClick={() => dismissJob(job.id)}
+                aria-label={`${t('Dismiss')} ${job.label} ${time}`} title={t('Dismiss')}>×</button>
+            ) : (
               <button type="button" onClick={() => cancelJob(job.id)}>{t('Cancel')}</button>
             )}
           </div>

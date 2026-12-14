@@ -93,12 +93,19 @@ const cancelledId = store.start({
   },
 });
 await Promise.resolve();
+assert.equal(store.dismiss('unknown'), false);
+assert.equal(store.dismiss(cancelledId), false);
+store.clearTerminal();
+assert.deepEqual(store.getSnapshot().jobs.map((job) => job.id), [cancelledId]);
 assert.equal(store.cancel(cancelledId), true);
 await cancelled.promise;
 await Promise.resolve();
 const cancelledJob = store.getSnapshot().jobs.find((job) => job.id === cancelledId);
 assert.equal(cancelledJob?.progress.phase, 'cancelled');
 assert.equal(cancelledJob?.busy, null, 'terminal jobs still permit busy cleanup');
+
+assert.equal(store.dismiss(cancelledId), true);
+assert.deepEqual(store.getSnapshot().jobs, []);
 
 const mgItem = {
   id: 'mg-1',

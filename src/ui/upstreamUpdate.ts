@@ -3,8 +3,8 @@ import type {
   DesktopUpdateState,
 } from '../../shared/desktop-update';
 
-export const UPSTREAM_LATEST_RELEASE_URL = 'https://api.github.com/repos/0xsline/OpenChatCut/releases/latest';
-export const UPSTREAM_RELEASES_URL = 'https://github.com/0xsline/OpenChatCut/releases/latest';
+export const UPSTREAM_LATEST_RELEASE_URL = '';
+export const UPSTREAM_RELEASES_URL = '';
 
 export const CURRENT_APP_VERSION =
   typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
@@ -238,70 +238,25 @@ async function requestWebUpdateCheck(source: CheckSource): Promise<void> {
   }
 }
 
-export async function requestUpstreamUpdateCheck(source: CheckSource = 'manual'): Promise<void> {
-  const desktop = hasDesktopUpdateSupport() ? ensureDesktopUpdateSubscription() : null;
-  if (!desktop) return requestWebUpdateCheck(source);
-
-  publish({ phase: 'checking', source, visible: false });
-  try {
-    const update = await desktop.check(source);
-    syncDesktopUpdate(update);
-    if (update.phase === 'unsupported') await requestWebUpdateCheck(source);
-  } catch {
-    publish({
-      phase: 'error',
-      source,
-      visible: source === 'manual',
-      currentVersion: CURRENT_APP_VERSION,
-      failedOperation: 'check',
-    });
-  }
+export async function requestUpstreamUpdateCheck(_source: CheckSource = 'manual'): Promise<void> {
+  // Upstream update checks are intentionally disabled in this independent fork.
+  void requestWebUpdateCheck;
+  publish({ phase: 'idle', visible: false });
 }
 
 export async function requestUpstreamUpdateDownload(): Promise<void> {
-  const desktop = hasDesktopUpdateSupport() ? ensureDesktopUpdateSubscription() : null;
-  if (!desktop) {
-    openUpstreamReleasePage();
-    return;
-  }
-  try {
-    syncDesktopUpdate(await desktop.download());
-  } catch {
-    publish({
-      phase: 'error',
-      source: state.phase === 'idle' ? 'manual' : state.source,
-      visible: true,
-      currentVersion: CURRENT_APP_VERSION,
-      latestVersion: state.phase === 'idle' || state.phase === 'checking' ? undefined : state.latestVersion,
-      failedOperation: 'download',
-    });
-  }
+  // Upstream update downloads are intentionally disabled in this independent fork.
 }
 
 export async function requestUpstreamUpdateInstall(): Promise<void> {
-  const desktop = hasDesktopUpdateSupport() ? ensureDesktopUpdateSubscription() : null;
-  if (!desktop) return;
-  try {
-    syncDesktopUpdate(await desktop.install());
-  } catch {
-    publish({
-      phase: 'error',
-      source: state.phase === 'idle' ? 'manual' : state.source,
-      visible: true,
-      currentVersion: CURRENT_APP_VERSION,
-      latestVersion: state.phase === 'idle' || state.phase === 'checking' ? undefined : state.latestVersion,
-      failedOperation: 'install',
-    });
-  }
+  // Upstream update installs are intentionally disabled in this independent fork.
 }
 
 export function openUpstreamReleasePage(): void {
-  if (typeof window === 'undefined') return;
-  window.open(UPSTREAM_RELEASES_URL, '_blank', 'noopener,noreferrer');
+  // Upstream release links are intentionally disabled in this independent fork.
 }
 
 export function startAutomaticUpstreamUpdateCheck(): void {
   if (autoCheckStarted) return;
   autoCheckStarted = true;
-  void requestUpstreamUpdateCheck('auto');
 }

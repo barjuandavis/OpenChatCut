@@ -1,7 +1,15 @@
 import { availableParallelism, totalmem } from 'node:os';
 
 const MAX_RENDER_CONCURRENCY = 24;
+const MIB = 1024 ** 2;
 const GIB = 1024 ** 3;
+const LOW_MEMORY_THRESHOLD = 8 * GIB;
+const DEFAULT_OFFTHREAD_VIDEO_CACHE_BYTES = 512 * MIB;
+const LOW_MEM_OFFTHREAD_VIDEO_CACHE_BYTES = 256 * MIB;
+const DEFAULT_TOTAL_MEDIA_CACHE_BYTES = 1024 * MIB;
+const LOW_MEM_TOTAL_MEDIA_CACHE_BYTES = 512 * MIB;
+const MIN_PER_TAB_MEDIA_CACHE_BYTES = 64 * MIB;
+const MAX_PER_TAB_MEDIA_CACHE_BYTES = 256 * MIB;
 
 function cpuCount(value) {
   const parsed = Math.floor(Number(value));
@@ -46,6 +54,49 @@ export function resolveOffthreadVideoThreads({ cores = availableParallelism() } 
   const count = cpuCount(cores);
   if (count <= 2) return 1;
   return Math.max(2, Math.min(4, Math.ceil(count / 4)));
+}
+
+function parseCacheSizeOverrideBytes(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const parsed = Number(value.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.max(1, Math.floor(parsed)) * MIB;
+}
+
+/**
+ * Bound Remotion's Rust offthread video frame cache so long 1080p/4K exports
+ * evict decoded BMP frames instead of growing up to 50% of system RAM.
+ */
+export function resolveOffthreadVideoCacheSizeInBytes({
+  memoryBytes = totalmem(),
+  override = process.env.OPENCHATCUT_OFFTHREAD_VIDEO_CACHE_MB,
+} = {}) {
+  const configured = parseCacheSizeOverrideBytes(override);
+  if (configured !== null) return configured;
+  return memoryBytes <= LOW_MEMORY_THRESHOLD
+    ? LOW_MEM_OFFTHREAD_VIDEO_CACHE_BYTES
+    : DEFAULT_OFFTHREAD_VIDEO_CACHE_BYTES;
+}
+
+/**
+ * Bound per-tab WebCodecs media cache so total RAM across concurrent headless
+ * tabs stays predictable instead of budgeting 50% of system RAM per tab.
+ * A 64 MiB per-tab floor overrides the nominal total budget on very high-core
+ * machines so individual tabs still have room to decode GOPs.
+ */
+export function resolveMediaCacheSizeInBytes({
+  memoryBytes = totalmem(),
+  concurrency = resolveRenderConcurrency({ memoryBytes }),
+  override = process.env.OPENCHATCUT_MEDIA_CACHE_MB,
+} = {}) {
+  const configured = parseCacheSizeOverrideBytes(override);
+  if (configured !== null) return configured;
+  const tabs = Math.max(1, Math.floor(Number(concurrency)) || 1);
+  const totalBudget = memoryBytes <= LOW_MEMORY_THRESHOLD
+    ? LOW_MEM_TOTAL_MEDIA_CACHE_BYTES
+    : DEFAULT_TOTAL_MEDIA_CACHE_BYTES;
+  const perTab = Math.floor(totalBudget / tabs);
+  return Math.max(MIN_PER_TAB_MEDIA_CACHE_BYTES, Math.min(MAX_PER_TAB_MEDIA_CACHE_BYTES, perTab));
 }
 
 /**
@@ -150,8 +201,24 @@ const DIRECT_H264_ENCODERS = {
 };
 const VAAPI_DEVICE_PATTERN = /^\/dev\/dri\/renderD\d+$/;
 
+const X264_ONLY_VALUE_FLAGS = new Set(['-crf', '-preset', '-tune', '-x264-params', '-x264opts']);
+
+function stripX264OnlyFlags(args) {
+  const cleaned = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (X264_ONLY_VALUE_FLAGS.has(args[i]) && i + 1 < args.length) {
+      i += 1;
+      continue;
+    }
+    cleaned.push(args[i]);
+  }
+  return cleaned;
+}
+
 function overrideH264Args(args, encoder, vaapiDevice) {
-  const next = [...args];
+  const hasVideoCodec = args.some((arg, index) => arg === '-c:v' && index + 1 < args.length && args[index + 1] !== 'copy');
+  if (!hasVideoCodec) return [...args];
+  const next = stripX264OnlyFlags(args);
   const codecIndex = next.findIndex((arg, index) => arg === '-c:v' && index + 1 < next.length);
   if (codecIndex < 0 || next[codecIndex + 1] === 'copy') return next;
   next[codecIndex + 1] = encoder;
@@ -161,6 +228,14 @@ function overrideH264Args(args, encoder, vaapiDevice) {
   const pixelIndex = next.indexOf('-pix_fmt');
   if (pixelIndex >= 0 && pixelIndex + 1 < next.length) next[pixelIndex + 1] = pixelFormat;
   else next.splice(codecIndex, 0, '-pix_fmt', pixelFormat);
+  if (encoder === 'h264_amf') {
+    const insertAt = next.indexOf('-c:v') + 2;
+    const amfFlags = [];
+    if (!next.includes('-usage')) amfFlags.push('-usage', 'transcoding');
+    if (!next.includes('-quality')) amfFlags.push('-quality', 'balanced');
+    if (amfFlags.length > 0) next.splice(insertAt, 0, ...amfFlags);
+    return next;
+  }
   if (encoder !== 'h264_vaapi') return next;
 
   const deviceIndex = next.indexOf('-i');

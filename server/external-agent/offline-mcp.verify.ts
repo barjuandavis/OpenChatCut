@@ -87,20 +87,32 @@ const server = createServer((req, res) => {
 });
 const port = await listen(server);
 const mcpUrl = new URL(`http://127.0.0.1:${port}/mcp`);
-const clients: Client[] = [];
+const clients: Array<{ client: Client; transport: StreamableHTTPClientTransport }> = [];
+
+async function connectWithTransport(name: string): Promise<{ client: Client; transport: StreamableHTTPClientTransport }> {
+  const client = new Client({ name, version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(mcpUrl);
+  await client.connect(transport);
+  const entry = { client, transport };
+  clients.push(entry);
+  return entry;
+}
 
 async function connect(name: string): Promise<Client> {
-  const client = new Client({ name, version: '1.0.0' });
-  await client.connect(new StreamableHTTPClientTransport(mcpUrl));
-  clients.push(client);
-  return client;
+  return (await connectWithTransport(name)).client;
 }
 
 try {
   const client = await connect('offline-flow');
   const initialTools = new Set((await client.listTools()).tools.map((tool) => tool.name));
   assert.equal(initialTools.has('target_project'), true);
+  assert.equal(initialTools.has('untarget_project'), true);
+  assert.equal(initialTools.has('list_edit_sessions'), true);
+  assert.equal(initialTools.has('recover_edit_session'), true);
   assert.equal(initialTools.has('set_aspect_ratio'), true);
+  assert.equal(initialTools.has('apply_layout'), true);
+  assert.equal(initialTools.has('view_timeline_frames'), true);
+  assert.equal(initialTools.has('view_asset_frames'), true);
   assert.equal(initialTools.has('submit_render_job'), false);
 
   const target = await client.callTool({ name: 'target_project', arguments: { projectId } });
@@ -176,9 +188,193 @@ try {
   assert.equal(resultField(takeoverReview, 'outcome'), 'stale');
   assert.deepEqual((await getStoredEntry(`project:${projectId}`)).value, concurrent);
   await unregisterEditor(projectId, 'browser-owner');
+
+  // apply_layout must execute in offline MCP drafts and persist per-clip transforms/crops.
+  const layoutDoc = projectDoc(1080, 1920, 'cover');
+  layoutDoc.timelines[0].trackOrder = ['track-v2', 'track-v1'];
+  layoutDoc.timelines[0].tracks = { 'track-v1': { kind: 'video' }, 'track-v2': { kind: 'video' } };
+  layoutDoc.timelines[0].items = [
+    { id: 'clip-top', kind: 'video', name: 'Top', track: 'track-v2', startFrame: 0, durationInFrames: 90, src: '/media/uploads/demo.mp4' },
+    { id: 'clip-bottom', kind: 'video', name: 'Bottom', track: 'track-v1', startFrame: 0, durationInFrames: 90, src: '/media/uploads/demo.mp4' },
+  ];
+  await setStoredEntry(`project:${projectId}`, layoutDoc);
+  const layoutClient = await connect('offline-layout');
+  await layoutClient.callTool({ name: 'target_project', arguments: { projectId } });
+  const layoutSessionId = sessionId(await layoutClient.callTool({
+    name: 'begin_edit_session',
+    arguments: { approvalMode: 'auto' },
+  }));
+  const layoutResult = await layoutClient.callTool({
+    name: 'apply_layout',
+    arguments: {
+      editSessionId: layoutSessionId,
+      layout: '2up-vertical',
+      assignments: [
+        { slot: 'top', itemId: 'clip-top' },
+        { slot: 'bottom', itemId: 'clip-bottom' },
+      ],
+    },
+  });
+  assert.notEqual(layoutResult.isError, true);
+  assert.equal(resultField(layoutResult, 'layout'), '2up-vertical');
+  const layoutReview = await layoutClient.callTool({
+    name: 'review_edit_session',
+    arguments: { editSessionId: layoutSessionId, summary: '2up vertical split' },
+  });
+  assert.equal(resultField(layoutReview, 'status'), 'applied');
+  const savedLayoutDoc = (await getStoredEntry(`project:${projectId}`)).value as ProjectDoc;
+  const savedTop = savedLayoutDoc.timelines[0].items.find((item) => item.id === 'clip-top');
+  const savedBottom = savedLayoutDoc.timelines[0].items.find((item) => item.id === 'clip-bottom');
+  assert.ok(savedTop?.transform?.crop && savedBottom?.transform?.crop, 'both clips receive independent layout crops');
+  assert.notEqual(savedTop.transform.y, savedBottom.transform.y, 'top and bottom slots have distinct vertical positions');
+
+  // view_timeline_frames and view_asset_frames must execute offline and produce MCP image content blocks.
+  const { executeOfflineFramesTool } = await import('./offline-frames.ts');
+  const { toMcpContent } = await import('./mcp-result.ts');
+  const { OfflineExternalEditRuntime } = await import('./offline-runtime.ts');
+  const framesDoc = projectDoc(1920, 1080);
+  framesDoc.assets = [{
+    id: 'asset-demo',
+    kind: 'video',
+    name: 'demo.mp4',
+    src: '/media/uploads/demo.mp4',
+    durationInFrames: 90,
+    width: 1920,
+    height: 1080,
+  }];
+  framesDoc.timelines[0].items = [{
+    id: 'clip-demo',
+    kind: 'video',
+    name: 'demo.mp4',
+    track: 'track-v1',
+    startFrame: 0,
+    durationInFrames: 90,
+    src: '/media/uploads/demo.mp4',
+  }];
+  await setStoredEntry(`project:${projectId}`, framesDoc);
+  const framesRuntime = await OfflineExternalEditRuntime.create(projectId, 'http://127.0.0.1:5199', {
+    executeTool: (name, args, ctx) => executeOfflineFramesTool(name, args, ctx, {
+      renderStills: async ({ frames }) => ({
+        frames: frames.map((frame) => ({ frame, base64: `STILL_${frame}` })),
+        gridBase64: 'GRID_TIMELINE_JPEG',
+        renderedBy: 'remotion',
+      }),
+      extractAssetFrames: async () => ({
+        base64: 'GRID_ASSET_JPEG',
+        sampleCount: 2,
+        sourceTimesMs: [500, 1500],
+        labels: ['0:00.5', '0:01.5'],
+        renderedBy: 'ffmpeg',
+      }),
+    }),
+  });
+  try {
+    const framesBegin = await framesRuntime.execute('begin_edit_session', { approvalMode: 'auto' }) as { editSessionId: string };
+    const timelineFrames = await framesRuntime.execute('view_timeline_frames', {
+      editSessionId: framesBegin.editSessionId,
+      frames: [0, 30],
+    });
+    const timelineMcpBlocks = toMcpContent(timelineFrames);
+    assert.ok(
+      timelineMcpBlocks.some((block) => block.type === 'image' && block.data === 'GRID_TIMELINE_JPEG' && block.mimeType === 'image/jpeg'),
+      'view_timeline_frames returns MCP image content block offline',
+    );
+    const assetFrames = await framesRuntime.execute('view_asset_frames', {
+      editSessionId: framesBegin.editSessionId,
+      assetId: 'asset-demo',
+      count: 2,
+    });
+    const assetMcpBlocks = toMcpContent(assetFrames);
+    assert.ok(
+      assetMcpBlocks.some((block) => block.type === 'image' && block.data === 'GRID_ASSET_JPEG' && block.mimeType === 'image/jpeg'),
+      'view_asset_frames returns MCP image content block offline',
+    );
+    await framesRuntime.execute('discard_edit_session', { editSessionId: framesBegin.editSessionId });
+  } finally {
+    await framesRuntime.dispose();
+  }
+
+  // Issue #16: lock status in openchatcut_status, active-other-client protection,
+  // same-client reconnect takeover, offline list/recover_edit_session, and untarget_project / disconnect cleanup.
+  await setStoredEntry(`project:${projectId}`, projectDoc());
+  const ownerA1 = await connect('agent-alpha');
+  await ownerA1.callTool({ name: 'target_project', arguments: { projectId } });
+  const draftId = sessionId(await ownerA1.callTool({
+    name: 'begin_edit_session',
+    arguments: { approvalMode: 'auto', clientName: 'agent-alpha' },
+  }));
+  const stagedEdit = await ownerA1.callTool({
+    name: 'set_aspect_ratio',
+    arguments: { editSessionId: draftId, ratio: '9:16', fit: 'contain' },
+  });
+  assert.notEqual(stagedEdit.isError, true);
+
+  // openchatcut_status reports active offline lock holder and remaining TTL.
+  const lockStatus = await ownerA1.callTool({ name: 'openchatcut_status', arguments: {} });
+  const projectLock = resultField(lockStatus, 'projectLock') as Record<string, unknown>;
+  assert.equal(projectLock.locked, true);
+  assert.equal(projectLock.ownerKind, 'offline');
+  assert.equal(typeof projectLock.ownerId, 'string');
+  assert.ok(typeof projectLock.remainingLeaseMs === 'number' && projectLock.remainingLeaseMs > 0);
+  assert.ok(typeof projectLock.remainingLeaseSeconds === 'number' && projectLock.remainingLeaseSeconds > 0);
+
+  // A different client cannot steal the active offline lock.
+  const otherConn = await connectWithTransport('agent-beta');
+  const otherClient = otherConn.client;
+  const blockedTarget = await otherClient.callTool({ name: 'target_project', arguments: { projectId } });
+  assert.equal(blockedTarget.isError, true);
+  assert.equal(resultField(blockedTarget, 'outcome'), 'rejected');
+  assert.match(String(resultField(blockedTarget, 'message')), /already has an active offline editor/);
+
+  // Same client reconnecting reclaims the idle offline lock and can list + recover the checkpointed draft.
+  const ownerA2 = await connect('agent-alpha');
+  const reclaimed = await ownerA2.callTool({ name: 'target_project', arguments: { projectId } });
+  assert.notEqual(reclaimed.isError, true, JSON.stringify(reclaimed.structuredContent));
+  const listed = await ownerA2.callTool({ name: 'list_edit_sessions', arguments: {} });
+  assert.notEqual(listed.isError, true);
+  const listedSessions = resultField(listed, 'sessions') as Array<Record<string, unknown>>;
+  assert.equal(listedSessions.length, 1);
+  assert.equal(listedSessions[0].editSessionId, draftId);
+  assert.equal(listedSessions[0].ownership, 'orphaned');
+  assert.deepEqual(listedSessions[0].recoveryActions, ['resume', 'discard']);
+
+  const recovered = await ownerA2.callTool({
+    name: 'recover_edit_session',
+    arguments: { editSessionId: draftId, action: 'resume' },
+  });
+  assert.notEqual(recovered.isError, true, JSON.stringify(recovered.structuredContent));
+  assert.equal(resultField(recovered, 'editSessionId'), draftId);
+  assert.equal(resultField(recovered, 'resumed'), true);
+
+  // Explicit untarget_project releases the lock immediately so another client can target.
+  const untargeted = await ownerA2.callTool({ name: 'untarget_project', arguments: {} });
+  assert.notEqual(untargeted.isError, true);
+  assert.equal(resultField(untargeted, 'released'), true);
+  assert.equal(resultField(untargeted, 'previousProjectId'), projectId);
+  const unlockedStatus = await otherClient.callTool({
+    name: 'openchatcut_status',
+    arguments: { projectId },
+  });
+  assert.equal((resultField(unlockedStatus, 'projectLock') as Record<string, unknown>).locked, false);
+
+  const otherTarget = await otherClient.callTool({ name: 'target_project', arguments: { projectId } });
+  assert.notEqual(otherTarget.isError, true, JSON.stringify(otherTarget.structuredContent));
+  const discarded = await otherClient.callTool({
+    name: 'recover_edit_session',
+    arguments: { editSessionId: draftId, action: 'discard' },
+  });
+  assert.notEqual(discarded.isError, true);
+  assert.equal(resultField(discarded, 'status'), 'cancelled');
+
+  // Terminating the MCP client session (HTTP DELETE) cleanly releases its offline ownership and run leases.
+  await otherConn.transport.terminateSession();
+  await otherClient.close();
+  const afterCloseClient = await connect('agent-gamma');
+  const afterCloseTarget = await afterCloseClient.callTool({ name: 'target_project', arguments: { projectId } });
+  assert.notEqual(afterCloseTarget.isError, true, JSON.stringify(afterCloseTarget.structuredContent));
 } finally {
   await resetMcpSessionsForTest();
-  await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
+  await Promise.all(clients.map(({ client }) => client.close().catch(() => undefined)));
   resetExternalAgentBrokerForTest();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await getStoredEntry('projects');

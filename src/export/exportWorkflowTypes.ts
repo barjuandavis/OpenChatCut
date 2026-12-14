@@ -10,6 +10,15 @@ export type ExportPhase = 'queued' | 'preparing' | 'rendering' | 'finalizing' | 
 export type RenderEngine = 'idle' | 'checking' | 'browser' | 'server';
 export type Translate = (zh: string, params?: Record<string, string | number>) => string;
 export type StateSetter<Value> = Dispatch<SetStateAction<Value>>;
+export type ExportEncoderPreference =
+  | 'auto'
+  | 'h264_videotoolbox'
+  | 'h264_nvenc'
+  | 'h264_qsv'
+  | 'h264_amf'
+  | 'h264_vaapi'
+  | 'libx264';
+
 export interface ExportEngineInfo {
   id: string;
   label: string;
@@ -76,6 +85,7 @@ export interface UseExportWorkflowOptions {
   resolution: ExportResolution;
   fps: number;
   requestedVideoBitrate?: number;
+  encoderPreference?: ExportEncoderPreference;
   subtitleFormat: 'srt' | 'txt';
   subtitleCaptions: CaptionsData | null;
   nleFormat: 'fcp_xml' | 'fcp_xml_resolve';

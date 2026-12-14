@@ -16,13 +16,20 @@ from pedalboard import load_plugin
 LIMIT = 128 * 1024 * 1024
 
 
+def _same_path(left: Path, right: Path) -> bool:
+    return os.path.normcase(str(left)) == os.path.normcase(str(right))
+
+
 def installed():
     for base in ("CommonProgramFiles", "LOCALAPPDATA"):
-        root = Path(os.environ[base])
+        raw = os.environ.get(base)
+        if not raw:
+            continue
+        root = Path(raw)
         if base == "LOCALAPPDATA":
             root /= "Programs/Common Files"
         root /= "VST3"
-        if not root.is_dir() or root.resolve() != root:
+        if not root.is_dir() or not _same_path(root.resolve(), root):
             continue
         for directory, folders, files in os.walk(root):
             for name in folders[:] + files:
@@ -30,7 +37,7 @@ def installed():
                 bundle = name.lower().endswith(".vst3")
                 if name in folders and (bundle or path.is_junction() or path.is_symlink()):
                     folders.remove(name)
-                if bundle and path.resolve() == path:
+                if bundle and _same_path(path.resolve(), path):
                     yield hashlib.sha256(str(path).encode()).hexdigest(), path
 
 

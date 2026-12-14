@@ -28,6 +28,7 @@ import { ClipMediaLayers } from './ClipMediaLayers';
 import { isPreviewable } from '../../media/clipPreview';
 import { canDropMediaAsset, hasCompatibleMediaDrag, parseMediaAssetDrag } from '../../media/drag';
 import type { useTimelinePointer } from './useTimelinePointer';
+import { computeMagnetisedTrimPreview } from './timelineDragCommit';
 import { topClipOverlapSpans } from './trackOverlap';
 import {
   selectionMovePreviewDeltaForItem,
@@ -138,6 +139,10 @@ export function TrackLane({
 }: TrackLaneProps) {
   const t = useT();
   const { drag, penDrag, setPenDrag, startDrag, startPick, startMarquee } = pointer;
+  const magnetisedTrimPreview = useMemo(
+    () => computeMagnetisedTrimPreview(state, drag, editMode),
+    [state, drag, editMode],
+  );
   const trackIds = timelineTrackIds(state);
   const items = indexes.itemsByTrack.get(trackId) ?? [];
   const previewPinnedItemIds = useMemo(() => {
@@ -255,12 +260,20 @@ export function TrackLane({
         const canRateStretch = canRateStretchItem(it);
         const stretch = canRateStretch && editMode === 'rate-stretch' && drag?.id === it.id && stretchEdge
           ? rateStretchGeometry(it, stretchEdge, drag.deltaF) : null;
+        const magTrimMember = !!magnetisedTrimPreview?.linkedIds.has(it.id);
+        const magRippleShift = magnetisedTrimPreview?.rippleShifts.get(it.id) ?? 0;
         const moveDelta = captionInitiatedMove
           ? captionInitiatedDelta
-          : dragging && drag && (drag.mode === 'move' || drag.mode === 'trim-left') ? drag.deltaF : 0;
+          : magTrimMember
+            ? 0
+            : magRippleShift !== 0
+              ? magRippleShift
+              : dragging && drag && (drag.mode === 'move' || drag.mode === 'trim-left') ? drag.deltaF : 0;
         const start = stretch?.startFrame ?? (it.startFrame + moveDelta);
-        const durTrim = drag?.id === it.id && drag.mode === 'trim-left' ? -drag.deltaF
-          : drag?.id === it.id && drag.mode === 'trim-right' ? drag.deltaF : 0;
+        const durTrim = magTrimMember && magnetisedTrimPreview
+          ? magnetisedTrimPreview.deltaDur
+          : drag?.id === it.id && drag.mode === 'trim-left' ? -drag.deltaF
+            : drag?.id === it.id && drag.mode === 'trim-right' ? drag.deltaF : 0;
         const dur = stretch?.durationInFrames ?? Math.max(1, it.durationInFrames + durTrim);
         const mediaIntersection = intersectFrameRange(start, dur, visibleWindow);
         const liveSlip = drag?.id === it.id && drag.mode === 'slip'
@@ -268,10 +281,11 @@ export function TrackLane({
           : null;
         const renderSrcIn = liveSlip?.ok
           ? liveSlip.srcInFrame
-          : drag?.id === it.id && drag.mode === 'trim-left' && !stretch
+          : ((drag?.id === it.id && drag.mode === 'trim-left')
+            || (magTrimMember && magnetisedTrimPreview?.mode === 'trim-left')) && !stretch
             ? sourceWindowForTimelineRange(
                 it.kind === 'audio' && hasOperationalTranscript(it) ? { ...it, playbackRate: 1 } : it,
-                drag.deltaF,
+                magnetisedTrimPreview?.deltaF ?? drag?.deltaF ?? 0,
                 dur,
               ).startFrame
             : it.srcInFrame ?? 0;
@@ -478,7 +492,7 @@ export function TrackLane({
               onTransitionContextMenu({ id: tn.id, x: event.clientX, y: event.clientY });
             }}
             className="cc-transition-marker"
-            style={{ position: 'absolute', top: '50%', left: inItem.startFrame * px, transform: 'translate(-50%, -50%)', zIndex: 3 }}>
+            style={{ position: 'absolute', top: '50%', left: (inItem.startFrame + (magnetisedTrimPreview?.rippleShifts.get(inItem.id) ?? 0)) * px, transform: 'translate(-50%, -50%)', zIndex: 3 }}>
             <Icon name="swap" size={10} />
           </div>
         );

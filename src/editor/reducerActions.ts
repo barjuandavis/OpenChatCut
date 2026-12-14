@@ -35,7 +35,7 @@ export type Action =
   | { type: 'move'; id: string; track?: TrackId; startFrame?: number }
   | { type: 'retime'; id: string; startFrame?: number; durationInFrames?: number; srcInFrame?: number; ripple?: boolean }
   | { type: 'slip'; id: string; deltaInFrames: number }
-  | { type: 'setProcessedAudio' | 'setNormalizedAudio'; id: string; src: string | undefined }
+  | { type: 'setProcessedAudio' | 'setNormalizedAudio'; id: string; src: string | undefined; startFrame?: number }
   | { type: 'setVolume'; id: string; volume: number }
   | { type: 'setFade'; id: string; fadeInFrames?: number; fadeOutFrames?: number }
   | { type: 'setTransform'; id: string; patch: ClipTransform }

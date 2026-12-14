@@ -8,6 +8,7 @@
 // can trim its draft segment instead of starting every clip at source 0. A draft
 // cannot nest, so sequence items are flattened into the clips and captions they
 // show (sequenceFlatten).
+import { normalizedAudioOffsetFrame } from '../audio/normalizeAudio';
 import { captionPages } from '../captions/exportCaptions';
 import { joinCaptionWords } from '../captions/types';
 import {
@@ -118,12 +119,14 @@ function placedClips(placement: TimelinePlacement, lanes: Map<TrackId, ExportLan
     if (!placed) return [];
     const still = item.kind === 'image' || item.kind === 'gif';
     const replacement = item.normalizedAudioSrc ?? item.processedAudioSrc;
+    const audioOffset = item.normalizedAudioSrc ? normalizedAudioOffsetFrame(item) : 0;
+    const rawSrcInFrame = still ? 0 : sourceFrameAt(span, placed.localStart - span.startFrame);
     const clip: JianyingDraftClip = {
       kind: item.kind,
       src: item.kind === 'audio' ? replacement ?? item.denoisedSrc ?? item.src ?? '' : item.src ?? '',
       startFrame: placed.rootStart,
       durationInFrames: placed.rootDuration,
-      srcInFrame: still ? 0 : sourceFrameAt(span, placed.localStart - span.startFrame),
+      srcInFrame: item.kind === 'audio' ? Math.max(0, rawSrcInFrame - audioOffset) : rawSrcInFrame,
       playbackRate: still ? 1 : span.playbackRate * placement.rate,
       volume: ancestorMuted || timeline.tracks?.[item.track]?.muted ? 0 : item.volume,
       name: item.name,
@@ -132,7 +135,13 @@ function placedClips(placement: TimelinePlacement, lanes: Map<TrackId, ExportLan
     if (item.kind !== 'video' || !replacement) return [clip];
     return [
       { ...clip, volume: 0 },
-      { ...clip, kind: 'audio' as const, src: replacement, trackName: `${clip.trackName} Audio` },
+      {
+        ...clip,
+        kind: 'audio' as const,
+        src: replacement,
+        srcInFrame: Math.max(0, rawSrcInFrame - audioOffset),
+        trackName: `${clip.trackName} Audio`,
+      },
     ];
   }));
 }
@@ -157,7 +166,12 @@ function graphicCaptionPages(item: TimelineItem): JianyingDraftCaption[] {
 // window and re-timed onto the root like its clips. Cues are timed in ms, so
 // the placement is converted rather than round-tripping ms through frames; the
 // graph check rejects fps mismatches, so one fps serves child and root frames.
-function placedCaptions(placement: TimelinePlacement, lanes: Map<TrackId, ExportLane>, index: number): JianyingDraftCaption[] {
+function placedCaptions(
+  placement: TimelinePlacement,
+  lanes: Map<TrackId, ExportLane>,
+  index: number,
+  includeCaptions: boolean,
+): JianyingDraftCaption[] {
   const { timeline } = placement;
   const ms = (frames: number) => (frames * 1000) / placement.timeline.fps;
   const inMs: TimelinePlacement = {
@@ -166,15 +180,18 @@ function placedCaptions(placement: TimelinePlacement, lanes: Map<TrackId, Export
     toFrame: ms(placement.toFrame),
     rootFrame: ms(placement.rootFrame),
   };
-  const entries = captionTrackEntries(timeline).filter(({ id }) => lanes.has(id));
-  const cues = entries.flatMap(({ id, captions }) => captions?.enabled
-    ? captionPages(captions, timeline.items, timeline.fps)
-      .map((page) => ({ startMs: page.start, endMs: page.end, text: joinCaptionWords(page.words), trackName: lanes.get(id)?.trackName }))
-    : []);
-  const legacy = timeline.captions;
-  if (legacy?.enabled && !captionTrackEntries(timeline).some(({ captions }) => captions === legacy)) {
-    cues.push(...captionPages(legacy, timeline.items, timeline.fps)
-      .map((page) => ({ startMs: page.start, endMs: page.end, text: joinCaptionWords(page.words), trackName: `Captions ${index + 1}` })));
+  const cues: JianyingDraftCaption[] = [];
+  if (includeCaptions) {
+    const entries = captionTrackEntries(timeline).filter(({ id }) => lanes.has(id));
+    cues.push(...entries.flatMap(({ id, captions }) => captions?.enabled
+      ? captionPages(captions, timeline.items, timeline.fps)
+        .map((page) => ({ startMs: page.start, endMs: page.end, text: joinCaptionWords(page.words), trackName: lanes.get(id)?.trackName }))
+      : []));
+    const legacy = timeline.captions;
+    if (legacy?.enabled && !captionTrackEntries(timeline).some(({ captions }) => captions === legacy)) {
+      cues.push(...captionPages(legacy, timeline.items, timeline.fps)
+        .map((page) => ({ startMs: page.start, endMs: page.end, text: joinCaptionWords(page.words), trackName: `Captions ${index + 1}` })));
+    }
   }
   for (const item of timeline.items) {
     const lane = lanes.get(item.track);
@@ -184,7 +201,7 @@ function placedCaptions(placement: TimelinePlacement, lanes: Map<TrackId, Export
     if (item.kind === 'text' && typeof item.props?.text === 'string' && item.props.text.trim()) {
       cues.push({ startMs: start, endMs: end, text: item.props.text, trackName: lane.trackName });
     }
-    if (item.kind !== 'motion-graphic') continue;
+    if (!includeCaptions || item.kind !== 'motion-graphic') continue;
     for (const cue of graphicCaptionPages(item)) {
       const startMs = Math.max(start, start + cue.startMs);
       const endMs = Math.min(end, start + cue.endMs);
@@ -247,9 +264,10 @@ export function jianyingDraftPayload(project: ProjectDoc): JianyingDraftPayload 
       const tracks = lanes.get(placement)!;
       return [...placedClips(placement, tracks), ...placedGraphics(placement, tracks)];
     }).sort((a, b) => a.startFrame - b.startFrame),
-    captions: placements.flatMap((placement, index) => placement.timeline.captionsHidden !== true &&
-        (captionOverlayVisible(placement.timeline) || placement.timeline.captions?.enabled)
-      ? placedCaptions(placement, lanes.get(placement)!, index)
-      : []).sort((a, b) => a.startMs - b.startMs),
+    captions: placements.flatMap((placement, index) => {
+      const includeCaptions = placement.timeline.captionsHidden !== true
+        && (captionOverlayVisible(placement.timeline) || !!placement.timeline.captions?.enabled);
+      return placedCaptions(placement, lanes.get(placement)!, index, includeCaptions);
+    }).sort((a, b) => a.startMs - b.startMs),
   };
 }

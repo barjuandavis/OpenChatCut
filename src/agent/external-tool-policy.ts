@@ -16,7 +16,7 @@ const DRAFT_EDIT_TOOL_NAMES = new Set([
   'duplicate_item', 'remove_item', 'split_item', 'add_audio', 'clear_timeline',
   'set_aspect_ratio', 'manage_timelines', 'edit_track', 'apply_script',
   'edit_item', 'manage_effects', 'edit_captions', 'update_watermark',
-  'manage_markers', 'apply_caption_avoidance', 'place_graphics_in_safe_zone', 'auto_reframe',
+  'manage_markers', 'apply_layout', 'apply_caption_avoidance', 'place_graphics_in_safe_zone', 'auto_reframe',
   'manage_design_style',
   'import_timeline',
   'export_jianying_draft',
@@ -45,6 +45,10 @@ const SERVER_DIRECT_READ_TOOL_NAMES: Record<string, true> = {
   // AGENT_IMPORT_ROOTS like the import tools below.
   browse_local_media: true,
   read_local_text_file: true,
+  // Server-backed visual inspection: ffmpeg contact sheets and Remotion stills
+  // run directly on the server without needing an open browser tab.
+  view_timeline_frames: true,
+  view_asset_frames: true,
 };
 
 const SERVER_DIRECT_EDIT_TOOL_NAMES: Record<string, true> = {
@@ -62,6 +66,7 @@ const SERVER_DIRECT_EDIT_TOOL_NAMES: Record<string, true> = {
   edit_captions: true,
   update_watermark: true,
   manage_markers: true,
+  apply_layout: true,
   import_timeline: true,
   // Reviewed for server-side execution: both run against the draft's EditorCore
   // commands with state/doc only. Their GL catalogs import shaders with Vite's

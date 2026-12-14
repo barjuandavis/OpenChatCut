@@ -1,8 +1,9 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { connectedProjectIds, editorStatuses, registeredTools } from './broker.ts';
-import { bindingMode } from './mcp-binding.ts';
+import { bindingMode, boundProjectId } from './mcp-binding.ts';
 import { MCP_CONTROL_TOOL_NAMES, MCP_CONTROL_TOOLS } from './mcp-controls.ts';
 import { offlineExternalToolSchemas } from './offline-tools.ts';
+import { inspectProjectEditOwnership } from './project-edit-ownership.ts';
 import { mcpSessionStatus } from './mcp-session-status.ts';
 import {
   mcpToolExposureStatus,
@@ -56,13 +57,21 @@ export function currentToolList(session: McpSession): Tool[] {
   return tools;
 }
 
-export function mcpStatus(session: McpSession): Record<string, unknown> {
+export async function mcpStatus(
+  session: McpSession,
+  requestedProjectId?: string | null,
+): Promise<Record<string, unknown>> {
   const tools = mcpTools(session);
+  const lockProjectId = requestedProjectId ?? boundProjectId(session);
+  const projectLock = lockProjectId
+    ? await inspectProjectEditOwnership(lockProjectId).catch(() => null)
+    : null;
   return mcpSessionStatus({
     connectedProjectIds: connectedProjectIds(),
     editors: editorStatuses(),
     binding: session.binding ?? session.offline?.binding() ?? null,
     bindingMode: bindingMode(session),
+    projectLock,
     toolCount: tools.length,
     exposure: mcpToolExposureStatus(session.exposure, tools.length, fullMcpTools(session).length),
   });

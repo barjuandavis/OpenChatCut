@@ -2,6 +2,7 @@ import { runProjectMigrations } from '../../src/persist/migrations/index.ts';
 import { revisionOf } from '../../src/agent/external-edit-session.ts';
 import type { ProjectDoc } from '../../src/editor/types.ts';
 import {
+  getStoredEntry,
   withSerializedProjectStore,
   type LockedProjectStore,
   type StoredEntryValue,
@@ -11,6 +12,7 @@ import {
   projectEditOwnershipKey,
   renewedProjectEditOwnership,
   validProjectEditOwnershipIdentity,
+  type ProjectEditOwnerKind,
   type ProjectEditOwnershipClaim,
 } from './project-edit-ownership-codec.ts';
 export {
@@ -18,7 +20,7 @@ export {
   projectEditOwnershipMatches,
   renewedProjectEditOwnership,
 } from './project-edit-ownership-codec.ts';
-export type { ProjectEditOwnershipClaim } from './project-edit-ownership-codec.ts';
+export type { ProjectEditOwnerKind, ProjectEditOwnershipClaim } from './project-edit-ownership-codec.ts';
 
 
 export type BrowserOwnershipClaimResult =
@@ -28,7 +30,19 @@ export type BrowserOwnershipClaimResult =
 
 export type OfflineOwnershipClaimResult =
   | { status: 'claimed'; claim: ProjectEditOwnershipClaim; doc: ProjectDoc; revision: string }
-  | { status: 'busy' | 'missing' | 'blocked' };
+  | { status: 'busy'; ownerKind?: ProjectEditOwnerKind; remainingLeaseMs?: number }
+  | { status: 'missing' | 'blocked' };
+
+export interface ProjectEditLockStatus {
+  projectId: string;
+  locked: boolean;
+  ownerKind: ProjectEditOwnerKind | null;
+  ownerId: string | null;
+  remainingLeaseMs: number;
+  remainingLeaseSeconds: number;
+  leaseExpiresAt: number | null;
+  recoveryGuidance: string;
+}
 
 export type OwnershipRenewResult =
   | { status: 'renewed'; claim: ProjectEditOwnershipClaim; doc: ProjectDoc }
@@ -122,7 +136,14 @@ export async function claimOfflineProjectOwnership(
     const compatibility = ownershipCompatibility(entry, projectId);
     if (compatibility === 'blocked') return { status: 'blocked' };
     const current = compatibility === 'current' ? parseProjectEditOwnership(entry.value, projectId)! : null;
-    if (current && current.leaseExpiresAt > Date.now()) return { status: 'busy' };
+    const now = Date.now();
+    if (current && current.leaseExpiresAt > now) {
+      return {
+        status: 'busy',
+        ownerKind: current.ownerKind,
+        remainingLeaseMs: current.leaseExpiresAt - now,
+      };
+    }
     if (current?.epoch === Number.MAX_SAFE_INTEGER) return { status: 'blocked' };
     const claim: ProjectEditOwnershipClaim = {
       projectId,
@@ -174,4 +195,38 @@ export async function releaseProjectEditOwnership(claim: ProjectEditOwnershipCla
       leaseExpiresAt: 0,
     });
   });
+}
+
+export async function inspectProjectEditOwnership(
+  projectId: string,
+  now = Date.now(),
+): Promise<ProjectEditLockStatus> {
+  const entry = await getStoredEntry(projectEditOwnershipKey(projectId));
+  const current = entry.found ? parseProjectEditOwnership(entry.value, projectId) : null;
+  if (current && current.leaseExpiresAt > now) {
+    const remainingLeaseMs = current.leaseExpiresAt - now;
+    const recoveryGuidance = current.ownerKind === 'browser'
+      ? 'Project is actively edited in a browser window. Target the project to use the browser binding, or close the browser tab before offline editing.'
+      : 'Project holds an active offline edit lease. Same-client reconnects reclaim idle leases on target_project; call untarget_project from the owning session or list_edit_sessions / recover_edit_session to inspect checkpoints.';
+    return {
+      projectId,
+      locked: true,
+      ownerKind: current.ownerKind,
+      ownerId: current.ownerId,
+      remainingLeaseMs,
+      remainingLeaseSeconds: Math.ceil(remainingLeaseMs / 1000),
+      leaseExpiresAt: current.leaseExpiresAt,
+      recoveryGuidance,
+    };
+  }
+  return {
+    projectId,
+    locked: false,
+    ownerKind: null,
+    ownerId: null,
+    remainingLeaseMs: 0,
+    remainingLeaseSeconds: 0,
+    leaseExpiresAt: null,
+    recoveryGuidance: 'Project is unlocked and ready to target.',
+  };
 }

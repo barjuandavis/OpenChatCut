@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   clearNormalizedAudioSelection,
+  detectNormalizedSplitIds,
   runNormalizeAudioQueue,
   summarizeNormalizeAudioSelection,
 } from './normalizeAudioQueue';
@@ -254,4 +255,67 @@ function makeMultiClipState(): TimelineState {
   assert.equal(state.items.find((it) => it.id === 'clip_3')?.normalizedAudioSrc, undefined);
 }
 
-console.log('normalizeAudioQueue.verify: selection summary, serial queue, rollback, mid-render lock, cancel, timeline scope, and batch clear ok');
+// 9. Splitting a normalized clip detects both halves; duplicate/non-normalized splits do not.
+{
+  const before = makeMultiClipState();
+  const afterSplitNorm = reduce(before, { type: 'split', id: 'clip_3', atFrame: 150, newId: 'clip_3_right' });
+  assert.deepEqual(
+    detectNormalizedSplitIds(before.items, afterSplitNorm.items),
+    ['clip_3', 'clip_3_right'],
+    'splitting a normalized clip queues both halves',
+  );
+  const afterSplitPlain = reduce(before, { type: 'split', id: 'clip_1', atFrame: 30, newId: 'clip_1_right' });
+  assert.deepEqual(
+    detectNormalizedSplitIds(before.items, afterSplitPlain.items),
+    [],
+    'splitting an unnormalized clip queues nothing',
+  );
+  const afterDuplicate = reduce(before, { type: 'duplicate', id: 'clip_3', newId: 'clip_3_copy' });
+  assert.deepEqual(
+    detectNormalizedSplitIds(before.items, afterDuplicate.items),
+    [],
+    'duplicating a normalized clip does not look like a split',
+  );
+}
+
+// 10. Force re-normalization replaces existing normalizedAudioSrc and drains dynamically appended splits.
+{
+  let state = reduce(makeMultiClipState(), { type: 'split', id: 'clip_3', atFrame: 150, newId: 'clip_3_right' });
+  const pending: Array<{ id: string; force: boolean }> = [];
+  const calls: string[] = [];
+  const result = await runNormalizeAudioQueue({
+    targetIds: [
+      { id: 'clip_3', force: true },
+      { id: 'clip_3_right', force: true },
+    ],
+    takePending: () => pending.splice(0, pending.length),
+    getLiveState: () => state,
+    commitItem: (id, src) => {
+      state = reduce(state, { type: 'setNormalizedAudio', id, src });
+    },
+    errorMessage: (reason) => `err:${reason}`,
+    isCancelled: () => false,
+    normalizeClip: async (item) => {
+      calls.push(item.id);
+      if (item.id === 'clip_3') {
+        // Simulate a rapid second split while the first half is rendering; detectNormalizedSplitIds
+        // returns both clip_3_right (already queued) and clip_3_tail (new), which must deduplicate.
+        const prevItems = state.items;
+        state = reduce(state, { type: 'split', id: 'clip_3_right', atFrame: 165, newId: 'clip_3_tail' });
+        for (const id of detectNormalizedSplitIds(prevItems, state.items)) {
+          pending.push({ id, force: true });
+        }
+      }
+      return { src: `/media/uploads/${item.id}-fresh.wav`, rollbackToken: `tok-${item.id}`, created: true };
+    },
+  });
+  assert.deepEqual(calls, ['clip_3', 'clip_3_right', 'clip_3_tail']);
+  assert.equal(result.total, 3);
+  assert.equal(result.completed, 3);
+  assert.equal(result.failed, 0);
+  assert.equal(state.items.find((it) => it.id === 'clip_3')?.normalizedAudioSrc, '/media/uploads/clip_3-fresh.wav');
+  assert.equal(state.items.find((it) => it.id === 'clip_3_right')?.normalizedAudioSrc, '/media/uploads/clip_3_right-fresh.wav');
+  assert.equal(state.items.find((it) => it.id === 'clip_3_tail')?.normalizedAudioSrc, '/media/uploads/clip_3_tail-fresh.wav');
+}
+
+console.log('normalizeAudioQueue.verify: selection summary, serial queue, rollback, mid-render lock, cancel, timeline scope, batch clear, and split re-normalize ok');

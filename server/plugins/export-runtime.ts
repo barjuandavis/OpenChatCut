@@ -321,6 +321,7 @@ export async function retimeFps(
   targetBitrate: number,
   outputSize?: { width: number; height: number },
   signal?: AbortSignal,
+  preferredEncoder?: H264Encoder,
 ): Promise<H264EncoderOutcome | undefined> {
   await unlink(output).catch(() => {});
   const base = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
@@ -336,7 +337,7 @@ export async function retimeFps(
       ], signal);
       return undefined;
     }
-    return await retimeH264(base, input, output, targetFps, targetBitrate, outputSize, signal);
+    return await retimeH264(base, input, output, targetFps, targetBitrate, outputSize, signal, preferredEncoder);
   } catch (error) {
     await unlink(output).catch(() => {});
     throw error;
@@ -351,8 +352,9 @@ async function retimeH264(
   targetBitrate: number,
   outputSize: { width: number; height: number } | undefined,
   signal?: AbortSignal,
+  preferredEncoder?: H264Encoder,
 ): Promise<H264EncoderOutcome> {
-  const probed = await resolveH264Encoder(ffmpegBin());
+  const probed = preferredEncoder ?? await resolveH264Encoder(ffmpegBin());
   let fallbackReason: string | undefined;
   let lastError: unknown;
   // Same cap the render pass applies (remotion/render.mjs): a hardware

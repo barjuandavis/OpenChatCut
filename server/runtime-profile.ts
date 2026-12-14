@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { readDataDirPointer } from './data-dir.ts';
 
 export const DEV_PROFILE_ID_ENV = 'OPENCHATCUT_DEV_PROFILE_ID';
+export const DEFAULT_DATA_DIR_ENV = 'OPENCHATCUT_DEFAULT_DATA_DIR';
 export const DATA_DIR_ENV = 'OPENCHATCUT_DATA_DIR';
 export const SETTINGS_FILE_ENV = 'OPENCHATCUT_SETTINGS_FILE';
 const DEV_PROFILE_ENV_PREFIX = 'OPENCHATCUT_DEV_PROFILE_';
@@ -107,18 +108,18 @@ function configuredProfileId(env: RuntimeProfileEnv): string | null {
  *
  *  Accepts ~/ expansion, requires an absolute path, and rejects anything else
  *  loudly so a typo never silently falls back to the hidden default location. */
-function configuredDataDir(
-  env: RuntimeProfileEnv,
-  home: string,
-  isolated: boolean,
-): string | null {
-  const raw = env[DATA_DIR_ENV]?.trim();
-  if (!raw) return isolated ? null : readDataDirPointer(home);
+function configuredRoot(env: RuntimeProfileEnv, home: string, key: string): string | null {
+  const raw = env[key]?.trim();
+  if (!raw) return null;
   const expanded = raw === '~' ? home : raw.replace(/^~(?=\/)/, home);
   if (!isAbsolute(expanded)) {
-    throw new Error(`${DATA_DIR_ENV} must be an absolute path (got: ${raw})`);
+    throw new Error(`${key} must be an absolute path (got: ${raw})`);
   }
   return resolve(expanded);
+}
+
+function configuredDefaultDataDir(env: RuntimeProfileEnv, home: string): string | null {
+  return configuredRoot(env, home, DEFAULT_DATA_DIR_ENV);
 }
 
 /** Optional settings-file location for the ordinary (non-isolated) profile.
@@ -146,7 +147,7 @@ export function resolveRuntimeProfile(
   const home = locations.homeDir ?? homedir();
   const cwd = locations.cwd ?? process.cwd();
   const profileId = configuredProfileId(env);
-  const dataDir = configuredDataDir(env, home, profileId !== null);
+  const dataDir = configuredRoot(env, home, DATA_DIR_ENV) ?? (profileId ? null : readDataDirPointer(home));
   if (profileId) {
     // Only an explicit OPENCHATCUT_DATA_DIR reaches here (the pointer file is
     // ignored for isolated profiles), so redirecting this checkout's root is a
@@ -160,14 +161,15 @@ export function resolveRuntimeProfile(
     );
     return Object.freeze({ mode: 'isolated-dev', id: profileId, ...base });
   }
-  const rootDir = dataDir ?? join(home, '.openchatcut');
+  const effectiveRoot = dataDir ?? configuredDefaultDataDir(env, home);
+  const rootDir = effectiveRoot ?? join(home, '.openchatcut');
   const authOverride = env.OPENCHATCUT_PROJECT_STORE_AUTH_DIR?.trim();
   const generationOverride = env.OPENCHATCUT_GENERATION_JOB_STORE;
   const base = profileBase(
     rootDir,
     // With a user-chosen data dir, media belongs next to the projects it
     // backs; the checkout-relative default only applies to the hidden root.
-    dataDir ? join(dataDir, 'media', 'uploads') : join(cwd, 'public', 'media', 'uploads'),
+    effectiveRoot ? join(rootDir, 'media', 'uploads') : join(cwd, 'public', 'media', 'uploads'),
     generationOverride ?? join(rootDir, 'generation-operations-v1.json'),
     configuredSettingsFile(env, home) ?? resolve(cwd, '.env.local'),
   );
@@ -196,8 +198,9 @@ export function isIsolatedDevProfile(
 export function defaultRootDir(
   profile: RuntimeProfile = activeProfile,
   home: string = homedir(),
+  env: RuntimeProfileEnv = process.env,
 ): string {
   return isIsolatedDevProfile(profile)
     ? join(home, '.openchatcut', 'dev-profiles', profile.id)
-    : join(home, '.openchatcut');
+    : configuredDefaultDataDir(env, home) ?? join(home, '.openchatcut');
 }

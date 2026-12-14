@@ -11,7 +11,7 @@ import { localized } from './ui-locale.ts';
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { setKeys } from './keystore.ts';
+import { getKey, setKeys } from './keystore.ts';
 import { proxyDispatcher } from './outbound-proxy.ts';
 import { runtimeProfile } from './runtime-profile.ts';
 
@@ -254,7 +254,7 @@ export function initXaiOauth(): Promise<void> {
       current = stored;
       await setKeys({ [ACCESS_KEY]: stored.access });
       await ensureFreshNow();
-    } else {
+    } else if (getKey(ACCESS_KEY)) {
       await setKeys({ [ACCESS_KEY]: '' });
     }
     initStarted = true;

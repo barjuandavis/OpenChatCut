@@ -185,7 +185,7 @@ export function registerExportRoute(server: ViteDevServer): void {
           frameRange,
           scale,
           videoBitrate: plan.videoBitrate,
-          ...await h264RenderOptions(media.codec),
+          ...await h264RenderOptions(media.codec, plan.encoder),
           signal: requestAbort.controller.signal,
         });
         requestAbort.controller.signal.throwIfAborted();
@@ -200,6 +200,7 @@ export function registerExportRoute(server: ViteDevServer): void {
             plan.videoBitrate ?? resolveH264TargetBitrate({ ...outputSize, fps: plan.retimeFps }),
             outputSize,
             requestAbort.controller.signal,
+            plan.encoder,
           );
           requestAbort.controller.signal.throwIfAborted();
           await unlink(finalOutput).catch(() => {});

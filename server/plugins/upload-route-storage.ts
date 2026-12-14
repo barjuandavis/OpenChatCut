@@ -57,7 +57,7 @@ async function handleDeleteUpload(req: IncomingMessage, res: ServerResponse): Pr
       return;
     }
     const result = await enqueueUploadMutation(name, async () => {
-      if (!rollbackToken && /^normalized-[0-9a-f-]{36}\.wav$/i.test(name) &&
+      if (!rollbackToken && /^normalized-[0-9a-f-]{36}\.(wav|m4a)$/i.test(name) &&
           uploadReadDirs().some(directory => existsSync(uploadOwnerPath(directory, name)))) {
         return null;
       }

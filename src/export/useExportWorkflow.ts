@@ -288,7 +288,20 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
       setViewedJobId(null);
     },
     run,
-    selectedJobId: viewedJobId,
+    selectedJobId: viewedJob?.id ?? null,
+    dismissJob: (jobId: string) => {
+      if (exportJobs.dismiss(jobId) && viewedJobId === jobId) {
+        setSetupError(null);
+        setViewedJobId(null);
+      }
+    },
+    clearFinishedJobs: () => {
+      exportJobs.clearTerminal();
+      if (viewedJobId && !exportJobs.getSnapshot().jobs.some((job) => job.id === viewedJobId)) {
+        setSetupError(null);
+        setViewedJobId(null);
+      }
+    },
     toggleAutoQa,
     viewJob: setViewedJobId,
   };

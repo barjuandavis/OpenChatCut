@@ -27,10 +27,11 @@ try {
       await normalizeAudioFile(input, output, 0.05, 0.25, mixed ? input : undefined, 50);
       const raw = execFileSync(ffmpegBin(), ['-loglevel', 'error', '-i', output, '-f', 'f32le', '-']);
       const frames = new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4);
-      assert.equal(frames.findIndex(v => v !== 0), offset * 48000 + 1);
-      const peak = frames.slice(offset ? 24000 : 2400, offset ? 48000 : 12000).reduce((max, v) => Math.max(max, Math.abs(v)), 0);
-      // Measuring the leading silence must leave the later tone at unity gain.
-      if (offset) assert.ok(peak < 0.2 && peak > 0.1, String(peak));
+      // Trimmed output covers only [0.05, 0.25] (0.2s @ 48kHz = 9600 samples).
+      assert.ok(Math.abs(frames.length - 9600) <= 64, `expected ~9600 trimmed samples, got ${frames.length}`);
+      const peak = frames.reduce((max, v) => Math.max(max, Math.abs(v)), 0);
+      // Measuring the leading silence (offset 0.5s) trims to silence at unity gain.
+      if (offset) assert.equal(peak, 0, String(peak));
       else assert.ok(Math.abs(20 * Math.log10(peak) + 1) < 0.01, String(peak));
     }
   }
@@ -56,6 +57,7 @@ try {
     }));
     assert.equal(typeof result.rollbackToken, 'string');
     const name = basename(String(result.path));
+    assert.ok(/^normalized-[0-9a-f-]{36}\.m4a$/i.test(name), `expected compact .m4a normalized output, got ${name}`);
     const remove = (suffix: string) => editorFetch(`${origin}/upload?name=${name}${suffix}`, { method: 'DELETE' });
     assert.equal((await jsonResponse(await remove('&rollbackToken=wrong'))).ownershipMatched, false);
     assert.equal((await remove('')).status, 403);
@@ -78,12 +80,23 @@ try {
     assert.equal(vstInput.readUInt32LE(24), 48000);
     assert.equal(vstInput.readUInt16LE(34), 16);
     await normalizeAudioFile(input, output, 1.1, 1.9);
-    assert.ok((await readFile(output)).length > 0);
+    const wavBytes = (await readFile(output)).length;
+    assert.ok(wavBytes > 0);
     const samples = execFileSync(ffmpegBin(), ['-loglevel', 'error', '-i', output, '-ac', '1', '-ar', '44100', '-f', 'f32le', '-']);
     const data = new Float32Array(samples.buffer, samples.byteOffset, samples.length / 4);
-    assert.ok(data.length >= 2 * 44100);
-    const peak = data.slice(48510, 83790).reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+    // Trimmed output covers [1.1, 1.9] (0.8s @ 44.1kHz = 35280 samples), not full 2s source.
+    assert.ok(data.length >= 34000 && data.length <= 37000, `expected trimmed 0.8s output, got ${data.length} samples`);
+    const peak = data.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
     if (!silent) {
+      const m4aOut = join(directory, 'trimmed.m4a');
+      await normalizeAudioFile(input, m4aOut, 1.1, 1.9);
+      const m4aBytes = (await readFile(m4aOut)).length;
+      assert.ok(m4aBytes > 0 && m4aBytes < wavBytes / 2, `expected compact .m4a (${m4aBytes}) << wav (${wavBytes})`);
+      const m4aSamples = execFileSync(ffmpegBin(), ['-loglevel', 'error', '-i', m4aOut, '-ac', '1', '-ar', '44100', '-f', 'f32le', '-']);
+      const m4aData = new Float32Array(m4aSamples.buffer, m4aSamples.byteOffset, m4aSamples.length / 4);
+      assert.ok(m4aData.length >= 33000 && m4aData.length <= 38000, `expected trimmed .m4a ~0.8s, got ${m4aData.length} samples`);
+      const m4aPeak = m4aData.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+      assert.ok(Math.abs(20 * Math.log10(m4aPeak) + 1) < 0.35, `m4a peak ${20 * Math.log10(m4aPeak)} dB`);
       const edited = join(directory, 'edited.wav');
       const middle = join(directory, 'middle.wav');
       execFileSync(ffmpegBin(), ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',

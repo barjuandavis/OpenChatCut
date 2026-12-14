@@ -4,6 +4,7 @@ import { execAgentRuntimeTool } from '../../src/agent/tools/agent-runtime-tools.
 import { execCaptionsTool } from '../../src/agent/tools/captions-tools.js';
 import { CORE_DATA_TOOL_NAMES, execCoreDataTool } from '../../src/agent/tools/core-data-tools.js';
 import { execMarkersTool } from '../../src/agent/tools/markers-tools.js';
+import { execLayoutTool } from '../../src/agent/tools/layout-tools.js';
 import { execReadProjectTool } from '../../src/agent/tools/read-project-tools.js';
 import { execScriptTool } from '../../src/agent/tools/script-tools.js';
 import { execFindTranscript } from '../../src/agent/tools/transcript-find.js';
@@ -110,6 +111,12 @@ export async function executeOfflineTool(
     const { executeOfflineJianyingExport } = await import('./offline-jianying-export.js');
     return executeOfflineJianyingExport(name, args, ctx);
   }
+  if (name === 'view_timeline_frames' || name === 'view_asset_frames') {
+    // Loaded lazily so Remotion stays out of the hot bundle until a headless
+    // external agent actually renders or extracts frames.
+    const { executeOfflineFramesTool } = await import('./offline-frames.js');
+    return executeOfflineFramesTool(name, args, ctx);
+  }
   if (name === EXPORT_VIDEO_TOOL_NAME) {
     // Loaded lazily for the same reason as the others: the export pipeline pulls
     // Remotion, which the desktop server bundle has no reason to carry until a
@@ -125,6 +132,7 @@ export async function executeOfflineTool(
   if (name === 'read_captions' || name === 'edit_captions') return execCaptionsTool(name, args, ctx);
   if (name === 'update_watermark') return execWatermarkTool(name, args, ctx);
   if (name === 'manage_markers') return execMarkersTool(name, args, ctx);
+  if (name === 'apply_layout') return execLayoutTool(name, args, ctx);
   if (name === 'read_project') return execReadProjectTool(name, args, ctx);
   if (name === 'read_transcript') return execReadTranscript(args, ctx);
   if (name === 'find_transcript') return execFindTranscript(args, ctx);

@@ -210,10 +210,57 @@ export async function targetMcpProject(
   const browser = editorBinding(projectId);
   if (browser && editorBindingMatches(browser)) {
     session.binding = browser;
+    session.staleReason = null;
     return browser;
   }
   session.offline = await OfflineExternalEditRuntime.create(projectId, editorUrl);
+  session.staleReason = null;
   return session.offline.binding();
+}
+
+export async function untargetMcpProject(session: McpBindingSession): Promise<{
+  ok: true;
+  released: boolean;
+  previousProjectId: string | null;
+  previousBindingMode: 'browser' | 'offline' | null;
+}> {
+  if (session.offline) {
+    const previous = session.offline;
+    const previousProjectId = previous.binding().projectId;
+    session.offline = null;
+    session.staleReason = null;
+    await previous.dispose();
+    return { ok: true, released: true, previousProjectId, previousBindingMode: 'offline' };
+  }
+  if (session.binding) {
+    const previousProjectId = session.binding.projectId;
+    session.binding = null;
+    session.staleReason = null;
+    if (session.id) cancelEditorCallsForOwner(session.id, 'cancelled', 'MCP session untargeted the project.');
+    return { ok: true, released: true, previousProjectId, previousBindingMode: 'browser' };
+  }
+  session.staleReason = null;
+  return { ok: true, released: false, previousProjectId: null, previousBindingMode: null };
+}
+
+export async function reclaimIdleSameClientOfflineOwner<T extends McpBindingSession>(
+  session: T,
+  projectId: string,
+  allSessions: Iterable<T>,
+  clientNameOf: (candidate: T) => string,
+  pendingDisposal?: Promise<void>,
+): Promise<void> {
+  if (pendingDisposal) await pendingDisposal;
+  const claimantName = clientNameOf(session);
+  if (!claimantName) return;
+  for (const other of allSessions) {
+    if (other === session || !other.offline || other.offline.binding().projectId !== projectId) continue;
+    if (clientNameOf(other) !== claimantName || other.offline.isBusy()) continue;
+    const stale = other.offline;
+    other.offline = null;
+    markMcpSessionStale(other, `Reclaimed idle offline lock for project ${projectId} after ${claimantName} reconnected.`);
+    await stale.dispose();
+  }
 }
 
 export function projectForRead(session: McpBindingSession, requested: unknown): string {

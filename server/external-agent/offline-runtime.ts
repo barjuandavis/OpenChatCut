@@ -13,7 +13,10 @@ import {
 } from '../../src/agent/external-edit-session.ts';
 import { assertOfflineToolAllowed } from './offline-tool-authorization.ts';
 import { offlineEditorCatalogs, type OfflineEditorCatalogs } from './offline-catalogs.ts';
-import { offlineAgentContext, offlineSessionInfo, projectedFailureMessage } from './offline-session-view.ts';
+import {
+  listOfflineEditSessions, offlineAgentContext, offlineSessionInfo,
+  projectedFailureMessage, recoverOfflineEditSession,
+} from './offline-session-view.ts';
 import type { AgentContext } from '../../src/agent/context.ts';
 import { ExternalEditorCallError, isProjectConnected } from './broker.ts';
 import { executeOfflineTool } from './offline-executor.ts';
@@ -31,30 +34,16 @@ import type {
 import type { ProjectEditOwnershipClaim } from './project-edit-ownership.ts';
 import { openOfflineSessionRun } from './offline-run-recovery.ts';
 import {
-  failedOfflineCommit,
-  isAppliedOfflineCommit,
-  publishAppliedOfflineReview,
-  publishOfflineReviewFailure,
-  rejectedOfflineCommit,
-  type AppliedOfflineCommit,
-  type OfflineReviewFailure,
+  failedOfflineCommit, isAppliedOfflineCommit, publishAppliedOfflineReview,
+  publishOfflineReviewFailure, rejectedOfflineCommit,
+  type AppliedOfflineCommit, type OfflineReviewFailure,
 } from './offline-review-outcome.ts';
 import {
-  ACTIVE_SESSION_STATUSES,
-  DEFAULT_PERSISTENCE,
-  requiredSessionId,
-  validateOfflineInvocation,
-  type OfflineEditPersistence,
-  type OfflineEditorBinding,
-  type OfflineRuntimeDependencies,
-  type VersionedOfflineSession,
+  ACTIVE_SESSION_STATUSES, DEFAULT_PERSISTENCE, requiredSessionId, validateOfflineInvocation,
+  type OfflineEditPersistence, type OfflineEditorBinding,
+  type OfflineRuntimeDependencies, type VersionedOfflineSession,
 } from './offline-runtime-support.ts';
-
-export type {
-  OfflineEditPersistence,
-  OfflineEditorBinding,
-  OfflineRuntimeDependencies,
-};
+export type { OfflineEditPersistence, OfflineEditorBinding, OfflineRuntimeDependencies };
 
 export class OfflineExternalEditRuntime {
   private readonly sessions = new Map<string, VersionedOfflineSession>();
@@ -66,6 +55,7 @@ export class OfflineExternalEditRuntime {
   private readonly executeTool: typeof executeOfflineTool;
   private readonly catalogs: OfflineEditorCatalogs;
   private operationTail: Promise<void> = Promise.resolve();
+  private activeOperations = 0;
   private expectedRevision: string;
   private baseDoc: OfflineStoredProject['doc'];
   private ownership: ProjectEditOwnershipClaim;
@@ -102,10 +92,13 @@ export class OfflineExternalEditRuntime {
     const persistence = dependencies.persistence ?? DEFAULT_PERSISTENCE;
     const claimed = await persistence.claimProject(projectId, randomUUID());
     if (claimed.status !== 'claimed') {
+      const leaseHint = claimed.status === 'busy' && typeof claimed.remainingLeaseMs === 'number' && Number.isFinite(claimed.remainingLeaseMs)
+        ? ` (lease expires in ${Math.max(1, Math.ceil(claimed.remainingLeaseMs / 1000))}s)`
+        : '';
       const message = claimed.status === 'missing'
         ? `Stored project ${projectId} does not exist or is invalid.`
         : claimed.status === 'busy'
-          ? `Project ${projectId} already has an active browser or offline editor.`
+          ? `Project ${projectId} already has an active ${claimed.ownerKind ?? 'browser or offline'} editor${leaseHint}. Call openchatcut_status for lock details or untarget_project from the owning session.`
           : `Project ${projectId} has an unsupported or corrupt ownership record.`;
       throw new ExternalEditorCallError('rejected', message);
     }
@@ -117,6 +110,9 @@ export class OfflineExternalEditRuntime {
   }
   binding(): OfflineEditorBinding {
     return { mode: 'offline', projectId: this.projectId, baseRevision: this.expectedRevision };
+  }
+  isBusy(): boolean {
+    return this.activeOperations > 0;
   }
   async validateAvailability(): Promise<void> {
     return this.runExclusive(() => this.validateAvailabilityLocked());
@@ -131,6 +127,10 @@ export class OfflineExternalEditRuntime {
       try {
         await this.validateAvailabilityLocked();
         const args = { ...rawArgs };
+        if (name === 'list_edit_sessions') return await listOfflineEditSessions(this.recoveryContext());
+        if (name === 'recover_edit_session') {
+          return await recoverOfflineEditSession(this.recoveryContext(), args.editSessionId, args.action);
+        }
         if (name === 'begin_edit_session') {
           return await this.begin(args.clientName, args.approvalMode, args.reuseExisting);
         }
@@ -157,13 +157,17 @@ export class OfflineExternalEditRuntime {
   dispose(): Promise<void> {
     if (this.disposal) return this.disposal;
     this.disposed = true;
-    for (const run of this.runs.values()) run.dispose();
+    const runs = [...this.runs.values()];
     this.failActiveSessions('cancelled');
-    this.disposal = this.persistence.releaseOwnership(this.ownership).catch((error: unknown) => {
+    const releaseOwnership = this.persistence.releaseOwnership(this.ownership).catch((error: unknown) => {
       process.emitWarning(
         `Failed to release offline project ownership: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
+    this.disposal = Promise.allSettled([
+      releaseOwnership,
+      ...runs.map((run) => run.disconnect()),
+    ]).then(() => undefined);
     return this.disposal;
   }
 
@@ -225,6 +229,16 @@ export class OfflineExternalEditRuntime {
     this.runs.set(session.id, run);
     this.sessions.set(session.id, { session, generation: 0 });
     return { ...this.info(session), resumed: checkpoint !== null && checkpoint !== undefined };
+  }
+
+  private recoveryContext() {
+    return {
+      projectId: this.projectId, expectedRevision: this.expectedRevision, baseDoc: this.baseDoc,
+      editorUrl: this.editorUrl, ownership: this.ownership, persistence: this.persistence,
+      sessions: this.sessions, runs: this.runs,
+      info: (session: ExternalEditSession) => this.info(session),
+      discard: (state: VersionedOfflineSession) => this.discard(state),
+    };
   }
 
   private async discard(state: VersionedOfflineSession): Promise<Record<string, unknown>> {
@@ -394,7 +408,10 @@ export class OfflineExternalEditRuntime {
   }
 
   private runExclusive<T>(operation: () => Promise<T> | T): Promise<T> {
-    const result = this.operationTail.then(operation, operation);
+    this.activeOperations += 1;
+    const result = this.operationTail.then(operation, operation).finally(() => {
+      this.activeOperations = Math.max(0, this.activeOperations - 1);
+    });
     this.operationTail = result.then(() => undefined, () => undefined);
     return result;
   }

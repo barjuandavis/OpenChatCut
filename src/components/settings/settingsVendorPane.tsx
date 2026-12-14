@@ -94,7 +94,14 @@ export function VendorPane({ page, hint, ctx }: {
         <div style={{ fontSize: 11.5, color: theme.textDim, marginTop: 3, paddingLeft: 26 }}>{t(hint)}</div>
       </div>
       <section style={fieldCardBox}>
-        {page.key === 'storage/projects' && <StorageLocationStatus status={ctx.status} refresh={ctx.refreshStatus} />}
+        {page.key === 'storage/projects' && (
+          <StorageLocationStatus
+            status={ctx.status}
+            refresh={ctx.refreshStatus}
+            removeSource={ctx.removeSourceOnRelocate}
+            onRemoveSourceChange={ctx.onRemoveSourceOnRelocateChange}
+          />
+        )}
         {page.note && <div style={pageNote}>{t(page.note)}</div>}
         {page.noteAction && <SettingsNoteAction config={page.noteAction} onOpenPage={ctx.openPage} />}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: page.note ? 9 : 0 }}>

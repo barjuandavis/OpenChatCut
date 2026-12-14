@@ -93,7 +93,7 @@ globalThis.fetch = async (input, init) => {
   }
   assert.equal(url, 'https://search.parallel.ai/mcp');
   const headers = new Headers(init?.headers);
-  assert.equal(headers.get('User-Agent'), 'OpenChatCut (+https://github.com/0xsline/OpenChatCut)');
+  assert.equal(headers.get('User-Agent'), 'OpenChatCut');
   assert.equal(headers.get('Authorization'), null, 'no ambient credentials enter anonymous MCP');
   if (init?.method === 'GET') return new Response('', { status: 405 });
   const message = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;

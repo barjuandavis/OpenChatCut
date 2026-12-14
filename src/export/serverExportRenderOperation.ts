@@ -108,7 +108,7 @@ function submissionBody(
   codec: ExportCodec,
   operationId: string,
 ) {
-  const { state, project, timelineId, base, resolution, fps, requestedVideoBitrate } = context.options;
+  const { state, project, timelineId, base, resolution, fps, requestedVideoBitrate, encoderPreference } = context.options;
   const body: Record<string, unknown> = {
     state, format, codec, name: base, operationId,
     ...(project && timelineId ? { project, timelineId } : {}),
@@ -117,6 +117,7 @@ function submissionBody(
   body.resolution = resolution;
   if (fps !== state.fps) body.fps = fps;
   if (requestedVideoBitrate !== undefined) body.videoBitrate = requestedVideoBitrate;
+  if (codec === 'h264' && encoderPreference && encoderPreference !== 'auto') body.encoder = encoderPreference;
   return body;
 }
 

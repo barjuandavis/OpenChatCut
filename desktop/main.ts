@@ -24,7 +24,6 @@ import {
 import { installProjectStoreIpc } from './project-store-ipc.ts';
 import { installEditorAuthIpc } from './editor-auth-ipc.ts';
 import { installDesktopUpdateIpc } from './update-ipc.ts';
-import { supportsDirectDesktopUpdates } from './update-service.ts';
 import { installDesktopInferenceIpc } from './native-inference-ipc.ts';
 import { detectDesktopHardwareProfile } from './native-hardware-profile.ts';
 import { installDirectoryWatchIpc } from './directory-watch-ipc.ts';
@@ -365,11 +364,7 @@ async function boot(): Promise<void> {
   installProjectStoreIpc(origin);
   installEditorAuthIpc(origin);
   installDesktopUpdateIpc(origin, {
-    enabled: supportsDirectDesktopUpdates({
-      packaged: app.isPackaged,
-      smoke: SMOKE,
-      platform: process.platform,
-    }),
+    enabled: false,
   });
   directoryWatchForRestart = installDirectoryWatchIpc(origin);
   ipcMain.handle(AGENT_LOCAL_MEDIA_CHANNEL, trustedDesktopHandler(origin,
@@ -408,7 +403,7 @@ async function boot(): Promise<void> {
   const hardware = await detectDesktopHardwareProfile(app);
   const desktopInference = installDesktopInferenceIpc(
     origin,
-    modelCachePath(app.getPath('home')),
+    modelCachePath(app.getPath('home'), runtimeProfile().rootDir),
     hardware,
   );
   onAcceptedShutdown(app, () => desktopInference.dispose(), (error) => console.error('[desktop] inference shutdown failed:', error));

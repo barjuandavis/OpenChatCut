@@ -3,8 +3,13 @@ import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 export const MCP_CONTROL_TOOLS: Tool[] = [
   {
     name: 'openchatcut_status',
-    description: 'Show connected OpenChatCut editors, this transport session binding, and capability status.',
-    inputSchema: { type: 'object', properties: {} },
+    description: 'Show connected OpenChatCut editors, this transport session binding, active project lock holder/lease TTL, and capability status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Optional project id to inspect lock ownership and remaining lease TTL.' },
+      },
+    },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -37,12 +42,18 @@ export const MCP_CONTROL_TOOLS: Tool[] = [
   },
   {
     name: 'target_project',
-    description: 'Permanently bind this MCP transport to a live browser editor, or to an existing stored project through the offline fallback.',
+    description: 'Bind this MCP transport to a live browser editor, or to an existing stored project through the offline fallback.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' }, editorBaseUrl: { type: 'string' } },
       required: ['projectId'],
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'untarget_project',
+    description: 'Release this MCP transport session project binding and any held offline project ownership or run leases without closing the connection.',
+    inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {

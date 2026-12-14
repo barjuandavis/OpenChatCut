@@ -24,7 +24,7 @@ function dropStaleNormalization(before: TimelineState, after: TimelineState): Ti
     if (!old || old === item || !item.normalizedAudioSrc
       || old.normalizedAudioSrc !== item.normalizedAudioSrc || !normalizationStale(old, item)) return item;
     changed = true;
-    return { ...item, normalizedAudioSrc: undefined };
+    return { ...item, normalizedAudioSrc: undefined, normalizedAudioStartFrame: undefined };
   });
   return changed ? { ...after, items } : after;
 }

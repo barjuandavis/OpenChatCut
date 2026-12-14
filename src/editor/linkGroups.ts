@@ -166,17 +166,18 @@ export function retimeItemWithGroups(
   return { ...state, items: state.items.map((item) => replacements.get(item.id) ?? item) };
 }
 
-/** Expand ripple shifts across sync-lock groups; conflicting deltas reject the edit. */
+/** Expand ripple shifts across sync-lock (and optionally linked) groups; conflicting deltas reject the edit. */
 export function expandSyncLockShifts(
   state: Pick<TimelineState, 'linkGroups'>,
   initial: ReadonlyMap<string, number>,
+  includeLinked = false,
 ): Map<string, number> | null {
   const shifts = new Map(initial);
   let changed = true;
   while (changed) {
     changed = false;
     for (const group of state.linkGroups ?? []) {
-      if (group.mode !== 'sync-lock') continue;
+      if (group.mode !== 'sync-lock' && !(includeLinked && group.mode === 'linked')) continue;
       const deltas = [...new Set(group.itemIds.flatMap((id) => shifts.has(id) ? [shifts.get(id)!] : []))];
       if (!deltas.length) continue;
       if (deltas.length > 1) return null;
@@ -198,8 +199,9 @@ export function applyRippleShifts(
   state: TimelineState,
   initial: ReadonlyMap<string, number>,
   protectedIds: ReadonlySet<string> = new Set<string>(),
+  includeLinked = false,
 ): TimelineState | null {
-  const shifts = expandSyncLockShifts(state, initial);
+  const shifts = expandSyncLockShifts(state, initial, includeLinked);
   if (!shifts) return null;
   for (const item of state.items) {
     const delta = shifts.get(item.id);

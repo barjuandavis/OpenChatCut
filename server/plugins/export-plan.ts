@@ -13,6 +13,7 @@ import {
 } from '../../src/export/mediaSettings.ts';
 import { MAX_VIDEO_BITRATE_BPS, MIN_VIDEO_BITRATE_BPS } from '../../src/export/bitrate.ts';
 import { sanitizeFileName } from '../file-name.ts';
+import { isKnownH264Encoder, type H264Encoder } from '../media-acceleration.ts';
 
 export { EXPORT_FPS_OPTIONS, EXPORT_RESOLUTIONS, exportScale } from '../../src/export/mediaSettings.ts';
 export type { ExportResolution } from '../../src/export/mediaSettings.ts';
@@ -32,6 +33,7 @@ export type ExportRequest = {
   resolution?: ExportResolution;
   fps?: number;
   videoBitrate?: number;
+  encoder?: H264Encoder;
 };
 
 export type ExportTimeline = {
@@ -60,6 +62,7 @@ export interface ExportPlan {
   scale: number;
   retimeFps: number | undefined;
   videoBitrate: number | undefined;
+  encoder?: H264Encoder;
 }
 
 class ExportRequestError extends Error {}
@@ -169,6 +172,14 @@ export function planExport(body: ExportRequest | null): ExportPlan {
   if (format === 'video' && codec === 'prores' && body?.videoBitrate !== undefined) {
     throw new ExportRequestError('prores mezzanine export does not accept videoBitrate');
   }
+  if (body?.encoder !== undefined) {
+    if (format !== 'video' || codec !== 'h264') {
+      throw new ExportRequestError('encoder applies to H.264 video exports only');
+    }
+    if (!isKnownH264Encoder(body.encoder)) {
+      throw new ExportRequestError('encoder must be a supported H.264 encoder');
+    }
+  }
   validateVideoParams(body, format);
   const totalFrames = nestedDuration === undefined
     ? exportDuration(state)
@@ -214,5 +225,6 @@ export function planExport(body: ExportRequest | null): ExportPlan {
     scale: size.scale,
     retimeFps,
     videoBitrate: format === 'video' && codec !== 'prores' ? body?.videoBitrate : undefined,
+    ...(format === 'video' && codec === 'h264' && body?.encoder ? { encoder: body.encoder } : {}),
   };
 }

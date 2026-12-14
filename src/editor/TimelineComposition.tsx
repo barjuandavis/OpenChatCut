@@ -355,11 +355,9 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
         const eb = extendBefore.get(item.id) ?? 0;
         const ea = extendAfter.get(item.id) ?? 0;
         const entrance = entranceOf.get(item.id);
-        // Captions off hides on-screen text clips too (render-layer only).
-        // Shares captionOverlayVisible with the toolbar so the CC button and the
-        // picture can never disagree about an unset captionsHidden flag.
+        // Captions off hides caption-linked motion-graphic overlays, never standalone text clips.
         const captionsOff = !captionOverlayVisible(state);
-        const hiddenByCaptions = captionsOff && previewTextEditFields(item) !== null;
+        const hiddenByCaptions = captionsOff && item.kind !== 'text' && previewTextEditFields(item) !== null;
         const fillBackground = isBackgroundFillActive(state, item);
         const foreground = (
           <ClipWrapper item={item} frameOffset={-eb} hiddenByCaptions={hiddenByCaptions}>

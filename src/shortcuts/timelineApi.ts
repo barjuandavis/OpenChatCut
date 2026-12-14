@@ -13,6 +13,7 @@ export interface TimelineShortcutApi {
   fitToView: () => void;
   zoomBy: (factor: number) => void;
   splitAtPlayhead: () => void;
+  addTextAtPlayhead: () => void;
   nudgeSelected: (deltaFrames: number) => void;
   trimSelectedToPlayhead: (side: 'start' | 'end') => void;
   selectDirection: (direction: 'backward' | 'forward') => void;

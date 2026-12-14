@@ -9,6 +9,8 @@ import {
   h264FfmpegOverride,
   remotionHardwareAcceleration,
   resolveH264VideoBitrate,
+  resolveMediaCacheSizeInBytes,
+  resolveOffthreadVideoCacheSizeInBytes,
   resolveOffthreadVideoThreads,
   resolveRenderConcurrency,
   withEncoderProfileFallback,
@@ -18,6 +20,7 @@ import {
 import { compensateAacEncoderDelay, remotionFfRunner, rendersRemotionAacTrack } from './aac-encoder-delay.mjs';
 import { renderDirectHardware } from './direct-hardware.mjs';
 import { assertMaterializedRenderSnapshot, normalizeH264Profile } from './render-contract.mjs';
+import { prepareRenderInputProps } from './render-props.mjs';
 import { resolveRenderTimeout } from './render-timeout.mjs';
 import { getServeUrl } from './serve-bundle.mjs';
 import { resolveServerVideoDecoder } from './video-decoder.mjs';
@@ -49,7 +52,7 @@ const hardwareBinariesDirectory = () => process.env.CC_REMOTION_HARDWARE_BINARIE
 /** Every server render tells the composition which decoder feeds its video
  *  frames (see video-decoder.mjs); the Player and browser export never set it. */
 function serverInputProps(props) {
-  return { ...props, serverVideoDecoder: resolveServerVideoDecoder() };
+  return prepareRenderInputProps({ ...props, serverVideoDecoder: resolveServerVideoDecoder() });
 }
 
 export function currentRenderConcurrency() {
@@ -67,6 +70,9 @@ export function remotionHardwareFfmpegPath() {
 }
 
 const offthreadVideoThreads = () => resolveOffthreadVideoThreads();
+const offthreadVideoCacheSizeInBytes = () => resolveOffthreadVideoCacheSizeInBytes();
+const mediaCacheSizeInBytes = (concurrency = currentRenderConcurrency()) =>
+  resolveMediaCacheSizeInBytes({ concurrency });
 function remotionCancelSignal(signal) {
   if (!signal) return undefined;
   const cancellation = makeCancelSignal();
@@ -167,10 +173,13 @@ async function renderMediaOptimized(options) {
       scale: renderOptions.scale ?? 1,
     })
     : null;
+  const concurrency = currentRenderConcurrency();
   const hardwareOptions = {
     ...renderOptions,
-    concurrency: currentRenderConcurrency(),
+    concurrency,
     offthreadVideoThreads: offthreadVideoThreads(),
+    offthreadVideoCacheSizeInBytes: offthreadVideoCacheSizeInBytes(),
+    mediaCacheSizeInBytes: mediaCacheSizeInBytes(concurrency),
     hardwareAcceleration,
     ...(customOverride ? { ffmpegOverride: customOverride } : {}),
     // The packaged app cannot chmod or spawn the compositor inside app.asar, so every
@@ -262,6 +271,8 @@ export async function renderTimeline({
       inputProps,
       binariesDirectory: binariesDirectory(),
       browserExecutable: browserExecutable(),
+      offthreadVideoCacheSizeInBytes: offthreadVideoCacheSizeInBytes(),
+      mediaCacheSizeInBytes: mediaCacheSizeInBytes(1),
       timeoutInMilliseconds: renderTimeoutInMilliseconds(),
     },
     run: (composition, browser) => renderMediaOptimized({
@@ -336,6 +347,8 @@ export async function renderClip({
       inputProps,
       binariesDirectory: binariesDirectory(),
       browserExecutable: browserExecutable(),
+      offthreadVideoCacheSizeInBytes: offthreadVideoCacheSizeInBytes(),
+      mediaCacheSizeInBytes: mediaCacheSizeInBytes(1),
       timeoutInMilliseconds: renderTimeoutInMilliseconds(),
     },
     run: (composition, browser) => renderMediaOptimized({
@@ -408,6 +421,8 @@ export async function renderTimelineStills({
       puppeteerInstance: browser,
       browserExecutable: browserExecutable(),
       binariesDirectory: binariesDirectory(),
+      offthreadVideoCacheSizeInBytes: offthreadVideoCacheSizeInBytes(),
+      mediaCacheSizeInBytes: mediaCacheSizeInBytes(1),
       timeoutInMilliseconds: renderTimeoutInMilliseconds(),
     });
     signal?.throwIfAborted();
@@ -425,6 +440,8 @@ export async function renderTimelineStills({
         browserExecutable: browserExecutable(),
         binariesDirectory: binariesDirectory(),
         offthreadVideoThreads: offthreadVideoThreads(),
+        offthreadVideoCacheSizeInBytes: offthreadVideoCacheSizeInBytes(),
+        mediaCacheSizeInBytes: mediaCacheSizeInBytes(1),
         output: null,
         puppeteerInstance: browser,
         timeoutInMilliseconds: renderTimeoutInMilliseconds(),

@@ -141,8 +141,8 @@ export function TimelineToolbar({
   const [motionTrackingOpen, setMotionTrackingOpen] = useState(false);
   const modalFocus = useFocusReturn();
   const captionTracks = captionTrackEntries(state).filter((entry) => entry.captions);
-  // On-screen text clips count as captions for the toggle (render-layer hidden with them).
-  const textClipCount = state.items.filter((item) => item.kind === 'text' || item.kind === 'motion-graphic').length;
+  // Motion-graphic overlays with text still follow the captions toggle; standalone text clips stay independent.
+  const textClipCount = state.items.filter((item) => item.kind === 'motion-graphic').length;
   const hasCaptions = captionTracks.length > 0 || textClipCount > 0;
   return (
     <>
@@ -174,6 +174,7 @@ export function TimelineToolbar({
         />
         <TB icon="blade" title={t('Blade mode (B): click a clip to split it there')} active={editMode === 'blade'} onClick={() => invokeAction('interaction-mode-blade', undefined, 'toolbar')} />
         <TB icon="pencil" title={t('Pen mode (P): click the selected clip to draw keyframes (visual clips = opacity, audio clips = volume; vertical = value; drag a point to change frame/value, right-click to delete)')} active={editMode === 'pen'} onClick={() => invokeAction('interaction-mode-pen', undefined, 'toolbar')} />
+        <TB icon="text" title={t('Add text clip at playhead (T)')} onClick={() => invokeAction('add-text', undefined, 'toolbar')} />
         <TB icon="scissors" title={t('Split the selected clip at the playhead (C)')} onClick={() => invokeAction('split', undefined, 'toolbar')} />
         <TB icon="magnet" title={snapping ? t('Snapping: on (S)') : t('Snapping: off (S)')} active={snapping} onClick={() => invokeAction('snapping', undefined, 'toolbar')} />
         <ToolSep />

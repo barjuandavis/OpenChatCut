@@ -16,7 +16,9 @@
 // work inside the application bundle no longer happens before the first tick.
 import { app, dialog } from 'electron';
 import { RUNTIME_ASSET_ADVICE } from './runtime-preflight.ts';
-import { join } from 'node:path';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { resolvePackagedSiblingDataDir } from './runtime-profile.ts';
+import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -25,14 +27,56 @@ import { setTimeout as delay } from 'node:timers/promises';
 // (issue #40). Must run before app 'ready'; js-flags apply to every V8 instance.
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=6144');
 
+function hasLegacyPackagedData(home: string, legacyUserData: string): boolean {
+  const legacyRoot = join(home, '.openchatcut');
+  if (existsSync(join(legacyRoot, 'project-store-v1.sqlite3'))
+    || existsSync(join(legacyRoot, 'project-store-v1'))
+    || existsSync(join(legacyRoot, 'project-store-v1.json'))) {
+    return true;
+  }
+  const legacyUploads = join(legacyUserData, 'public', 'media', 'uploads');
+  try {
+    return existsSync(legacyUploads) && readdirSync(legacyUploads).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 async function start(): Promise<void> {
+  const originalUserData = app.getPath('userData');
+  const home = homedir();
+  if (!process.env.OPENCHATCUT_DEV_PROFILE_ID?.trim() && !process.env.OPENCHATCUT_DATA_DIR?.trim()) {
+    const legacyInstallData = app.isPackaged && process.platform === 'win32'
+      ? join(dirname(process.execPath), 'data')
+      : null;
+    const legacyInstallHasStore = Boolean(
+      legacyInstallData && existsSync(join(legacyInstallData, 'project-store-v1.sqlite3')),
+    );
+    const sibling = resolvePackagedSiblingDataDir({
+      isPackaged: app.isPackaged, platform: process.platform, execPath: process.execPath,
+      appDataDir: app.getPath('appData'), localAppDataDir: process.env.LOCALAPPDATA, homeDir: home,
+    });
+    const siblingHasStore = Boolean(sibling && existsSync(join(sibling, 'project-store-v1.sqlite3')));
+    if (legacyInstallData && legacyInstallHasStore) {
+      // Preserve an existing install-local data/ store so upgrades do not hide user projects.
+      process.env.OPENCHATCUT_DEFAULT_DATA_DIR = legacyInstallData;
+    } else if (sibling && (siblingHasStore || !hasLegacyPackagedData(home, originalUserData))) {
+      process.env.OPENCHATCUT_DEFAULT_DATA_DIR = sibling;
+    }
+  }
   // Do this before app-main imports runtime-profile.ts and opens any database.
   // Isolated development and explicitly pinned roots never consume a user's task.
   if (process.env.CC_SMOKE !== '1' && !process.env.OPENCHATCUT_DEV_PROFILE_ID?.trim() && !process.env.OPENCHATCUT_DATA_DIR?.trim()) {
     const { readPendingRelocation, runPendingStorageRelocation } = await import('../server/storage-relocation.ts');
-    const home = homedir();
     const pending = await readPendingRelocation(home);
     if (pending && pending.state !== 'failed') {
+      // Match the exiting parent's userData path before requesting the single-instance
+      // lock so Chromium locks the exact same mutex/socket while the parent shuts down.
+      const sourceUserData = join(pending.source, 'electron-user-data');
+      if (app.isPackaged && existsSync(sourceUserData)) {
+        app.setPath('userData', sourceUserData);
+        app.setPath('sessionData', sourceUserData);
+      }
       // A relaunched child can start before its parent releases the instance lock.
       for (let attempt = 0; !app.hasSingleInstanceLock() && attempt < 20; attempt++) {
         if (app.requestSingleInstanceLock()) break;
@@ -40,7 +84,9 @@ async function start(): Promise<void> {
       }
       if (!app.hasSingleInstanceLock()) { app.quit(); return; }
       try {
-        await runPendingStorageRelocation(join(app.isPackaged ? app.getPath('userData') : process.cwd(), '.env.local'), home);
+        const scopedConfig = join(sourceUserData, '.env.local');
+        const legacyConfig = join(app.isPackaged ? originalUserData : process.cwd(), '.env.local');
+        await runPendingStorageRelocation(existsSync(scopedConfig) ? scopedConfig : legacyConfig, home);
       } catch (error) {
         const unresolvedCommit = (await readPendingRelocation(home))?.state === 'committing';
         dialog.showErrorBox('工程迁移未完成 / Storage relocation incomplete', [
@@ -51,6 +97,31 @@ async function start(): Promise<void> {
         ].join('\n'));
         if (unresolvedCommit) { app.exit(1); return; }
       }
+    }
+  }
+  if (app.isPackaged) {
+    const { resolveRuntimeProfile } = await import('../server/runtime-profile.ts');
+    const { rootDir } = resolveRuntimeProfile();
+    // Redirect Electron userData & temp into the active storage root whenever a
+    // dedicated storage root (sibling OpenChatCut-data/ or configured pointer) is active,
+    // keeping legacy upgrades on their existing userData until migrated.
+    const usingDedicatedRoot = Boolean(
+      process.env.OPENCHATCUT_DATA_DIR?.trim()
+      || process.env.OPENCHATCUT_DEFAULT_DATA_DIR?.trim()
+      || rootDir !== join(home, '.openchatcut'),
+    );
+    if (usingDedicatedRoot) {
+      const userData = join(rootDir, 'electron-user-data');
+      const temp = join(rootDir, 'temp');
+      mkdirSync(userData, { recursive: true });
+      mkdirSync(temp, { recursive: true });
+      const config = join(userData, '.env.local');
+      const legacy = join(originalUserData, '.env.local');
+      if (!existsSync(config) && existsSync(legacy)) copyFileSync(legacy, config, constants.COPYFILE_EXCL);
+      app.setPath('userData', userData);
+      app.setPath('sessionData', userData);
+      app.setPath('temp', temp);
+      process.env.TEMP = process.env.TMP = process.env.TMPDIR = temp;
     }
   }
   // Relative and marked external on purpose: desktop:build:main emits

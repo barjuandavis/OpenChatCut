@@ -169,7 +169,7 @@ export function captionOverlayVisible(s: TimelineState): boolean {
   if (s.captionsHidden === true) return false;
   if (s.captionsHidden === false) return true;
   if (captionTrackEntries(s).some((entry) => entry.captions?.enabled)) return true;
-  return s.items.some((item) => item.kind === 'text' || item.kind === 'motion-graphic');
+  return s.items.some((item) => item.kind === 'motion-graphic');
 }
 
 /** total timeline length = last item's end (min 1s). */

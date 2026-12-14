@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { ASR_MODELS, asrModelFile, type AsrModelFile } from '../../shared/asr-models.ts';
+import { resolveRuntimeProfile, runtimeProfile } from '../runtime-profile.ts';
 import { modelCachePath } from '../../shared/model-cache-path.ts';
 import { MODEL_PACKS, type ModelPackFile } from '../../shared/model-packs/catalog.ts';
 import {
@@ -99,9 +100,15 @@ export function __getAbsentSourcesForVerify(): ReadonlyMap<string, readonly stri
   return new Map([...absentSourcesByModel].map(([modelId, set]) => [modelId, [...set]]));
 }
 
+const INITIAL_HOME = homedir();
+
 /** Shared user-data cache; never exposed through public/ or bundled into dist. */
 export function modelCacheDir(): string {
-  return modelCachePath(homedir());
+  const home = homedir();
+  const rootDir = home !== INITIAL_HOME
+    ? resolveRuntimeProfile(process.env, { homeDir: home }).rootDir
+    : runtimeProfile().rootDir;
+  return modelCachePath(home, rootDir);
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

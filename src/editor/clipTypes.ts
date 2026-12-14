@@ -173,9 +173,12 @@ export interface TimelineItem extends TranscriptCarrier {
   multicamAngleId?: string;
   /** 0..1 playback volume (default 1) — audio + video */
   volume?: number;
-  /** Full-length audio renders, aligned to the original media's source clock. */
+  /** Full-length VST3 audio render, aligned to the original media's source clock. */
   processedAudioSrc?: string;
+  /** Normalized audio render (compact trimmed .m4a, or legacy full-length .wav). */
   normalizedAudioSrc?: string;
+  /** Source frame where `normalizedAudioSrc` begins (0 / undefined for legacy full-length WAVs). */
+  normalizedAudioStartFrame?: number;
   /** source in-point (frames) for video/audio trimming or a nested sequence source window */
   srcInFrame?: number;
   /** fade in/out durations (frames): opacity ramp for visual clips, volume ramp

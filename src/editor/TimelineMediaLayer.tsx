@@ -11,6 +11,7 @@ import { firstGlEffect } from '../gl/clipEffects';
 import { selectEffectPreviewAdapter, type SelectedPreviewStatusListener } from '../gl/previewAdapter';
 import { itemEditOpts, itemWindow, keptSegments } from '../transcript/edit';
 import { hasOperationalTranscript } from '../transcript/types';
+import { normalizedAudioOffsetFrame } from '../audio/normalizeAudio';
 import { voiceIsolationMix } from '../audio/voiceMix';
 import { audibleTranscriptSegments } from './audioTranscriptGuard';
 import { backgroundFillAppearanceFor, backgroundFillFilter } from './backgroundFill';
@@ -52,7 +53,16 @@ function MixedRuntimeAudio({ item, browserRenderer, volume, ...props }: Omit<Bro
   browserRenderer: boolean;
 }) {
   const rendered = item.normalizedAudioSrc ?? item.processedAudioSrc;
-  if (rendered) return <RuntimeAudio browserRenderer={browserRenderer} {...props} src={rendered} volume={volume} />;
+  if (rendered) {
+    const audioOffset = item.normalizedAudioSrc ? normalizedAudioOffsetFrame(item) : 0;
+    const trimBefore = audioOffset > 0
+      ? Math.max(0, (props.trimBefore ?? 0) - audioOffset)
+      : props.trimBefore;
+    const trimAfter = audioOffset > 0 && props.trimAfter !== undefined
+      ? Math.max(trimBefore ?? 0, props.trimAfter - audioOffset)
+      : props.trimAfter;
+    return <RuntimeAudio browserRenderer={browserRenderer} {...props} trimBefore={trimBefore} trimAfter={trimAfter} src={rendered} volume={volume} />;
+  }
   if (!item.denoisedSrc) {
     return <RuntimeAudio browserRenderer={browserRenderer} {...props} src={item.src!} volume={volume} />;
   }

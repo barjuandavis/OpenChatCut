@@ -58,6 +58,7 @@ export type PollResult =
     name?: string;
     sizeBytes?: number;
     codec?: string;
+    encoder?: string;
     durationSeconds?: number;
     width?: number;
     height?: number;
@@ -169,6 +170,7 @@ async function pollOnce(renderId: string): Promise<PollResult> {
       name: result.name,
       sizeBytes: result.sizeBytes,
       codec: result.codec,
+      ...(result.encoder?.id ? { encoder: result.encoder.id } : {}),
       durationSeconds: result.durationSeconds,
       width: result.width,
       height: result.height,
@@ -204,6 +206,7 @@ async function submitRenderJob(args: Args, ctx: AgentContext): Promise<unknown> 
     if (typeof args.fps === 'number') body.fps = args.fps;
     if (typeof args.videoBitrate === 'number') body.videoBitrate = args.videoBitrate;
     if (typeof args.codec === 'string') body.codec = args.codec;
+    if (typeof args.encoder === 'string') body.encoder = args.encoder;
     if (typeof args.name === 'string') body.name = args.name;
     if (typeof args.startFrame === 'number') body.startFrame = args.startFrame;
     if (typeof args.endFrameExclusive === 'number') body.endFrameExclusive = args.endFrameExclusive;
@@ -213,7 +216,9 @@ async function submitRenderJob(args: Args, ctx: AgentContext): Promise<unknown> 
     const renderId = await submitJob(body);
     sessionJobs.push({ renderId, timelineId, saveToMediaPool: !!savePlan });
     if (projectId) {
-      const codec = format === 'audio' ? 'mp3' : args.codec === 'vp8' ? 'vp8' : 'h264';
+      const codec = format === 'audio'
+        ? 'mp3'
+        : args.codec === 'vp8' ? 'vp8' : args.codec === 'prores' ? 'prores' : 'h264';
       const extension = format === 'audio' && args.codec === 'wav'
         ? 'wav'
         : exportMediaExtension(format, codec);

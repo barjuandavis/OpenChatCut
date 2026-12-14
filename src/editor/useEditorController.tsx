@@ -68,6 +68,7 @@ function useEditorEnvironmentStage(props: EditorProps, base: BaseStage) {
     setPreviewState: agent.setPreviewState,
   });
   const normalizeAudio = useEditorNormalizeAudio({
+    state: base.state,
     stateRef: agent.stateRef,
     docRef: agent.docRef,
     commands: base.commands,

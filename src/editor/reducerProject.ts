@@ -214,6 +214,7 @@ function projectReduceStep(p: ProjectDoc, a: AnyAction, magnetise: boolean): Pro
           if (!timing) return item;
           const {
             normalizedAudioSrc: _normalizedAudioSrc,
+            normalizedAudioStartFrame: _normalizedAudioStartFrame,
             processedAudioSrc: _processedAudioSrc,
             denoisedSrc: _staleDenoisedSrc,
             denoiseStrength: _staleDenoiseStrength,
