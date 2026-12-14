@@ -220,19 +220,20 @@ export function SharedVideoVisualGroup({ group, fit, muted, canvasW, canvasH, pr
   const item = group.find((candidate) => timelineFrame >= candidate.startFrame
     && timelineFrame < candidate.startFrame + candidate.durationInFrames) ?? first;
   const localFrame = timelineFrame - item.startFrame;
-  const appearance = appearanceAt(item, localFrame, false, { width: canvasW, height: canvasH });
+  const clipFit: AspectFit = item.transform?.fit ?? fit;
+  const appearance = appearanceAt(item, localFrame, false, { width: canvasW, height: canvasH }, clipFit);
   const sourceWidth = item.width ?? canvasW;
   const sourceHeight = item.height ?? canvasH;
   const rect = visibleVisualFrameRect(
     { width: canvasW, height: canvasH },
     { width: sourceWidth, height: sourceHeight },
-    fit,
+    clipFit,
   );
   const resolvedRadius = clampVisualBorderRadius(appearance.borderRadius, rect);
   const style: CSSProperties = {
     width: '100%',
     height: '100%',
-    objectFit: objectFitInsideVisualFrame(fit),
+    objectFit: objectFitInsideVisualFrame(clipFit),
   };
   let visual = (
     <RuntimeVideo browserRenderer={browserRenderer} src={first.src} trimBefore={first.srcInFrame ?? 0}

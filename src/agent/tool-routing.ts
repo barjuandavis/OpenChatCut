@@ -44,7 +44,7 @@ const ROUTING_GROUPS: readonly RoutingGroup[] = [
       'aspect ratio', 'canvas ratio', 'vertical video', 'landscape video',
       '画幅', '横转竖', '竖转横', '视频比例', '画布比例',
     ],
-    tools: ['set_aspect_ratio', 'apply_layout', 'auto_reframe'],
+    tools: ['set_aspect_ratio', 'apply_layout', 'auto_reframe', 'track_subject'],
   },
   {
     requestContext: [
@@ -142,7 +142,7 @@ const ROUTING_GROUPS: readonly RoutingGroup[] = [
       '镜头', '高光', '节拍', '卡点', '重拍', '节奏', '多机位', '重构图', '调色', '分析',
     ],
     tools: [
-      'view_timeline_frames', 'view_asset_frames', 'detect_scenes', 'find_highlights', 'auto_reframe',
+      'view_timeline_frames', 'view_asset_frames', 'detect_scenes', 'find_highlights', 'auto_reframe', 'track_subject',
       'multicam_sync', 'change_cam', 'inspect_color', 'auto_grade', 'detect_beats', 'inspect_music',
       'music_image_plan', 'sync_images_to_music',
       'review_scene_plan',

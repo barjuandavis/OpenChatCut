@@ -83,8 +83,11 @@ export interface Keyframe {
   easing?: KeyframeEasing;
 }
 
-/** keyframable properties (PRD §4.5: Position/scale/transparency/rotation can be K frames; volume is the audio/video volume envelope) */
-export type KeyframeProp = 'x' | 'y' | 'scale' | 'scaleX' | 'scaleY' | 'rotation' | 'opacity' | 'borderRadius' | 'volume';
+/** keyframable properties (PRD §4.5: Position/scale/transparency/rotation can be K frames; crop edges & volume are also keyframable) */
+export type KeyframeProp =
+  | 'x' | 'y' | 'scale' | 'scaleX' | 'scaleY' | 'rotation' | 'opacity' | 'borderRadius'
+  | 'cropLeft' | 'cropTop' | 'cropRight' | 'cropBottom'
+  | 'volume';
 /** per-prop sparse keyframe curves on an item (sorted by frame — reducer invariant) */
 export type ItemKeyframes = Partial<Record<KeyframeProp, Keyframe[]>>;
 
@@ -98,6 +101,14 @@ export interface FlexCrop {
   top?: number;
   right?: number;
   bottom?: number;
+}
+
+/** Source-pixel crop rectangle in intrinsic media pixel coordinates. */
+export interface SourcePixelCrop {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 /** per-clip visual transform (scale/position/rotation) — scale tab */
@@ -118,6 +129,10 @@ export interface ClipTransform {
   opacity?: number;
   /** clipped layer corner radius in composition pixels */
   borderRadius?: number;
+  /** Per-clip aspect fit override; defaults to timeline-wide fit when unset. */
+  fit?: 'contain' | 'cover';
+  /** Optional source-pixel crop rectangle (mapped to canvas space at render time). */
+  sourceCrop?: SourcePixelCrop;
   /** crop the full-canvas layer to a sub-rect (split-screen / for PiP) */
   crop?: FlexCrop;
 }

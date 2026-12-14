@@ -15,7 +15,8 @@ interface BuildTrackingActionsOptions {
 function visibleScale(state: TimelineState, source: TimelineItem, result: TrackingResult): number {
   const mediaWidth = source.width ?? result.videoWidth;
   const mediaHeight = source.height ?? result.videoHeight;
-  const scale = (state.fit ?? 'contain') === 'cover'
+  const fit = source.transform?.fit ?? state.fit ?? 'contain';
+  const scale = fit === 'cover'
     ? Math.max(state.width / mediaWidth, state.height / mediaHeight)
     : Math.min(state.width / mediaWidth, state.height / mediaHeight);
   return scale * (source.transform?.scale ?? 1);

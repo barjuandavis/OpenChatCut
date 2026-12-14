@@ -73,20 +73,50 @@ function parseCropArg(
   return { crop };
 }
 
+function parseSourceCropArg(
+  raw: unknown,
+): { sourceCrop?: ClipTransform['sourceCrop']; clear?: true; error?: string } {
+  if (raw === null) return { clear: true };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { error: 'transform.sourceCrop must be null (clear) or {x,y,width,height} in source pixels' };
+  }
+  const src = raw as Record<string, unknown>;
+  const x = finiteNum(src.x);
+  const y = finiteNum(src.y);
+  const width = finiteNum(src.width);
+  const height = finiteNum(src.height);
+  if (x === undefined || x < 0 || y === undefined || y < 0) {
+    return { error: 'transform.sourceCrop x and y must be finite numbers ≥ 0 (source px)' };
+  }
+  if (width === undefined || width <= 0 || height === undefined || height <= 0) {
+    return { error: 'transform.sourceCrop width and height must be finite numbers > 0 (source px)' };
+  }
+  return {
+    sourceCrop: {
+      x: Math.round(x),
+      y: Math.round(y),
+      width: Math.round(width),
+      height: Math.round(height),
+    },
+  };
+}
+
 export function parseTransformArg(
   raw: unknown,
   canvas: { width: number; height: number } = { width: 0, height: 0 },
 ): {
   transform?: ClipTransform;
   cropClear?: boolean;
+  sourceCropClear?: boolean;
   error?: string;
 } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { error: 'transform must be an object {scale?,scaleX?,scaleY?,x?,y?,rotation?,opacity?,borderRadius?,crop?|flexCrop?}' };
+    return { error: 'transform must be an object {scale?,scaleX?,scaleY?,x?,y?,rotation?,opacity?,borderRadius?,fit?,crop?|flexCrop?,sourceCrop?}' };
   }
   const src = raw as Record<string, unknown>;
   const out: ClipTransform = {};
   let cropClear = false;
+  let sourceCropClear = false;
   const cropField = flexCropRaw(src);
   if (cropField.error) return { error: cropField.error };
   if (src.scale !== undefined) {
@@ -125,14 +155,26 @@ export function parseTransformArg(
     if (n === undefined || n < 0) return { error: 'transform.borderRadius must be ≥ 0 (composition px)' };
     out.borderRadius = Math.round(n * 10) / 10;
   }
+  if (src.fit !== undefined) {
+    if (src.fit !== 'contain' && src.fit !== 'cover') {
+      return { error: 'transform.fit must be "contain" or "cover"' };
+    }
+    out.fit = src.fit;
+  }
   if (cropField.raw !== undefined) {
     const parsed = parseCropArg(cropField.raw, canvas);
     if (parsed.error) return { error: parsed.error };
     if (parsed.clear) cropClear = true;
     else out.crop = parsed.crop;
   }
-  if (!Object.keys(out).length && !cropClear) {
-    return { error: 'transform needs at least one of scale/scaleX/scaleY/x/y/rotation/opacity/borderRadius/crop/flexCrop' };
+  if (src.sourceCrop !== undefined) {
+    const parsed = parseSourceCropArg(src.sourceCrop);
+    if (parsed.error) return { error: parsed.error };
+    if (parsed.clear) sourceCropClear = true;
+    else out.sourceCrop = parsed.sourceCrop;
   }
-  return { transform: out, cropClear };
+  if (!Object.keys(out).length && !cropClear && !sourceCropClear) {
+    return { error: 'transform needs at least one of scale/scaleX/scaleY/x/y/rotation/opacity/borderRadius/fit/crop/flexCrop/sourceCrop' };
+  }
+  return { transform: out, cropClear, sourceCropClear };
 }

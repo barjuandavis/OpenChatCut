@@ -170,3 +170,41 @@ export function flexCropMergePatch(
   }
   return { crop: next };
 }
+
+/**
+ * Convert an intrinsic source-pixel crop rect into canvas-fraction FlexCrop insets
+ * for the given media size, canvas size, and aspect fit mode.
+ */
+export function sourceCropToFlexCrop(
+  sourceCrop: { x: number; y: number; width: number; height: number } | undefined,
+  media: { width: number; height: number },
+  canvas: { width: number; height: number },
+  fit: 'contain' | 'cover' = 'contain',
+): FlexCrop | undefined {
+  if (!sourceCrop || !(media.width > 0) || !(media.height > 0) || !(canvas.width > 0) || !(canvas.height > 0)) {
+    return undefined;
+  }
+  const sx = Math.max(0, Math.min(media.width, sourceCrop.x));
+  const sy = Math.max(0, Math.min(media.height, sourceCrop.y));
+  const sw = Math.max(1, Math.min(media.width - sx, sourceCrop.width));
+  const sh = Math.max(1, Math.min(media.height - sy, sourceCrop.height));
+  const scale = fit === 'cover'
+    ? Math.max(canvas.width / media.width, canvas.height / media.height)
+    : Math.min(canvas.width / media.width, canvas.height / media.height);
+  const offsetX = (canvas.width - media.width * scale) / 2;
+  const offsetY = (canvas.height - media.height * scale) / 2;
+
+  const clampCanvasX = (px: number) => Math.max(0, Math.min(canvas.width, px));
+  const clampCanvasY = (py: number) => Math.max(0, Math.min(canvas.height, py));
+  const leftPx = clampCanvasX(offsetX + sx * scale);
+  const topPx = clampCanvasY(offsetY + sy * scale);
+  const rightPx = clampCanvasX(canvas.width - (offsetX + (sx + sw) * scale));
+  const bottomPx = clampCanvasY(canvas.height - (offsetY + (sy + sh) * scale));
+
+  return compactFlexCrop({
+    left: leftPx / canvas.width,
+    top: topPx / canvas.height,
+    right: rightPx / canvas.width,
+    bottom: bottomPx / canvas.height,
+  });
+}

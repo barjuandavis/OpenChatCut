@@ -254,6 +254,9 @@ export function validateGenericUpdate(
     } else if (patch.crop) {
       patch.crop = flexCropMergePatch(it.transform?.crop, patch.crop).crop;
     }
+    if (parsed.sourceCropClear) {
+      patch.sourceCrop = undefined;
+    }
     plan.transform = patch;
   }
   const backgroundFill = validateBackgroundFillUpdate(
