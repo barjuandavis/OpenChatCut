@@ -8,6 +8,7 @@ import { coerceKeyframeValue, supportsKeyframeProperty } from './keyframeRegistr
 import { planSlip } from './slip';
 import { createMediaSourceRevision } from './mediaSourceRevision';
 import { isTimelineMediaAssetKind } from './mediaTypes';
+import { flexCropMergePatch } from './flexCrop';
 import { setBackgroundFillState } from './backgroundFill';
 import { normalizeSha256Hash } from '../../shared/content-hash.js';
 import { applyRippleShifts, linkedItemIds, moveItemWithGroups, retimeItemWithGroups } from './linkGroups';
@@ -189,7 +190,14 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       if (lockedItem(s, a.id)) return s;
       return {
         ...s,
-        items: s.items.map((it) => (it.id === a.id ? { ...it, transform: { ...it.transform, ...a.patch } } : it)),
+        items: s.items.map((it) => {
+          if (it.id !== a.id) return it;
+          const nextTransform = { ...it.transform, ...a.patch };
+          if (a.patch.crop && it.transform?.crop) {
+            nextTransform.crop = flexCropMergePatch(it.transform.crop, a.patch.crop).crop;
+          }
+          return { ...it, transform: nextTransform };
+        }),
       };
     case 'setFilters':
       if (lockedItem(s, a.id)) return s;

@@ -37,7 +37,7 @@ async function browserFetchWaveform(src: string): Promise<WaveformPayload> {
   return res.json() as Promise<WaveformPayload>;
 }
 
-/** Detect silent spans from a cached peak envelope (50ms max-pooled windows -> detectSilentSpans). */
+/** Detect silent spans from a cached peak envelope (50ms RMS-pooled windows -> detectSilentSpans). */
 export function detectSilenceSpansFromWaveform(
   waveform: WaveformPayload,
   params: SilenceParams = {},

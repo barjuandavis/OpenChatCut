@@ -212,7 +212,7 @@ export async function execPlaceGraphicsTool(name: string, args: Args, ctx: Agent
     const box = rawBox && platformSafeRect
       ? (() => {
         const c = clampBoxToSafeRect({ x: rawBox.x, y: rawBox.y, width: rawBox.w, height: rawBox.h }, platformSafeRect);
-        return { x: c.x, y: c.y, w: c.width, h: c.height };
+        return c ? { x: c.x, y: c.y, w: c.width, h: c.height } : null;
       })()
       : rawBox;
     const transform = box ? transformFromSafeBox(box, graphicAspectOf(item)) : null;

@@ -123,11 +123,11 @@ export function safeZoneBoundsForCanvas(id: SafeZonePresetId, width: number, hei
   };
 }
 
-/** Clamp/intersect a normalized box [0..1] to stay within a platform safe rect. */
+/** Clamp/intersect a normalized box [0..1] to stay within a platform safe rect. Returns null if no usable overlap remains. */
 export function clampBoxToSafeRect(
   box: NormalizedRect,
   safe: NormalizedRect,
-): NormalizedRect {
+): NormalizedRect | null {
   const x1 = Math.max(box.x, safe.x);
   const y1 = Math.max(box.y, safe.y);
   const x2 = Math.min(box.x + box.width, safe.x + safe.width);
@@ -135,5 +135,5 @@ export function clampBoxToSafeRect(
   if (x2 > x1 + 0.05 && y2 > y1 + 0.05) {
     return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
   }
-  return safe;
+  return null;
 }

@@ -72,9 +72,11 @@ export async function execTrackingToolWithDeps(
     target = findItem(state.items, args.targetItemId);
     if (!target) return { error: `Target clip ${String(args.targetItemId)} not found` };
     if (target.kind === 'audio') return { error: 'Cannot apply visual tracking keyframes to an audio clip' };
-    if (state.tracks?.[target.track]?.locked) return { error: `Target track ${target.track} is locked` };
   } else if (mode === 'stabilize') {
     target = source;
+  }
+  if (target && state.tracks?.[target.track]?.locked) {
+    return { error: `Target track ${target.track} is locked` };
   }
 
   const runner = deps.analyze ?? analyzeMotion;

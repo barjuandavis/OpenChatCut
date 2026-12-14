@@ -341,16 +341,15 @@ async function handleLoudness(req: IncomingMessage, res: ServerResponse, logErro
       return;
     }
     const { measureLoudnessFile } = await import('../audio-analysis.ts');
-    const controller = new AbortController();
-    const onClose = () => controller.abort();
-    res.once('close', onClose);
-    try {
-      const result = await measureLoudnessFile(hit.file, { startSec, durationSec }, controller.signal);
-      if (res.destroyed) return;
-      sendJson(res, 200, result);
-    } finally {
-      res.removeListener('close', onClose);
-    }
+    const key = `${hit.name}:${previewFingerprint(hit.source)}:loudness:${startSec ?? 0}:${durationSec ?? 'full'}`;
+    const result = await runDerivative(
+      req,
+      res,
+      key,
+      (signal) => measureLoudnessFile(hit.file, { startSec, durationSec }, signal),
+    );
+    if (res.destroyed) return;
+    sendJson(res, 200, result);
   } catch (error) {
     handleDerivativeError(res, logError, 'loudness', error);
   }

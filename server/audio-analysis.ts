@@ -128,7 +128,12 @@ export function parseEbur128Output(stderr: string): Omit<LoudnessMeasurement, 'h
 }
 
 export function uploadNameFromMediaSrc(src: string): string | null {
-  const clean = decodeURIComponent((src.split('?')[0] ?? '').trim());
+  let clean: string;
+  try {
+    clean = decodeURIComponent((src.split('?')[0] ?? '').trim());
+  } catch {
+    return null;
+  }
   const match = clean.match(/^\/media\/uploads\/([^/]+)$/);
   if (!match) return null;
   return isSafeUploadName(match[1]) ? match[1] : null;

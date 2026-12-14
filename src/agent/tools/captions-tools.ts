@@ -50,6 +50,7 @@ export async function execCaptionsTool(name: string, args: Args, ctx: AgentConte
         template: c.template,
         pacing: c.pacing,
         motionPreset: c.motionPreset ?? 'none',
+        ...(c.exitPreset ? { exitPreset: c.exitPreset } : {}),
         note: 'source track has no transcript words',
       };
       const indices = resolveCaptionWordIndices(c, s.items, s.fps);
