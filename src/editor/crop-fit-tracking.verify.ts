@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { appearanceAt } from './clipFade';
+import { sourceCropToFlexCrop } from './flexCrop';
+import { KEYFRAME_PROPS } from './keyframeRegistry';
+import { parseTransformArg } from '../agent/tools/edit-item-visual';
+import { execTrackingToolWithDeps } from '../agent/tools/tracking-tools';
+import type { TimelineItem, TimelineState } from './types';
+import type { AgentContext } from '../agent/context';
+
+// 1. Per-clip fit and sourceCrop parsing
+const parsed = parseTransformArg(
+  { fit: 'cover', sourceCrop: { x: 420, y: 0, width: 1080, height: 1080 } },
+  { width: 1080, height: 1920 },
+);
+assert.equal(parsed.error, undefined);
+assert.equal(parsed.transform?.fit, 'cover');
+assert.deepEqual(parsed.transform?.sourceCrop, { x: 420, y: 0, width: 1080, height: 1080 });
+
+const cleared = parseTransformArg({ sourceCrop: null }, { width: 1080, height: 1920 });
+assert.equal(cleared.sourceCropClear, true);
+
+// 2. sourceCropToFlexCrop maps intrinsic source pixels to canvas fractions accurately
+const flex = sourceCropToFlexCrop(
+  { x: 480, y: 270, width: 960, height: 540 },
+  { width: 1920, height: 1080 },
+  { width: 1920, height: 1080 },
+  'contain',
+);
+assert.ok(flex);
+assert.equal(flex.left, 0.25);
+assert.equal(flex.top, 0.25);
+assert.equal(flex.right, 0.25);
+assert.equal(flex.bottom, 0.25);
+
+// 3. Keyframable crop edges interpolate smoothly in appearanceAt
+assert.ok(KEYFRAME_PROPS.includes('cropLeft'));
+assert.ok(KEYFRAME_PROPS.includes('cropTop'));
+assert.ok(KEYFRAME_PROPS.includes('cropRight'));
+assert.ok(KEYFRAME_PROPS.includes('cropBottom'));
+
+const animatedClip: TimelineItem = {
+  id: 'clip-1',
+  kind: 'video',
+  name: 'demo.mp4',
+  track: 'V1',
+  startFrame: 0,
+  durationInFrames: 100,
+  width: 1920,
+  height: 1080,
+  src: '/media/uploads/demo.mp4',
+  transform: { fit: 'cover' },
+  keyframes: {
+    cropLeft: [{ frame: 0, value: 0 }, { frame: 100, value: 0.5 }],
+  },
+};
+const mid = appearanceAt(animatedClip, 50, false, { width: 1000, height: 1000 }, 'contain');
+assert.equal(mid.foregroundStyle.clipPath, 'inset(0px 0px 0px 250px)');
+
+const sourceCroppedClip: TimelineItem = {
+  ...animatedClip,
+  keyframes: undefined,
+  transform: { fit: 'contain', sourceCrop: { x: 480, y: 270, width: 960, height: 540 } },
+};
+const srcApp = appearanceAt(sourceCroppedClip, 0, false, { width: 1920, height: 1080 }, 'contain');
+assert.equal(srcApp.foregroundStyle.clipPath, 'inset(270px 480px 270px 480px)');
+
+// 4. track_subject MCP tool dispatches tracking and writes follow keyframes
+const overlay: TimelineItem = {
+  id: 'txt-1',
+  kind: 'text',
+  name: 'Label',
+  track: 'V2',
+  startFrame: 0,
+  durationInFrames: 100,
+  props: { text: 'Subject' },
+};
+const state = {
+  fps: 30,
+  width: 1920,
+  height: 1080,
+  fit: 'contain',
+  items: [animatedClip, overlay],
+  tracks: { V1: { kind: 'video' }, V2: { kind: 'video' } },
+} as unknown as TimelineState;
+const batches: unknown[] = [];
+const ctx = {
+  getState: () => state,
+  getDoc: () => ({ activeTimelineId: 'tl-1', assets: [] }),
+  commands: { batch: (actions: unknown[]) => batches.push(...actions) },
+} as unknown as AgentContext;
+
+const trackRes = await execTrackingToolWithDeps('track_subject', {
+  itemId: 'clip-1',
+  targetItemId: 'txt-1',
+  region: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 },
+  mode: 'follow',
+}, ctx, {
+  analyze: async () => ({
+    points: [
+      { frame: 0, x: 0.5, y: 0.5, confidence: 0.95 },
+      { frame: 30, x: 0.6, y: 0.55, confidence: 0.92 },
+    ],
+    averageConfidence: 0.935,
+    processedFrames: 2,
+    totalFrames: 2,
+    videoWidth: 1920,
+    videoHeight: 1080,
+    stoppedBecauseLost: false,
+  }),
+}) as { ok: boolean; keyframesApplied: number; targetItemId: string };
+
+assert.equal(trackRes.ok, true);
+assert.equal(trackRes.targetItemId, 'txt-1');
+assert.equal(trackRes.keyframesApplied, 4);
+assert.ok(batches.length > 0);
+
+console.log('crop-fit-tracking verify: all assertions passed');

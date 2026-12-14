@@ -26,7 +26,26 @@ export const SILENCE_TOOL_SCHEMAS: AgentToolSchema[] = [
         thresholdDb: { type: 'number', minimum: -60, maximum: -6, description: `Silence gate relative to the clip's speech level in dB (default ${SILENCE_DEFAULTS.thresholdDb}; more negative = more conservative).` },
         minSilenceMs: { type: 'number', minimum: 200, maximum: 10000, description: `Only remove pauses at least this long (default ${SILENCE_DEFAULTS.minSilenceMs}ms).` },
         padMs: { type: 'number', minimum: 0, maximum: 1000, description: `Breathing room kept on each side of a cut (default ${SILENCE_DEFAULTS.padMs}ms).` },
-        dryRun: { type: 'boolean', description: 'true = report the would-be cuts without editing.' },
+        dryRun: { type: 'boolean', description: 'true = report the would-be cuts without editing (works read-only without enabling VAD silence removal).' },
+      },
+    },
+  },
+  {
+    name: 'detect_silence',
+    description: [
+      'Read-only silence detection for audio and video clips (or media library assets).',
+      'Analyzes the cached waveform peak envelope relative to the clip speech level and returns silent intervals (startSec, endSec, durationSec) without mutating the timeline or requiring the UI VAD silence-removal toggle.',
+      'Available in both browser and offline MCP. Omit itemId/assetId/src to inspect every audio/video clip on the active timeline.',
+    ].join(' '),
+    input_schema: {
+      type: 'object',
+      properties: {
+        itemId: { type: 'string', description: 'Only this audio/video clip (prefix id ok). Omit to inspect all audio/video clips.' },
+        assetId: { type: 'string', description: 'Inspect a specific media library asset (prefix id ok).' },
+        src: { type: 'string', description: 'Inspect a direct /media/uploads/<name> source path.' },
+        thresholdDb: { type: 'number', minimum: -60, maximum: -6, description: `Silence gate relative to the clip speech level in dB (default ${SILENCE_DEFAULTS.thresholdDb}).` },
+        minSilenceMs: { type: 'number', minimum: 200, maximum: 10000, description: `Minimum silent interval duration in ms (default ${SILENCE_DEFAULTS.minSilenceMs}ms).` },
+        padMs: { type: 'number', minimum: 0, maximum: 1000, description: `Padding kept on each side of silence in ms (default ${SILENCE_DEFAULTS.padMs}ms).` },
       },
     },
   },

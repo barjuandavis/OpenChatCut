@@ -1,6 +1,6 @@
 import { sampleKeyframes } from './keyframes';
-import type { TimelineItem } from './types';
-import { flexCropClipPath, hasFlexCrop } from './flexCrop';
+import type { AspectFit, FlexCrop, TimelineItem } from './types';
+import { compactFlexCrop, flexCropClipPath, hasFlexCrop, sourceCropToFlexCrop } from './flexCrop';
 
 /** Fade multiplier at a Sequence-relative frame. */
 export function clipFadeFactor(
@@ -38,12 +38,14 @@ export function appearanceAt(
   frame: number,
   hiddenByCaptions: boolean,
   canvas: { width: number; height: number } = { width: 0, height: 0 },
+  fit: AspectFit = 'contain',
 ): ClipAppearance {
   const keyframeValue = (prop: import('./types').KeyframeProp): number | undefined => {
     const values = item.keyframes?.[prop];
     return values?.length ? sampleKeyframes(values, frame) : undefined;
   };
   const transform = item.transform;
+  const resolvedFit: AspectFit = transform?.fit ?? fit;
   const scale = keyframeValue('scale');
   const scaleX = keyframeValue('scaleX') ?? transform?.scaleX ?? scale ?? transform?.scale ?? 1;
   const scaleY = keyframeValue('scaleY') ?? transform?.scaleY ?? scale ?? transform?.scale ?? 1;
@@ -54,7 +56,22 @@ export function appearanceAt(
   const cssTransform = hasTransform
     ? `translate(${keyframeValue('x') ?? transform?.x ?? 0}%, ${keyframeValue('y') ?? transform?.y ?? 0}%) rotate(${keyframeValue('rotation') ?? transform?.rotation ?? 0}deg) scale(${scaleX}, ${scaleY})`
     : undefined;
-  const crop = transform?.crop;
+  const sourceFlexCrop = transform?.sourceCrop && item.width && item.height
+    ? sourceCropToFlexCrop(transform.sourceCrop, { width: item.width, height: item.height }, canvas, resolvedFit)
+    : undefined;
+  const baseCrop = sourceFlexCrop ?? transform?.crop;
+  const kfLeft = keyframeValue('cropLeft');
+  const kfTop = keyframeValue('cropTop');
+  const kfRight = keyframeValue('cropRight');
+  const kfBottom = keyframeValue('cropBottom');
+  const crop: FlexCrop | undefined = (kfLeft !== undefined || kfTop !== undefined || kfRight !== undefined || kfBottom !== undefined)
+    ? compactFlexCrop({
+      left: kfLeft ?? baseCrop?.left ?? 0,
+      top: kfTop ?? baseCrop?.top ?? 0,
+      right: kfRight ?? baseCrop?.right ?? 0,
+      bottom: kfBottom ?? baseCrop?.bottom ?? 0,
+    })
+    : baseCrop;
   const clipPath = hasFlexCrop(crop) ? flexCropClipPath(crop, canvas.width, canvas.height) : undefined;
   const opacity = clipOpacityAt(item, frame, hiddenByCaptions);
   const filters = item.filters;

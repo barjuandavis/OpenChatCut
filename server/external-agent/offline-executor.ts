@@ -137,5 +137,45 @@ export async function executeOfflineTool(
   if (name === 'read_transcript') return execReadTranscript(args, ctx);
   if (name === 'find_transcript') return execFindTranscript(args, ctx);
   if (name === 'import_timeline') return execTimelineImportTool(name, args, ctx);
+  if (name === 'get_audio_waveform' || name === 'measure_loudness') {
+    const [{ execLoudnessToolWithDeps }, { loadWaveformPeaksForSrc, measureLoudnessForSrc }] = await Promise.all([
+      import('../../src/agent/tools/loudness-tools.js'),
+      import('../audio-analysis.js'),
+    ]);
+    return execLoudnessToolWithDeps(name, args, ctx, {
+      loadWaveform: loadWaveformPeaksForSrc,
+      measureLoudness: measureLoudnessForSrc,
+    });
+  }
+  if (name === 'detect_silence') {
+    const [{ execSilenceToolWithDeps }, { loadWaveformPeaksForSrc }] = await Promise.all([
+      import('../../src/agent/tools/silence-tools.js'),
+      import('../audio-analysis.js'),
+    ]);
+    return execSilenceToolWithDeps(name, args, ctx, { loadWaveform: loadWaveformPeaksForSrc });
+  }
+  if (name === 'search_fonts') {
+    const { execFontTool } = await import('../../src/agent/tools/font-tools.js');
+    return execFontTool(name, args, ctx);
+  }
+  if (name === 'get_safe_zone') {
+    const { resolveSafeZonePresetId, SAFE_ZONE_PRESET_IDS, SAFE_ZONE_PRESETS, safeZoneBoundsForCanvas } =
+      await import('../../src/geometry/safeZones.js');
+    const state = ctx.getState();
+    const width = state.width || 1920;
+    const height = state.height || 1080;
+    if (args.platform !== undefined && String(args.platform).trim() !== '') {
+      const presetId = resolveSafeZonePresetId(args.platform);
+      if (!presetId) {
+        return { error: `Unknown safe-zone platform "${String(args.platform)}". Use one of: ${SAFE_ZONE_PRESET_IDS.join(', ')}` };
+      }
+      return { ok: true, safeZone: safeZoneBoundsForCanvas(presetId, width, height) };
+    }
+    return {
+      ok: true,
+      canvas: { width, height },
+      presets: SAFE_ZONE_PRESETS.map((p) => safeZoneBoundsForCanvas(p.id, width, height)),
+    };
+  }
   return { error: `offline tool ${name} is not implemented` };
 }

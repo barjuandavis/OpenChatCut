@@ -44,7 +44,7 @@ const ROUTING_GROUPS: readonly RoutingGroup[] = [
       'aspect ratio', 'canvas ratio', 'vertical video', 'landscape video',
       '画幅', '横转竖', '竖转横', '视频比例', '画布比例',
     ],
-    tools: ['set_aspect_ratio', 'apply_layout', 'auto_reframe'],
+    tools: ['set_aspect_ratio', 'apply_layout', 'auto_reframe', 'track_subject'],
   },
   {
     requestContext: [
@@ -64,7 +64,7 @@ const ROUTING_GROUPS: readonly RoutingGroup[] = [
     requestKeywords: ['caption', 'subtitle', 'captions', 'subtitles', '字幕'],
     tools: [
       'read_captions', 'edit_captions', 'edit_item',
-      'apply_caption_avoidance', 'place_graphics_in_safe_zone',
+      'apply_caption_avoidance', 'place_graphics_in_safe_zone', 'get_safe_zone',
     ],
   },
   {
@@ -76,12 +76,13 @@ const ROUTING_GROUPS: readonly RoutingGroup[] = [
   },
   {
     requestKeywords: ['silence', 'pause', 'filler word', '静音', '停顿', '填充词', '赘词'],
-    tools: ['read_transcript', 'find_transcript', 'clean_script', 'edit_gap', 'delete_text', 'remove_silence'],
+    tools: ['read_transcript', 'find_transcript', 'clean_script', 'edit_gap', 'delete_text', 'remove_silence', 'detect_silence'],
   },
   {
-    requestKeywords: ['audio', 'music', 'sound', 'loudness', 'bgm', '音频', '声音', '音乐', '音效', '响度', '背景音乐'],
+    requestKeywords: ['audio', 'music', 'sound', 'loudness', 'waveform', 'lufs', 'bgm', '音频', '声音', '音乐', '音效', '响度', '背景音乐'],
     tools: [
-      'list_audio', 'add_audio', 'normalize_loudness', 'isolate_voice', 'detect_beats',
+      'list_audio', 'add_audio', 'normalize_loudness', 'measure_loudness', 'get_audio_waveform', 'detect_silence',
+      'isolate_voice', 'detect_beats',
       'analyze_music', 'inspect_music', 'music_edit_plan', 'sync_cuts_to_music',
       'music_image_plan', 'sync_images_to_music',
     ],
@@ -141,7 +142,7 @@ const ROUTING_GROUPS: readonly RoutingGroup[] = [
       '镜头', '高光', '节拍', '卡点', '重拍', '节奏', '多机位', '重构图', '调色', '分析',
     ],
     tools: [
-      'view_timeline_frames', 'view_asset_frames', 'detect_scenes', 'find_highlights', 'auto_reframe',
+      'view_timeline_frames', 'view_asset_frames', 'detect_scenes', 'find_highlights', 'auto_reframe', 'track_subject',
       'multicam_sync', 'change_cam', 'inspect_color', 'auto_grade', 'detect_beats', 'inspect_music',
       'music_image_plan', 'sync_images_to_music',
       'review_scene_plan',

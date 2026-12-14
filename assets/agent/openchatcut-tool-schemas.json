@@ -2705,7 +2705,7 @@
     },
     {
       "name": "edit_captions",
-      "description": "Manage the captions/subtitles overlay via a single `action`. Read text first only for display_text (use read_captions); every other action is one direct call.\n- enable / disable: toggle captions data (enable optionally takes a built-in `preset` name).\n- hide_overlay / show_overlay: global captionsHidden flag (toolbar caption visibility) — hides on-screen caption overlay and text clips without wiping caption data; show_overlay re-enables.\n- template: no arg → list the 21 built-in presets; `templatePreset:\"netflix\"` → apply one (size/position preserved).\n- style: custom look via `json` — {font|fontFamily,sizePx|fontSizeRatio|fontSize,color,weight|fontWeight,fontStyle,textAlign|align,underline,strike,letterSpacing,lineHeight,strokeColor,strokeWidth,highlightColor,highlightBackground,shadow|shadowStrength,background|backgroundColor,backgroundOpacity,borderRadius,textTransform,displayMode,wordsPerPage,pacing}. Layered over the current template; unmapped fields are reported in `ignored`. sizePx is relative to CANVAS height — on 9:16 vertical (1080×1920) social captions want sizePx ≥ 86 (≈4.5% of height); leave size unset to keep the template default. pacing: 'phrase' (default, readable pages + karaoke highlight) — only use 'word' when the user explicitly wants single-word pop.\n- animation: deterministic burn-in motion shared by preview/export; set `motionPreset` to none, fade-up, pop, word-pop, or karaoke-pulse.\n- layout: place the whole block via `json` {preset:\"bottom-center|top-center|center|…3×3\", offsetXRatio, offsetYRatio, scale, rotation, opacity}; transforms may also be nested as `{transforms:{scale,rotation,opacity}}`.\n- display_text: per-word DISPLAY overrides via `json` {overrides:[{wordRef, text, hidden, forcePageBreak}], clearOverrides} — get the opaque wordRef from read_captions. wordIndex remains a legacy fallback; wordRef is stable across regrouping and source reorder. Set clear:true on an entry to clear that word by either selector. Doesn't touch the transcript.\n- source_set / source_add / source_remove / source_list: choose which transcribed track(s)/item(s) the captions read (json {mode:\"timeline\"} for all audible, or {sources:[{trackId|itemId}]}).\n  Multi-source entries accept a 0-based trackOrder. source_update can move an existing source with {sourceId|index, trackOrder}; source_list returns the normalized visual order.\n- language_mode / bilingual: switch caption language — json {mode:\"original|translation|bilingual\", languageCode} (create the translation first with manage_transcript translate).\n- track: legacy single-source trackId or internal 0-based trackOrder (prefer source_set for visible text sources).\n- layout_policy / positions / source_update: arrange, style, hide, and reorder individual source lanes. preset_* manages user-saved caption styles.",
+      "description": "Manage the captions/subtitles overlay via a single `action`. Read text first only for display_text (use read_captions); every other action is one direct call.\n- enable / disable: toggle captions data (enable optionally takes a built-in `preset` name).\n- hide_overlay / show_overlay: global captionsHidden flag (toolbar caption visibility) — hides on-screen caption overlay and text clips without wiping caption data; show_overlay re-enables.\n- template: no arg → list the 21 built-in presets; `templatePreset:\"netflix\"` → apply one (size/position preserved).\n- style: custom look via `json` — {font|fontFamily,sizePx|fontSizeRatio|fontSize,color,weight|fontWeight,fontStyle,textAlign|align,underline,strike,letterSpacing,lineHeight,strokeColor,strokeWidth,highlightColor,highlightBackground,shadow|shadowStrength,background|backgroundColor,backgroundOpacity,borderRadius,boxPadding|boxPaddingX|boxPaddingY,textTransform,displayMode,wordsPerPage,pacing}. Layered over the current template; unmapped fields are reported in `ignored`. sizePx is relative to CANVAS height — on 9:16 vertical (1080×1920) social captions want sizePx ≥ 86 (≈4.5% of height); leave size unset to keep the template default. pacing: 'phrase' (default, readable pages + karaoke highlight) — only use 'word' when the user explicitly wants single-word pop.\n- animation: deterministic burn-in motion shared by preview/export; set `motionPreset` (none, fade-up, pop, word-pop, karaoke-pulse) and/or independent `exitPreset` (none, fade, fade-down, pop-out).\n- layout: place the whole block via `json` {preset:\"bottom-center|top-center|center|…3×3\", offsetXRatio, offsetYRatio, scale, rotation, opacity}; transforms may also be nested as `{transforms:{scale,rotation,opacity}}`.\n- display_text: per-word DISPLAY overrides via `json` {overrides:[{wordRef, text, hidden, forcePageBreak}], clearOverrides} — get the opaque wordRef from read_captions. wordIndex remains a legacy fallback; wordRef is stable across regrouping and source reorder. Set clear:true on an entry to clear that word by either selector. Doesn't touch the transcript.\n- source_set / source_add / source_remove / source_list: choose which transcribed track(s)/item(s) the captions read (json {mode:\"timeline\"} for all audible, or {sources:[{trackId|itemId}]}).\n  Multi-source entries accept a 0-based trackOrder. source_update can move an existing source with {sourceId|index, trackOrder}; source_list returns the normalized visual order.\n- language_mode / bilingual: switch caption language — json {mode:\"original|translation|bilingual\", languageCode} (create the translation first with manage_transcript translate).\n- track: legacy single-source trackId or internal 0-based trackOrder (prefer source_set for visible text sources).\n- layout_policy / positions / source_update: arrange, style, hide, and reorder individual source lanes. preset_* manages user-saved caption styles.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -2760,7 +2760,17 @@
               "word-pop",
               "karaoke-pulse"
             ],
-            "description": "For action=animation: deterministic caption motion preset."
+            "description": "For action=animation: deterministic caption entrance/word motion preset."
+          },
+          "exitPreset": {
+            "type": "string",
+            "enum": [
+              "none",
+              "fade",
+              "fade-down",
+              "pop-out"
+            ],
+            "description": "For action=animation: optional independent page exit motion preset."
           },
           "trackId": {
             "type": "string",
@@ -2804,14 +2814,43 @@
       }
     },
     {
+      "name": "get_safe_zone",
+      "description": "Read-only query for broadcast and social platform safe-zone bounds (broadcast, tiktok, instagram-reels, youtube-shorts) mapped to the active timeline canvas dimensions (normalized 0..1 and pixel rect). Omit platform to list all presets.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "broadcast",
+              "tiktok",
+              "instagram-reels",
+              "youtube-shorts"
+            ],
+            "description": "Optional platform preset (broadcast, tiktok, instagram-reels, youtube-shorts). Omit to return all presets."
+          }
+        }
+      }
+    },
+    {
       "name": "place_graphics_in_safe_zone",
-      "description": "Move overlay graphics (motion-graphic / text / solid clips) into the safe zone of the video underneath:  visual geometry (person segmentation + face) picks the largest empty area in each clip's time window,  and the clip's transform (x/y % of canvas, scale) is written to center it there. Face is never covered. Uses the geometry cache; first call analyzes the underlying video (a few seconds). Call when overlays cover the speaker, or after adding graphics to a talking-head video. Pass itemId to place one clip, or omit to place every overlay graphic.",
+      "description": "Move overlay graphics (motion-graphic / text / solid clips) into the safe zone of the video underneath:  visual geometry (person segmentation + face) picks the largest empty area in each clip's time window,  and the clip's transform (x/y % of canvas, scale) is written to center it there. Face is never covered. Optionally pass platform (broadcast|tiktok|instagram-reels|youtube-shorts) to also avoid social app UI chrome. Uses the geometry cache; first call analyzes the underlying video (a few seconds). Call when overlays cover the speaker, or after adding graphics to a talking-head video. Pass itemId to place one clip, or omit to place every overlay graphic.",
       "input_schema": {
         "type": "object",
         "properties": {
           "itemId": {
             "type": "string",
             "description": "Optional: place only this clip (full id or unique prefix)."
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "broadcast",
+              "tiktok",
+              "instagram-reels",
+              "youtube-shorts"
+            ],
+            "description": "Optional social/broadcast safe-zone preset to stay inside (tiktok, instagram-reels, youtube-shorts, broadcast)."
           }
         }
       }
@@ -2958,6 +2997,73 @@
         },
         "required": [
           "itemId"
+        ]
+      }
+    },
+    {
+      "name": "track_subject",
+      "description": "Track a moving subject/region across a video clip using template matching and optionally apply follow or stabilization keyframes (x/y) to a target overlay or the clip itself. Pass itemId (video clip) and region ({x, y, width, height} in normalized 0..1 source coordinates). Pass targetItemId to pin an overlay (text/image/motion-graphic/video) to the tracked subject (mode=\"follow\"), or mode=\"stabilize\" to counter-move the clip. Omit targetItemId with mode=\"follow\" for read-only trajectory inspection.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Source video clip id to track (prefix id ok)."
+          },
+          "region": {
+            "type": "object",
+            "description": "Normalized 0..1 bounding box on the clip first frame: {x, y, width, height}.",
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "width": {
+                "type": "number",
+                "minimum": 0.02,
+                "maximum": 1
+              },
+              "height": {
+                "type": "number",
+                "minimum": 0.02,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          },
+          "targetItemId": {
+            "type": "string",
+            "description": "Optional clip id to receive x/y tracking keyframes (prefix id ok). Defaults to itemId when mode=\"stabilize\"."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "follow",
+              "stabilize"
+            ],
+            "description": "Keyframe direction: \"follow\" pins an overlay to the subject (default); \"stabilize\" counter-moves the clip."
+          },
+          "minConfidence": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 0.99,
+            "description": "Minimum match confidence (0.1..0.99, default 0.45)."
+          }
+        },
+        "required": [
+          "itemId",
+          "region"
         ]
       }
     },
@@ -3316,6 +3422,74 @@
           "itemId": {
             "type": "string",
             "description": "Normalize only this clip (prefix id ok). Omit to normalize all audio clips."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_audio_waveform",
+      "description": "Read-only waveform peak envelope extraction for an audio or video clip (or media library asset). Wraps the cached server FFmpeg peak extractor and returns downsampled normalized peak amplitudes (0..1) over the requested source window.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Timeline audio or video clip id (prefix ok). Defaults window to the clip trimmed source range."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Media library asset id (prefix ok), if inspecting an unplaced asset."
+          },
+          "src": {
+            "type": "string",
+            "description": "Direct /media/uploads/<name> source path."
+          },
+          "startSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window start in seconds (defaults to clip sourceStart or 0)."
+          },
+          "endSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window end in seconds (defaults to clip source end or full duration)."
+          },
+          "maxBins": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 2000,
+            "description": "Maximum peak bins to return (default 200; max-pooled to preserve transients)."
+          }
+        }
+      }
+    },
+    {
+      "name": "measure_loudness",
+      "description": "Read-only broadcast loudness measurement (ITU-R BS.1770 / EBU R128 via FFmpeg ebur128) for audio and video clips or library assets. Returns integrated LUFS, LRA (LU), true peak (dBTP), and max momentary/short-term LUFS without mutating the timeline. Omit itemId/assetId/src to measure all audio and video clips on the active timeline.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Measure only this audio or video clip (prefix id ok). Omit to measure all audio and video clips."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Measure a specific media library asset (prefix id ok)."
+          },
+          "src": {
+            "type": "string",
+            "description": "Measure a direct /media/uploads/<name> source path."
+          },
+          "startSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window start in seconds (defaults to clip trimmed start or 0)."
+          },
+          "durationSec": {
+            "type": "number",
+            "minimum": 0.05,
+            "description": "Optional source window duration in seconds (defaults to clip trimmed duration or full file)."
           }
         }
       }
@@ -4996,7 +5170,46 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "true = report the would-be cuts without editing."
+            "description": "true = report the would-be cuts without editing (works read-only without enabling VAD silence removal)."
+          }
+        }
+      }
+    },
+    {
+      "name": "detect_silence",
+      "description": "Read-only silence detection for audio and video clips (or media library assets). Analyzes the cached waveform peak envelope relative to the clip speech level and returns silent intervals (startSec, endSec, durationSec) without mutating the timeline or requiring the UI VAD silence-removal toggle. Available in both browser and offline MCP. Omit itemId/assetId/src to inspect every audio/video clip on the active timeline.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Only this audio/video clip (prefix id ok). Omit to inspect all audio/video clips."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Inspect a specific media library asset (prefix id ok)."
+          },
+          "src": {
+            "type": "string",
+            "description": "Inspect a direct /media/uploads/<name> source path."
+          },
+          "thresholdDb": {
+            "type": "number",
+            "minimum": -60,
+            "maximum": -6,
+            "description": "Silence gate relative to the clip speech level in dB (default -26)."
+          },
+          "minSilenceMs": {
+            "type": "number",
+            "minimum": 200,
+            "maximum": 10000,
+            "description": "Minimum silent interval duration in ms (default 600ms)."
+          },
+          "padMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Padding kept on each side of silence in ms (default 150ms)."
           }
         }
       }
@@ -6063,6 +6276,93 @@
       }
     },
     {
+      "name": "get_safe_zone",
+      "description": "Read-only query for broadcast and social platform safe-zone bounds (broadcast, tiktok, instagram-reels, youtube-shorts) mapped to the active timeline canvas dimensions (normalized 0..1 and pixel rect). Omit platform to list all presets.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "broadcast",
+              "tiktok",
+              "instagram-reels",
+              "youtube-shorts"
+            ],
+            "description": "Optional platform preset (broadcast, tiktok, instagram-reels, youtube-shorts). Omit to return all presets."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_audio_waveform",
+      "description": "Read-only waveform peak envelope extraction for an audio or video clip (or media library asset). Wraps the cached server FFmpeg peak extractor and returns downsampled normalized peak amplitudes (0..1) over the requested source window.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Timeline audio or video clip id (prefix ok). Defaults window to the clip trimmed source range."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Media library asset id (prefix ok), if inspecting an unplaced asset."
+          },
+          "src": {
+            "type": "string",
+            "description": "Direct /media/uploads/<name> source path."
+          },
+          "startSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window start in seconds (defaults to clip sourceStart or 0)."
+          },
+          "endSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window end in seconds (defaults to clip source end or full duration)."
+          },
+          "maxBins": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 2000,
+            "description": "Maximum peak bins to return (default 200; max-pooled to preserve transients)."
+          }
+        }
+      }
+    },
+    {
+      "name": "measure_loudness",
+      "description": "Read-only broadcast loudness measurement (ITU-R BS.1770 / EBU R128 via FFmpeg ebur128) for audio and video clips or library assets. Returns integrated LUFS, LRA (LU), true peak (dBTP), and max momentary/short-term LUFS without mutating the timeline. Omit itemId/assetId/src to measure all audio and video clips on the active timeline.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Measure only this audio or video clip (prefix id ok). Omit to measure all audio and video clips."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Measure a specific media library asset (prefix id ok)."
+          },
+          "src": {
+            "type": "string",
+            "description": "Measure a direct /media/uploads/<name> source path."
+          },
+          "startSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional source window start in seconds (defaults to clip trimmed start or 0)."
+          },
+          "durationSec": {
+            "type": "number",
+            "minimum": 0.05,
+            "description": "Optional source window duration in seconds (defaults to clip trimmed duration or full file)."
+          }
+        }
+      }
+    },
+    {
       "name": "search_fonts",
       "description": "Search the font catalog the local/headless renderer can load (Google Fonts bundled in-app + locally bundled Chinese foundry faces, source:\"bundled\"). Use when export reports unsupported fonts or when picking fontFamily for motion-graphic items / captions. Returns canonical family names to use verbatim. Substring-matches family AND native-name aliases (case/punctuation-insensitive) — e.g. \"inter\", \"playfair\", \"noto sc\", \"思源黑体\", \"得意黑\", \"抖音美好体\". loadable=false means catalogued only; prefer a loadable alternative or confirmFontFallback on export.",
       "input_schema": {
@@ -6170,6 +6470,45 @@
         "required": [
           "name"
         ]
+      }
+    },
+    {
+      "name": "detect_silence",
+      "description": "Read-only silence detection for audio and video clips (or media library assets). Analyzes the cached waveform peak envelope relative to the clip speech level and returns silent intervals (startSec, endSec, durationSec) without mutating the timeline or requiring the UI VAD silence-removal toggle. Available in both browser and offline MCP. Omit itemId/assetId/src to inspect every audio/video clip on the active timeline.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Only this audio/video clip (prefix id ok). Omit to inspect all audio/video clips."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Inspect a specific media library asset (prefix id ok)."
+          },
+          "src": {
+            "type": "string",
+            "description": "Inspect a direct /media/uploads/<name> source path."
+          },
+          "thresholdDb": {
+            "type": "number",
+            "minimum": -60,
+            "maximum": -6,
+            "description": "Silence gate relative to the clip speech level in dB (default -26)."
+          },
+          "minSilenceMs": {
+            "type": "number",
+            "minimum": 200,
+            "maximum": 10000,
+            "description": "Minimum silent interval duration in ms (default 600ms)."
+          },
+          "padMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Padding kept on each side of silence in ms (default 150ms)."
+          }
+        }
       }
     },
     {

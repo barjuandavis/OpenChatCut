@@ -109,6 +109,19 @@ const AUTHORED_ADD_KEYS: Record<string, true> = {
   fontSize: true,
   color: true,
   fontWeight: true,
+  fontFamily: true,
+  fontStyle: true,
+  letterSpacing: true,
+  lineHeight: true,
+  textShadow: true,
+  bgEnabled: true,
+  bgColor: true,
+  bgBorder: true,
+  bgRadius: true,
+  bgPaddingX: true,
+  bgPaddingY: true,
+  bgBlur: true,
+  bgShadow: true,
   align: true,
   // solid also uses color + name
 };
@@ -240,6 +253,9 @@ export function validateGenericUpdate(
       patch.crop = undefined;
     } else if (patch.crop) {
       patch.crop = flexCropMergePatch(it.transform?.crop, patch.crop).crop;
+    }
+    if (parsed.sourceCropClear) {
+      patch.sourceCrop = undefined;
     }
     plan.transform = patch;
   }
@@ -378,6 +394,24 @@ export function validateAuthoredAdd(
   const color = isHexColor(entry.color) ? entry.color.trim() : '#ffffff';
   const fontSize = finiteNum(entry.fontSize);
   const fontWeight = finiteNum(entry.fontWeight);
+  const fontFamily = typeof entry.fontFamily === 'string' && entry.fontFamily.trim() ? entry.fontFamily.trim() : undefined;
+  const fontStyle = entry.fontStyle === 'italic' || entry.fontStyle === 'normal' ? entry.fontStyle : undefined;
+  const letterSpacing = finiteNum(entry.letterSpacing)
+    ?? (typeof entry.letterSpacing === 'string' && entry.letterSpacing.trim() ? entry.letterSpacing.trim() : undefined);
+  const lineHeight = finiteNum(entry.lineHeight);
+  const textShadow = typeof entry.textShadow === 'string' ? entry.textShadow.trim() : undefined;
+  const bgColor = typeof entry.bgColor === 'string' && entry.bgColor.trim() ? entry.bgColor.trim() : undefined;
+  const bgBorder = typeof entry.bgBorder === 'string' ? entry.bgBorder.trim() : undefined;
+  const bgRadius = finiteNum(entry.bgRadius);
+  const bgPaddingX = finiteNum(entry.bgPaddingX);
+  const bgPaddingY = finiteNum(entry.bgPaddingY);
+  const bgBlur = finiteNum(entry.bgBlur);
+  const bgShadow = typeof entry.bgShadow === 'string' ? entry.bgShadow.trim() : undefined;
+  const hasBgProp = bgColor !== undefined || bgBorder !== undefined || bgRadius !== undefined
+    || bgPaddingX !== undefined || bgPaddingY !== undefined || bgBlur !== undefined || bgShadow !== undefined;
+  const bgEnabled = typeof entry.bgEnabled === 'boolean'
+    ? entry.bgEnabled
+    : (hasBgProp ? true : undefined);
   const align = entry.align === 'left' || entry.align === 'right' || entry.align === 'center'
     ? entry.align
     : 'center';
@@ -392,6 +426,19 @@ export function validateAuthoredAdd(
     ...(name ? { name } : {}),
     ...(fontSize !== undefined && fontSize > 0 ? { fontSize } : {}),
     ...(fontWeight !== undefined && fontWeight > 0 ? { fontWeight } : {}),
+    ...(fontFamily ? { fontFamily } : {}),
+    ...(fontStyle ? { fontStyle } : {}),
+    ...(letterSpacing !== undefined ? { letterSpacing } : {}),
+    ...(lineHeight !== undefined && lineHeight > 0 ? { lineHeight } : {}),
+    ...(textShadow !== undefined ? { textShadow } : {}),
+    ...(bgEnabled !== undefined ? { bgEnabled } : {}),
+    ...(bgColor !== undefined ? { bgColor } : {}),
+    ...(bgBorder !== undefined ? { bgBorder } : {}),
+    ...(bgRadius !== undefined && bgRadius >= 0 ? { bgRadius } : {}),
+    ...(bgPaddingX !== undefined && bgPaddingX >= 0 ? { bgPaddingX } : {}),
+    ...(bgPaddingY !== undefined && bgPaddingY >= 0 ? { bgPaddingY } : {}),
+    ...(bgBlur !== undefined && bgBlur >= 0 ? { bgBlur } : {}),
+    ...(bgShadow !== undefined ? { bgShadow } : {}),
     ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
     ...(durationInFrames !== undefined && durationInFrames > 0
       ? { durationInFrames: Math.round(durationInFrames) }

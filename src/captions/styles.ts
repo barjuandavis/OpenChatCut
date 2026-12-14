@@ -35,6 +35,9 @@ export interface CaptionStyle {
   boxBorderWidth?: number;
   boxBorderOpacity?: number;
   boxBorderRadius?: number;
+  /** Optional horizontal/vertical padding (px) for the active/whole-line caption box. */
+  boxPaddingX?: number;
+  boxPaddingY?: number;
   boxShadow?: string;
   /** Dominant box-shadow blur radius. Zero disables the shadow. */
   boxShadowSize?: number;

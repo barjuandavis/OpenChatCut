@@ -359,19 +359,20 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
         const captionsOff = !captionOverlayVisible(state);
         const hiddenByCaptions = captionsOff && item.kind !== 'text' && previewTextEditFields(item) !== null;
         const fillBackground = isBackgroundFillActive(state, item);
+        const clipFit: AspectFit = item.transform?.fit ?? fit;
         const foreground = (
-          <ClipWrapper item={item} frameOffset={-eb} hiddenByCaptions={hiddenByCaptions}>
+          <ClipWrapper item={item} frameOffset={-eb} hiddenByCaptions={hiddenByCaptions} fit={fillBackground ? 'contain' : clipFit}>
             {(borderRadius) => item.kind === 'sequence'
-              ? <VisualClipSurface item={item} fit={fit} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius}>
-                  <NestedSequenceLayer item={item} project={project} parentWidth={state.width} parentHeight={state.height} fit={fit} frameOffset={-eb} browserRenderer={browserRenderer} sequenceLimits={sequenceLimits} muted={isMuted(item.track)} />
+              ? <VisualClipSurface item={item} fit={clipFit} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius}>
+                  <NestedSequenceLayer item={item} project={project} parentWidth={state.width} parentHeight={state.height} fit={clipFit} frameOffset={-eb} browserRenderer={browserRenderer} sequenceLimits={sequenceLimits} muted={isMuted(item.track)} />
                 </VisualClipSurface>
               : item.kind === 'motion-graphic'
-              ? <ItemLayer item={item} canvasW={state.width} canvasH={state.height} fit={fit} borderRadius={borderRadius} />
+              ? <ItemLayer item={item} canvasW={state.width} canvasH={state.height} fit={clipFit} borderRadius={borderRadius} />
               : item.kind === 'text'
-              ? <TextLayer item={item} canvasW={state.width} canvasH={state.height} fit={fit} />
+              ? <TextLayer item={item} canvasW={state.width} canvasH={state.height} fit={clipFit} />
               : item.kind === 'solid'
               ? <SolidLayer item={item} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius} />
-              : <MediaFill item={item} frameOffset={-eb} fit={fillBackground ? 'contain' : fit}
+              : <MediaFill item={item} frameOffset={-eb} fit={fillBackground ? 'contain' : clipFit}
                   muted={isMuted(item.track)} groupedAudio={groupedVideoIds.has(item.id)}
                   gainAt={(frame) => duckGain(item.track, frame)} canvasW={state.width} canvasH={state.height}
                   borderRadius={borderRadius} browserRenderer={browserRenderer}

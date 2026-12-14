@@ -23,6 +23,7 @@ import { PLACE_GRAPHICS_TOOL_NAMES, PLACE_GRAPHICS_TOOL_SCHEMAS } from './tools/
 import { SHADER_TOOL_NAMES, SHADER_TOOL_SCHEMAS } from './tools/schemas/shader-tools';
 import { HIGHLIGHT_TOOL_NAMES, HIGHLIGHT_TOOL_SCHEMAS } from './tools/schemas/highlight-tool';
 import { REFRAME_TOOL_NAMES, REFRAME_TOOL_SCHEMAS } from './tools/schemas/reframe-tools';
+import { TRACKING_TOOL_NAMES, TRACKING_TOOL_SCHEMAS } from './tools/schemas/tracking-tools';
 import { EXPORT_TOOL_NAMES, EXPORT_TOOL_SCHEMAS } from './tools/schemas/export-tools';
 import { EXPORT_QA_TOOL_NAMES, EXPORT_QA_TOOL_SCHEMAS } from './tools/schemas/export-qa-tools';
 import { PUBLISH_TOOL_NAMES, PUBLISH_TOOL_SCHEMAS } from './tools/schemas/publish-tools';
@@ -119,6 +120,7 @@ export const TOOL_SCHEMAS: AgentToolSchema[] = [
   ...HIGHLIGHT_TOOL_SCHEMAS,
   // Auto reframe: sample frames → detect subject focus → setReframeKeyframe through the existing render path.
   ...REFRAME_TOOL_SCHEMAS,
+  ...TRACKING_TOOL_SCHEMAS,
   // Async render jobs: submit_render_job enqueues a long render and track_export polls progress/results.
   ...EXPORT_TOOL_SCHEMAS,
   // Export QA: streams, duration, black/still frames, silence, peaks, and evidence frames around edit points.
@@ -243,6 +245,7 @@ const EXECUTOR_GROUPS: ReadonlyArray<readonly [ReadonlySet<string>, ToolExecutor
   [SHADER_TOOL_NAMES, async () => (await import('./tools/shader-tools')).execShaderTool],
   [HIGHLIGHT_TOOL_NAMES, async () => (await import('./tools/highlight-tool')).execHighlightTool],
   [REFRAME_TOOL_NAMES, async () => (await import('./tools/reframe-tools')).execReframeTool],
+  [TRACKING_TOOL_NAMES, async () => (await import('./tools/tracking-tools')).execTrackingTool],
   [EXPORT_TOOL_NAMES, async () => (await import('./tools/export-tools')).execExportTool],
   [EXPORT_QA_TOOL_NAMES, async () => (await import('./tools/export-qa-tools')).execExportQaTool],
   [PUBLISH_TOOL_NAMES, async () => (await import('./tools/publish-tools')).execPublishTool],

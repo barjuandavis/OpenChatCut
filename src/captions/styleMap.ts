@@ -100,6 +100,11 @@ export function mapCaptionStyle(json: Record<string, unknown>, canvasHeight: num
   if (boxBorderOpacity !== undefined) o.boxBorderOpacity = Math.max(0, Math.min(1, boxBorderOpacity));
   const boxBorderRadius = num(json.boxBorderRadius) ?? num(json.borderRadius) ?? num(json.backgroundRadius);
   if (boxBorderRadius !== undefined) o.boxBorderRadius = Math.max(0, boxBorderRadius);
+  const boxPadding = num(json.boxPadding) ?? num(json.padding);
+  const boxPaddingX = num(json.boxPaddingX) ?? num(json.paddingX) ?? boxPadding;
+  if (boxPaddingX !== undefined) o.boxPaddingX = Math.max(0, boxPaddingX);
+  const boxPaddingY = num(json.boxPaddingY) ?? num(json.paddingY) ?? boxPadding;
+  if (boxPaddingY !== undefined) o.boxPaddingY = Math.max(0, boxPaddingY);
   const boxShadow = str(json.boxShadow);
   if (boxShadow) o.boxShadow = boxShadow;
   const boxShadowSize = num(json.boxShadowSize);
@@ -124,7 +129,7 @@ export function mapCaptionStyle(json: Record<string, unknown>, canvasHeight: num
     highlightColor: true, highlightBackground: true, highlightOff: true,
     shadow: true, shadowStrength: true, shadowOff: true, textShadowSize: true,
     background: true, backgroundColor: true, backgroundOpacity: true, backgroundRadius: true, backgroundOff: true, borderRadius: true,
-    boxBorderColor: true, boxBorderWidth: true, boxBorderOpacity: true, boxBorderRadius: true, boxShadow: true, boxShadowSize: true,
+    boxBorderColor: true, boxBorderWidth: true, boxBorderOpacity: true, boxBorderRadius: true, boxPadding: true, boxPaddingX: true, boxPaddingY: true, padding: true, paddingX: true, paddingY: true, boxShadow: true, boxShadowSize: true,
     textTransform: true, displayMode: true, wordsPerPage: true, pacing: true,
   };
   for (const k of Object.keys(json)) if (!applied[k]) ignored.push(k + (UNSUPPORTED[k] ? '' : '?'));

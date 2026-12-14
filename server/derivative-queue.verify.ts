@@ -152,7 +152,7 @@ const configure = mediaPreviewPlugin().configureServer;
 if (typeof configure !== 'function') throw new Error('media-preview plugin must configure routes');
 configure(fakeVite as never);
 assert.deepEqual([...routes.keys()].sort(), [
-  '/api/filmstrip', '/api/media-frame', '/api/media-poster', '/api/preview-proxy', '/api/preview-proxy-file', '/api/waveform',
+  '/api/filmstrip', '/api/loudness', '/api/media-frame', '/api/media-poster', '/api/preview-proxy', '/api/preview-proxy-file', '/api/waveform',
 ]);
 
 const server = createServer((req, res) => {

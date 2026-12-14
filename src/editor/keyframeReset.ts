@@ -19,7 +19,14 @@ export function keyframeResetBatch(
   for (const prop of props) {
     const definition = getKeyframePropertyDefinition(prop);
     if (definition.toTransformPatch) {
-      Object.assign(transform, definition.toTransformPatch(definition.defaultValue));
+      const patch = definition.toTransformPatch(definition.defaultValue);
+      if (patch.crop && transform.crop) {
+        transform.crop = { ...transform.crop, ...patch.crop };
+        const { crop: _crop, ...rest } = patch;
+        Object.assign(transform, rest);
+      } else {
+        Object.assign(transform, patch);
+      }
     } else if (prop === 'volume') {
       resetVolume = true;
     }
