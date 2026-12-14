@@ -14,6 +14,12 @@ import { execSearchMedia } from './media-search';
 
 type Args = Record<string, unknown>;
 
+function parseLanguageArg(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
 // normalize / findPhrase live in transcript-find.ts (shared with the find_transcript
 // executor and manage_markers' transcriptSegments anchoring).
 
@@ -104,7 +110,13 @@ function resolveAfterWordIndex(
 // fix and translation_* keep word timing and clip length; clear_edits restores
 // the full transcript duration; only word .text / .speaker or a VARIANT change
 // for the non-retimes paths.
-async function manageTranscript(args: Args, ctx: AgentContext, track: TrackId, alias: string): Promise<unknown> {
+async function manageTranscript(
+  args: Args,
+  ctx: AgentContext,
+  track: TrackId,
+  alias: string,
+  transcribeFn: typeof transcribePath,
+): Promise<unknown> {
   const action = String(args.action ?? '');
   const it = resolveClip(ctx, track, args.itemId, action !== 'retry_transcription');
   if (!it) {
@@ -131,15 +143,24 @@ async function manageTranscript(args: Args, ctx: AgentContext, track: TrackId, a
     if (args.provider !== undefined && provider === undefined) {
       return { error: `unsupported transcription provider: ${String(args.provider)}` };
     }
+    const language = parseLanguageArg(args.language);
     try {
-      const r = await transcribePath(
+      const r = await transcribeFn(
         it.src,
         (note) => { if (note) ctx.onToolProgress?.(note); },
-        {},
+        language ? { languageCode: language } : {},
         provider,
       );
       ctx.commands.setItemTranscript(it.id, r.words);
-      return { ok: true, action, itemId: it.id, words: r.words.length, text: r.text.slice(0, 200), retried: true };
+      return {
+        ok: true,
+        action,
+        itemId: it.id,
+        words: r.words.length,
+        text: r.text.slice(0, 200),
+        retried: true,
+        ...(language ? { language } : {}),
+      };
     } catch (e) {
       return { error: `transcription failed: ${e instanceof Error ? e.message : String(e)}` };
     }
@@ -265,6 +286,16 @@ async function manageTranscript(args: Args, ctx: AgentContext, track: TrackId, a
 
 // Execute a transcript/caption tool. Returns undefined if `name` isn't one of ours.
 export async function execTranscriptTool(name: string, args: Args, ctx: AgentContext): Promise<unknown | undefined> {
+  return execTranscriptToolWithDeps(name, args, ctx);
+}
+
+export async function execTranscriptToolWithDeps(
+  name: string,
+  args: Args,
+  ctx: AgentContext,
+  deps?: { transcribePath?: typeof transcribePath },
+): Promise<unknown | undefined> {
+  const transcribeFn = deps?.transcribePath ?? transcribePath;
   if (name === 'read_transcript') return execReadTranscript(args, ctx);
   if (name === 'search_media') return execSearchMedia(args, ctx);
   const state = ctx.getState();
@@ -279,6 +310,8 @@ export async function execTranscriptTool(name: string, args: Args, ctx: AgentCon
       if (args.provider !== undefined && provider === undefined) {
         return { error: `unsupported transcription provider: ${String(args.provider)}` };
       }
+      const language = parseLanguageArg(args.language);
+      const force = args.force === true;
       // Transcribe ALL audio/video clips on the track (not just the first).
       const clips = ctx.getState().items
         .filter((it) => (it.kind === 'audio' || it.kind === 'video') && it.track === track && it.src)
@@ -287,12 +320,17 @@ export async function execTranscriptTool(name: string, args: Args, ctx: AgentCon
       const results: { itemId: string; words: number; text: string; skipped?: boolean; skippedReason?: string }[] = [];
       try {
         for (const it of clips) {
-          if (hasOperationalTranscript(it)) {
+          if (!force && hasOperationalTranscript(it)) {
             results.push({ itemId: it.id, words: it.transcript.length, text: '', skipped: true, skippedReason: 'already-transcribed' });
             continue;
           }
           try {
-            const r = await transcribePath(it.src!, (note) => { if (note) ctx.onToolProgress?.(note); }, {}, provider);
+            const r = await transcribeFn(
+              it.src!,
+              (note) => { if (note) ctx.onToolProgress?.(note); },
+              language ? { languageCode: language } : {},
+              provider,
+            );
             ctx.commands.setItemTranscript(it.id, r.words);
             results.push({ itemId: it.id, words: r.words.length, text: r.text.slice(0, 200) });
           } catch (transcribeError) {
@@ -305,7 +343,15 @@ export async function execTranscriptTool(name: string, args: Args, ctx: AgentCon
             throw transcribeError;
           }
         }
-        return { ok: true, track: alias, provider: provider ?? 'settings-default', clips: results.length, results };
+        return {
+          ok: true,
+          track: alias,
+          provider: provider ?? 'settings-default',
+          ...(language ? { language } : {}),
+          ...(force ? { force: true } : {}),
+          clips: results.length,
+          results,
+        };
       } catch (e) {
         const base = e instanceof Error ? e.message : String(e);
         return { error: `transcription failed: ${base}`, partial: results };
@@ -466,7 +512,7 @@ export async function execTranscriptTool(name: string, args: Args, ctx: AgentCon
       return { ok: true, itemId: it.id, deletedWords: m.count, text };
     }
     case 'manage_transcript':
-      return manageTranscript(args, ctx, track, alias);
+      return manageTranscript(args, ctx, track, alias, transcribeFn);
     default:
       return undefined;
   }

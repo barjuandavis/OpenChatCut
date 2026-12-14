@@ -39,14 +39,15 @@ Do not declare transcription stuck from one non-terminal status. Base the decisi
 4. If transcription remains pending/running with no failure, treat it as stuck only after elapsed wait time exceeds `max(5 minutes, min(60 minutes, 2 × asset duration))`. For example, wait at least 5 minutes for a 30-second clip, about 20 minutes for a 10-minute asset, and about 60 minutes for a 1-hour or longer asset.
 5. If duration is unknown, wait at least 10 minutes across more than one `track_progress` call before treating it as stuck, unless the tool reports an explicit failure.
 
-When stuck, use `manage_transcript` with `action: "retry_transcription"` and the asset id/prefix. This force-retries ASR for audio/video assets and starts a new transcription run; it does not wait for completion. After retrying, call `track_progress` with `target:"transcription"`, `action:"wait"`, and the returned or same asset id before reading transcripts or captions.
+When stuck, or when you need to force a fresh ASR pass (for example with an explicit language code like `"id"`), use `manage_transcript` with `action: "retry_transcription"` targeting the timeline clip via `itemId` (or `track`, default `A1`), plus optional `provider` and `language`. This runs synchronously and replaces the clip's transcript directly. For whole-track retranscription with a language override, call `transcribe_track` with `force: true` and `language`.
 
 Example retry:
 
 ```json
 {
   "action": "retry_transcription",
-  "asset": "13c1aa02cd"
+  "itemId": "clip_01",
+  "language": "id"
 }
 ```
 

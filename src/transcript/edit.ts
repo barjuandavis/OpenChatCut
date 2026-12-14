@@ -385,7 +385,7 @@ export function splitClipTranscript(
 const FILLER = new Set(['um', 'umm', 'uh', 'uhh', 'uhm', 'er', 'erm', 'ah', 'hmm', 'mmm', '嗯', '呃', '啊', '唔', '额']);
 
 export function isFiller(text: string): boolean {
-  const t = text.toLowerCase().replace(/[^a-z一-鿿]/g, '');
+  const t = text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}]/gu, '');
   return t.length > 0 && FILLER.has(t);
 }
 

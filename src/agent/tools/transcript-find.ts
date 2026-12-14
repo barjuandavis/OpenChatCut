@@ -18,7 +18,7 @@ const MAX_LIMIT = 100;
 const FUZZY_MAX_SKIP = 3;
 
 export function normalize(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9一-鿿]+/g, ' ').trim();
+  return s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
 }
 
 /** Locate a phrase in a word list; returns the first covering [start, start+count) run. */
@@ -67,14 +67,21 @@ export function makeWordFrameMapper(item: TimelineItem, fps: number): (gi: numbe
 
 // ── Matcher (default continuous matching / fuzzy token sliding window)──
 
-interface SearchWord { gi: number; text: string; norm: string; start: number; end: number }
+interface SearchWord { gi: number; text: string; norm: string; start: number; end: number; confidence?: number }
 interface MatchPos { from: number; to: number } // positions in the SearchWord view
 
 function searchView(words: TranscriptWord[], deleted?: Set<number>): SearchWord[] {
   const out: SearchWord[] = [];
   words.forEach((w, gi) => {
     if (deleted?.has(gi)) return;
-    out.push({ gi, text: w.text, norm: normalize(w.text), start: w.start, end: w.end });
+    out.push({
+      gi,
+      text: w.text,
+      norm: normalize(w.text),
+      start: w.start,
+      end: w.end,
+      ...(typeof w.confidence === 'number' ? { confidence: w.confidence } : {}),
+    });
   });
   return out;
 }
@@ -166,9 +173,10 @@ function timelineMatchRow(state: TimelineState, it: TimelineItem, view: SearchWo
     ...(opts.includeWords ? {
       words: span.map((w) => {
         const f = mapper(w.gi);
+        const conf = typeof w.confidence === 'number' ? { confidence: w.confidence } : {};
         return f
-          ? { text: w.text, fromFrame: f.fromFrame, toFrame: f.toFrame, startSeconds: round2(f.fromFrame / fps), endSeconds: round2(f.toFrame / fps) }
-          : { text: w.text, fromFrame: null, toFrame: null, startSeconds: null, endSeconds: null };
+          ? { text: w.text, fromFrame: f.fromFrame, toFrame: f.toFrame, startSeconds: round2(f.fromFrame / fps), endSeconds: round2(f.toFrame / fps), ...conf }
+          : { text: w.text, fromFrame: null, toFrame: null, startSeconds: null, endSeconds: null, ...conf };
       }),
     } : {}),
   };
@@ -200,7 +208,14 @@ function findInAsset(assetQ: string, opts: FindOpts, ctx: AgentContext): unknown
       wordCount: last.gi - first.gi + 1,
       startSeconds: round2(first.start / 1000),
       endSeconds: round2(last.end / 1000),
-      ...(opts.includeWords ? { words: span.map((w) => ({ text: w.text, startSeconds: round2(w.start / 1000), endSeconds: round2(w.end / 1000) })) } : {}),
+      ...(opts.includeWords ? {
+        words: span.map((w) => ({
+          text: w.text,
+          startSeconds: round2(w.start / 1000),
+          endSeconds: round2(w.end / 1000),
+          ...(typeof w.confidence === 'number' ? { confidence: w.confidence } : {}),
+        })),
+      } : {}),
     };
   });
   const placements = state.items

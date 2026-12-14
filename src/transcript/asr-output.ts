@@ -44,17 +44,98 @@ export function isDegenerateAsrText(text: string): boolean {
   return false;
 }
 
+/** Maximum number of words in a repeating hallucination phrase. */
+const MAX_PHRASE_LOOP_WORDS = 12;
+/** Minimum consecutive repetitions of a multi-word phrase (2..12 words) to treat as a Whisper loop. */
+const MIN_MULTI_WORD_LOOP_REPEATS = 3;
+/** Minimum consecutive repetitions of a single word to treat as a Whisper loop (preserves 2-4x emphatic repeats). */
+const MIN_SINGLE_WORD_LOOP_REPEATS = 5;
+
+function normalizeLoopToken(text: string): string {
+  return text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, '');
+}
+
 /**
- * Remove degenerate chunks from a segment list, and remove the same substrings
- * from the joined `text` so the caption source never carries the hallucination.
- * `dropped` reports whether anything was removed.
+ * Identify indices belonging to consecutive hallucinated phrase loops across
+ * word/segment tokens. Operates over non-empty normalized tokens so standalone
+ * punctuation segments cannot masquerade as a 2-word phrase or break alignment.
+ * Preserves intentional short emphatic repeats (e.g. "cepat, cepat!" or
+ * "no, no, no!" or a 2x repeated phrase) while dropping Whisper-style loops
+ * ("Thank you for watching." x3+, or a single word x5+).
+ */
+function findHallucinatedLoopIndices<T extends { readonly text: string }>(
+  segments: readonly T[],
+): Set<number> {
+  const dropped = new Set<number>();
+  const nonEmpty: { idx: number; tok: string }[] = [];
+  for (let idx = 0; idx < segments.length; idx += 1) {
+    const tok = normalizeLoopToken(segments[idx]!.text);
+    if (tok) nonEmpty.push({ idx, tok });
+  }
+  let i = 0;
+  while (i < nonEmpty.length) {
+    let matchedEnd = -1;
+    const maxLen = Math.min(MAX_PHRASE_LOOP_WORDS, Math.floor((nonEmpty.length - i) / 2));
+    for (let len = 1; len <= maxLen; len += 1) {
+      const minRepeats = len === 1 ? MIN_SINGLE_WORD_LOOP_REPEATS : MIN_MULTI_WORD_LOOP_REPEATS;
+      if (i + len * minRepeats > nonEmpty.length) continue;
+
+      let repeats = 1;
+      while (i + (repeats + 1) * len <= nonEmpty.length) {
+        let same = true;
+        for (let k = 0; k < len; k += 1) {
+          if (nonEmpty[i + k]!.tok !== nonEmpty[i + repeats * len + k]!.tok) {
+            same = false;
+            break;
+          }
+        }
+        if (!same) break;
+        repeats += 1;
+      }
+      if (repeats >= minRepeats) {
+        matchedEnd = i + repeats * len;
+        break;
+      }
+    }
+    if (matchedEnd > i) {
+      const firstIdx = nonEmpty[i]!.idx;
+      let lastIdx = nonEmpty[matchedEnd - 1]!.idx;
+      const nextWordIdx = matchedEnd < nonEmpty.length ? nonEmpty[matchedEnd]!.idx : segments.length;
+      while (lastIdx + 1 < nextWordIdx && !normalizeLoopToken(segments[lastIdx + 1]!.text)) {
+        lastIdx += 1;
+      }
+      for (let k = firstIdx; k <= lastIdx; k += 1) dropped.add(k);
+      i = matchedEnd;
+    } else {
+      i += 1;
+    }
+  }
+  return dropped;
+}
+
+/**
+ * Remove degenerate chunks and consecutive multi-word hallucination loops from
+ * a segment list, and update the joined `text` so the caption source never
+ * carries the hallucination. `dropped` reports whether anything was removed.
  */
 export function stripDegenerateSegments<T extends { readonly text: string }>(
   segments: readonly T[],
   text: string,
 ): { segments: readonly T[]; text: string; dropped: boolean } {
-  const kept = segments.filter((segment) => !isDegenerateAsrText(segment.text));
-  if (kept.length === segments.length) return { segments, text, dropped: false };
+  const afterCharFilter = segments.filter((segment) => !isDegenerateAsrText(segment.text));
+  const charDropped = afterCharFilter.length !== segments.length;
+  const loopIndices = findHallucinatedLoopIndices(afterCharFilter);
+  const kept = loopIndices.size > 0
+    ? afterCharFilter.filter((_, idx) => !loopIndices.has(idx))
+    : afterCharFilter;
+  if (!charDropped && loopIndices.size === 0) return { segments, text, dropped: false };
+  if (loopIndices.size > 0) {
+    return {
+      segments: kept,
+      text: kept.map((segment) => segment.text.trim()).filter(Boolean).join(' '),
+      dropped: true,
+    };
+  }
   let cleaned = text;
   for (const segment of segments) {
     if (isDegenerateAsrText(segment.text)) cleaned = cleaned.replace(segment.text, '');

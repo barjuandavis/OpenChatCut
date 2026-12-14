@@ -28,6 +28,7 @@ export interface AsrChunk {
   text: string;
   start: number;
   end: number;
+  confidence?: number;
 }
 
 export interface AsrResult {
