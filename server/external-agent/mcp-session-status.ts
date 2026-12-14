@@ -1,8 +1,11 @@
+import type { ProjectEditLockStatus } from './project-edit-ownership.ts';
+
 export interface McpSessionStatusInput {
   connectedProjectIds: string[];
   editors: unknown[];
   binding: unknown;
   bindingMode: 'browser' | 'offline' | null;
+  projectLock?: ProjectEditLockStatus | null;
   toolCount: number;
   exposure: Record<string, unknown>;
 }
@@ -15,6 +18,7 @@ export function mcpSessionStatus(input: McpSessionStatusInput): Record<string, u
     editors: input.editors,
     sessionBinding: input.binding,
     bindingMode: input.bindingMode,
+    ...(input.projectLock ? { projectLock: input.projectLock } : {}),
     availableToolTier: serverDirect ? 'server-direct' : 'browser',
     offlineFallback: 'Target an existing stored project with no browser owner, then begin with approvalMode="auto".',
     browserRequiredFor: [

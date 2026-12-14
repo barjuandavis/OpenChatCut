@@ -31,6 +31,8 @@ const OFFLINE_TOOL_DESCRIPTIONS: Record<string, string> = {
 };
 
 const OFFLINE_SESSION_TOOL_NAMES = new Set([
+  'list_edit_sessions',
+  'recover_edit_session',
   'begin_edit_session',
   'get_edit_session',
   'review_edit_session',

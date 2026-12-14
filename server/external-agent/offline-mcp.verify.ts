@@ -87,19 +87,28 @@ const server = createServer((req, res) => {
 });
 const port = await listen(server);
 const mcpUrl = new URL(`http://127.0.0.1:${port}/mcp`);
-const clients: Client[] = [];
+const clients: Array<{ client: Client; transport: StreamableHTTPClientTransport }> = [];
+
+async function connectWithTransport(name: string): Promise<{ client: Client; transport: StreamableHTTPClientTransport }> {
+  const client = new Client({ name, version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(mcpUrl);
+  await client.connect(transport);
+  const entry = { client, transport };
+  clients.push(entry);
+  return entry;
+}
 
 async function connect(name: string): Promise<Client> {
-  const client = new Client({ name, version: '1.0.0' });
-  await client.connect(new StreamableHTTPClientTransport(mcpUrl));
-  clients.push(client);
-  return client;
+  return (await connectWithTransport(name)).client;
 }
 
 try {
   const client = await connect('offline-flow');
   const initialTools = new Set((await client.listTools()).tools.map((tool) => tool.name));
   assert.equal(initialTools.has('target_project'), true);
+  assert.equal(initialTools.has('untarget_project'), true);
+  assert.equal(initialTools.has('list_edit_sessions'), true);
+  assert.equal(initialTools.has('recover_edit_session'), true);
   assert.equal(initialTools.has('set_aspect_ratio'), true);
   assert.equal(initialTools.has('apply_layout'), true);
   assert.equal(initialTools.has('view_timeline_frames'), true);
@@ -284,9 +293,88 @@ try {
   } finally {
     await framesRuntime.dispose();
   }
+
+  // Issue #16: lock status in openchatcut_status, active-other-client protection,
+  // same-client reconnect takeover, offline list/recover_edit_session, and untarget_project / disconnect cleanup.
+  await setStoredEntry(`project:${projectId}`, projectDoc());
+  const ownerA1 = await connect('agent-alpha');
+  await ownerA1.callTool({ name: 'target_project', arguments: { projectId } });
+  const draftId = sessionId(await ownerA1.callTool({
+    name: 'begin_edit_session',
+    arguments: { approvalMode: 'auto', clientName: 'agent-alpha' },
+  }));
+  const stagedEdit = await ownerA1.callTool({
+    name: 'set_aspect_ratio',
+    arguments: { editSessionId: draftId, ratio: '9:16', fit: 'contain' },
+  });
+  assert.notEqual(stagedEdit.isError, true);
+
+  // openchatcut_status reports active offline lock holder and remaining TTL.
+  const lockStatus = await ownerA1.callTool({ name: 'openchatcut_status', arguments: {} });
+  const projectLock = resultField(lockStatus, 'projectLock') as Record<string, unknown>;
+  assert.equal(projectLock.locked, true);
+  assert.equal(projectLock.ownerKind, 'offline');
+  assert.equal(typeof projectLock.ownerId, 'string');
+  assert.ok(typeof projectLock.remainingLeaseMs === 'number' && projectLock.remainingLeaseMs > 0);
+  assert.ok(typeof projectLock.remainingLeaseSeconds === 'number' && projectLock.remainingLeaseSeconds > 0);
+
+  // A different client cannot steal the active offline lock.
+  const otherConn = await connectWithTransport('agent-beta');
+  const otherClient = otherConn.client;
+  const blockedTarget = await otherClient.callTool({ name: 'target_project', arguments: { projectId } });
+  assert.equal(blockedTarget.isError, true);
+  assert.equal(resultField(blockedTarget, 'outcome'), 'rejected');
+  assert.match(String(resultField(blockedTarget, 'message')), /already has an active offline editor/);
+
+  // Same client reconnecting reclaims the idle offline lock and can list + recover the checkpointed draft.
+  const ownerA2 = await connect('agent-alpha');
+  const reclaimed = await ownerA2.callTool({ name: 'target_project', arguments: { projectId } });
+  assert.notEqual(reclaimed.isError, true, JSON.stringify(reclaimed.structuredContent));
+  const listed = await ownerA2.callTool({ name: 'list_edit_sessions', arguments: {} });
+  assert.notEqual(listed.isError, true);
+  const listedSessions = resultField(listed, 'sessions') as Array<Record<string, unknown>>;
+  assert.equal(listedSessions.length, 1);
+  assert.equal(listedSessions[0].editSessionId, draftId);
+  assert.equal(listedSessions[0].ownership, 'orphaned');
+  assert.deepEqual(listedSessions[0].recoveryActions, ['resume', 'discard']);
+
+  const recovered = await ownerA2.callTool({
+    name: 'recover_edit_session',
+    arguments: { editSessionId: draftId, action: 'resume' },
+  });
+  assert.notEqual(recovered.isError, true, JSON.stringify(recovered.structuredContent));
+  assert.equal(resultField(recovered, 'editSessionId'), draftId);
+  assert.equal(resultField(recovered, 'resumed'), true);
+
+  // Explicit untarget_project releases the lock immediately so another client can target.
+  const untargeted = await ownerA2.callTool({ name: 'untarget_project', arguments: {} });
+  assert.notEqual(untargeted.isError, true);
+  assert.equal(resultField(untargeted, 'released'), true);
+  assert.equal(resultField(untargeted, 'previousProjectId'), projectId);
+  const unlockedStatus = await otherClient.callTool({
+    name: 'openchatcut_status',
+    arguments: { projectId },
+  });
+  assert.equal((resultField(unlockedStatus, 'projectLock') as Record<string, unknown>).locked, false);
+
+  const otherTarget = await otherClient.callTool({ name: 'target_project', arguments: { projectId } });
+  assert.notEqual(otherTarget.isError, true, JSON.stringify(otherTarget.structuredContent));
+  const discarded = await otherClient.callTool({
+    name: 'recover_edit_session',
+    arguments: { editSessionId: draftId, action: 'discard' },
+  });
+  assert.notEqual(discarded.isError, true);
+  assert.equal(resultField(discarded, 'status'), 'cancelled');
+
+  // Terminating the MCP client session (HTTP DELETE) cleanly releases its offline ownership and run leases.
+  await otherConn.transport.terminateSession();
+  await otherClient.close();
+  const afterCloseClient = await connect('agent-gamma');
+  const afterCloseTarget = await afterCloseClient.callTool({ name: 'target_project', arguments: { projectId } });
+  assert.notEqual(afterCloseTarget.isError, true, JSON.stringify(afterCloseTarget.structuredContent));
 } finally {
   await resetMcpSessionsForTest();
-  await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
+  await Promise.all(clients.map(({ client }) => client.close().catch(() => undefined)));
   resetExternalAgentBrokerForTest();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await getStoredEntry('projects');

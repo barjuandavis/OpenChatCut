@@ -20,15 +20,9 @@ import {
   type EditorBinding,
 } from './broker.ts';
 import {
-  bindingMode,
-  bindBrowserForCall,
-  boundProjectId,
-  markMcpSessionStale,
-  projectForRead,
-  requestedProjectId,
-  targetMcpProject,
-  validateBrowserBinding,
-  type McpBindingSession,
+  bindingMode, bindBrowserForCall, boundProjectId, markMcpSessionStale, projectForRead,
+  reclaimIdleSameClientOfflineOwner, requestedProjectId, targetMcpProject, untargetMcpProject,
+  validateBrowserBinding, type McpBindingSession,
 } from './mcp-binding.ts';
 import { MCP_CONTROL_TOOL_NAMES } from './mcp-controls.ts';
 import type { OfflineEditorBinding } from './offline-runtime.ts';
@@ -69,6 +63,7 @@ export interface McpSession extends McpBindingSession {
 }
 
 const sessions = new Map<string, McpSession>();
+const pendingOfflineDisposals = new Map<string, Promise<void>>();
 
 /**
  * How long a transport may sit idle before another transport of the same MCP
@@ -106,7 +101,7 @@ async function callControlTool(
   args: Record<string, unknown>,
   baseUrl: string,
 ): Promise<unknown | undefined> {
-  if (name === 'openchatcut_status') return mcpStatus(session);
+  if (name === 'openchatcut_status') return mcpStatus(session, requestedProjectId(args.projectId));
   if (name === 'list_projects') {
     const projects = await listExternalProjects(args.includeDeleted === true);
     return projects.map((project) => ({
@@ -128,9 +123,24 @@ async function callControlTool(
     const projectId = requestedProjectId(args.projectId);
     if (!projectId) throw new ExternalEditorCallError('rejected', 'projectId is required');
     const url = editorUrl(args, projectId, baseUrl);
+    const current = boundProjectId(session);
+    if (!current || current === projectId) {
+      await reclaimIdleSameClientOfflineOwner(
+        session,
+        projectId,
+        sessions.values(),
+        mcpClientName,
+        pendingOfflineDisposals.get(projectId),
+      );
+    }
     const binding = await targetMcpProject(session, projectId, url);
     await sendMcpToolListChangedIfChanged(session, mcpTools(session));
     return { ok: true, bindingMode: bindingMode(session), binding, editorUrl: url };
+  }
+  if (name === 'untarget_project') {
+    const result = await untargetMcpProject(session);
+    await sendMcpToolListChangedIfChanged(session, mcpTools(session));
+    return result;
   }
   if (name === 'get_editor_url') {
     const projectId = projectForRead(session, args.projectId);
@@ -277,12 +287,23 @@ function forgetSession(
   session: McpSession,
   outcome: 'cancelled' | 'stale' | 'failed',
   message: string,
-): void {
-  void session.offline?.dispose();
+): Promise<void> {
+  let disposal: Promise<void> = Promise.resolve();
+  if (session.offline) {
+    const offline = session.offline;
+    const projectId = offline.binding().projectId;
+    session.offline = null;
+    const tracked = offline.dispose().finally(() => {
+      if (pendingOfflineDisposals.get(projectId) === tracked) pendingOfflineDisposals.delete(projectId);
+    });
+    pendingOfflineDisposals.set(projectId, tracked);
+    disposal = tracked;
+  }
   const id = session.id;
-  if (!id) return;
+  if (!id) return disposal;
   if (sessions.get(id) === session) sessions.delete(id);
   cancelEditorCallsForOwner(id, outcome, message);
+  return disposal;
 }
 
 function evictSession(
@@ -458,7 +479,7 @@ export async function handleMcpRequest(
       return;
     }
     if (req.method === 'DELETE') {
-      forgetSession(session, 'cancelled', 'MCP transport session closed before the editor call completed.');
+      await forgetSession(session, 'cancelled', 'MCP transport session closed before the editor call completed.');
       await delayImmediate();
       await session.transport.handleRequest(req, res);
       return;
