@@ -6,7 +6,8 @@ import type { TimelineState } from '../../editor/types';
 import type { TranscriptWord } from '../../transcript/types';
 import { docFromTimeline } from '../../persist/projectStore';
 import type { AgentContext } from '../context';
-import { execTranscriptTool } from './transcript-tools';
+import { execTranscriptTool, execTranscriptToolWithDeps } from './transcript-tools';
+import type { transcribePath } from '../../transcript/provider';
 
 // durationInFrames 故意设成与转写词无关的 24 帧,用来证明改错字不会重算时长。
 const words: TranscriptWord[] = [
@@ -303,5 +304,76 @@ const invalidProvider = await execTranscriptTool(
   ctx,
 ) as { error?: string };
 assert.match(invalidProvider.error ?? '', /unsupported transcription provider/);
+
+// transcribe_track forwards language + force:true, and skips already-transcribed clips by default.
+{
+  const calls: Array<{ src: string; languageCode?: string; provider?: string }> = [];
+  const fakeTranscribe: typeof transcribePath = async (src, _onWait, opts, provider) => {
+    calls.push({ src, languageCode: opts?.languageCode, provider });
+    return {
+      text: 'halo dunia',
+      utterances: [],
+      words: [
+        { text: 'halo', start: 0, end: 250 },
+        { text: 'dunia', start: 250, end: 550 },
+      ],
+    };
+  };
+  const d = makeDraft(docFromTimeline(state));
+  const c: AgentContext = { commands: d.commands, getState: d.getState, getDoc: d.getDoc, getCreativeMode: () => null, templates: [], audio: [] };
+
+  const skipped = await execTranscriptToolWithDeps('transcribe_track', { track: 'A1', language: 'id' }, c, { transcribePath: fakeTranscribe }) as {
+    ok: boolean; results: Array<{ skipped?: boolean; skippedReason?: string }>;
+  };
+  assert.strictEqual(skipped.ok, true);
+  assert.strictEqual(skipped.results[0]?.skipped, true);
+  assert.strictEqual(skipped.results[0]?.skippedReason, 'already-transcribed');
+  assert.strictEqual(calls.length, 0, 'without force, already-transcribed clip is skipped');
+
+  const forced = await execTranscriptToolWithDeps(
+    'transcribe_track',
+    { track: 'A1', provider: 'local', language: ' id ', force: true },
+    c,
+    { transcribePath: fakeTranscribe },
+  ) as { ok: boolean; language?: string; force?: boolean; results: Array<{ words: number }> };
+  assert.strictEqual(forced.ok, true);
+  assert.strictEqual(forced.language, 'id');
+  assert.strictEqual(forced.force, true);
+  assert.strictEqual(forced.results[0]?.words, 2);
+  assert.deepStrictEqual(calls, [{ src: '/vo.mp3', languageCode: 'id', provider: 'local' }]);
+
+  const retried = await execTranscriptToolWithDeps(
+    'manage_transcript',
+    { action: 'retry_transcription', itemId: 'clip', provider: 'local', language: 'id' },
+    c,
+    { transcribePath: fakeTranscribe },
+  ) as { ok: boolean; retried: boolean; language?: string };
+  assert.strictEqual(retried.ok, true);
+  assert.strictEqual(retried.retried, true);
+  assert.strictEqual(retried.language, 'id');
+  assert.strictEqual(calls.length, 2);
+  assert.strictEqual(calls[1]?.languageCode, 'id');
+}
+
+// Unicode matching in find_transcript (accented Latin, Cyrillic, Arabic, Korean, Japanese kana).
+{
+  const uniWords: TranscriptWord[] = [
+    { text: 'Café', start: 0, end: 200 },
+    { text: 'привет', start: 200, end: 400 },
+    { text: 'مرحبا', start: 400, end: 600 },
+    { text: '안녕', start: 600, end: 800 },
+    { text: 'こんにちは', start: 800, end: 1000 },
+  ];
+  const uniState: TimelineState = {
+    fps: 30, width: 1920, height: 1080, selectedId: null,
+    items: [{ id: 'uni', track: 'A1', startFrame: 0, durationInFrames: 30, name: 'vo', kind: 'audio', src: '/uni.mp3', transcript: uniWords }],
+  };
+  const d = makeDraft(docFromTimeline(uniState));
+  const c: AgentContext = { commands: d.commands, getState: d.getState, getDoc: d.getDoc, getCreativeMode: () => null, templates: [], audio: [] };
+  for (const query of ['cafe\u0301', 'ПРИВЕТ', 'مرحبا', '안녕', 'こんにちは']) {
+    const hit = await execTranscriptTool('find_transcript', { query }, c) as { found: boolean };
+    assert.strictEqual(hit.found, true, `Unicode find_transcript should match "${query}"`);
+  }
+}
 
 console.log('transcript-tools.check: ok');
