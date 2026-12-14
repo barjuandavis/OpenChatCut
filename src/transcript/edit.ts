@@ -381,18 +381,39 @@ export function splitClipTranscript(
   };
 }
 
-// Fixed filler tokens clean_script strips ("mechanical clean" — no LLM).
-const FILLER = new Set(['um', 'umm', 'uh', 'uhh', 'uhm', 'er', 'erm', 'ah', 'hmm', 'mmm', '嗯', '呃', '啊', '唔', '额']);
+// Fixed multilingual vocalized hesitation tokens clean_script strips ("mechanical clean" — no LLM).
+// Deliberately excludes lexical words that can carry meaning in context.
+const FILLER = new Set([
+  // English
+  'um', 'umm', 'uh', 'uhh', 'uhm', 'er', 'erm', 'ah', 'ahh', 'hmm', 'hm', 'mmm', 'mhm',
+  // Indonesian / Malay vocalized hesitations
+  'anu', 'eem', 'emm', 'ehh', 'eee',
+  // Chinese
+  '嗯', '呃', '啊', '唔', '额', '噢', '诶',
+  // European vocalized hesitations (ES/FR/DE/PT)
+  'eh', 'ehm', 'euh', 'euhh', 'äh', 'ähm', 'öh', 'öhm', 'hã',
+  // Japanese vocalized hesitations
+  'えー', 'えーと', 'えっと', 'あのー', 'うーん', 'んー',
+  // Korean vocalized hesitations
+  '음', '음음', '으음', '어어',
+]);
 
-export function isFiller(text: string): boolean {
-  const t = text.toLowerCase().replace(/[^a-z一-鿿]/g, '');
-  return t.length > 0 && FILLER.has(t);
+function normalizeFillerToken(text: string): string {
+  return text.normalize('NFKC').toLowerCase().replace(/[^\p{L}ー]/gu, '');
+}
+
+export function isFiller(text: string, extraFillers?: ReadonlySet<string>): boolean {
+  const t = normalizeFillerToken(text);
+  return t.length > 0 && (FILLER.has(t) || Boolean(extraFillers?.has(t)));
 }
 
 /** Indices of filler words in a transcript (for clean_script filler removal). */
-export function fillerIndices(words: TranscriptWord[]): number[] {
+export function fillerIndices(words: TranscriptWord[], extraFillers?: Iterable<string>): number[] {
+  const extra = extraFillers
+    ? new Set(Array.from(extraFillers, normalizeFillerToken).filter(Boolean))
+    : undefined;
   const idxs: number[] = [];
-  for (let i = 0; i < words.length; i++) if (isFiller(words[i].text)) idxs.push(i);
+  for (let i = 0; i < words.length; i++) if (isFiller(words[i].text, extra)) idxs.push(i);
   return idxs;
 }
 
