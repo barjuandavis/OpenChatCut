@@ -16,7 +16,7 @@ export function remuxHardwareOutputToAac({ input, output, binariesDirectory, sig
     '-movflags', '+faststart', output,
   ];
   return new Promise((resolve, reject) => {
-    const child = spawn(ffmpegPath(binariesDirectory), args, { stdio: ['ignore', 'ignore', 'pipe'], signal });
+    const child = spawn(ffmpegPath(binariesDirectory), args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, signal });
     let stderr = '';
     child.stderr.on('data', (chunk) => { stderr = `${stderr}${chunk}`.slice(-MAX_ERROR_OUTPUT); });
     child.once('error', reject);

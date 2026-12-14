@@ -2968,17 +2968,31 @@
             "enum": [
               "h264",
               "vp8",
+              "prores",
               "mp3",
               "wav"
             ],
-            "description": "Video: h264 (default) or vp8. Audio: mp3 (default) or wav."
+            "description": "Video: h264 (default), vp8, or prores. Audio: mp3 (default) or wav."
+          },
+          "encoder": {
+            "type": "string",
+            "enum": [
+              "h264_amf",
+              "h264_nvenc",
+              "h264_qsv",
+              "h264_videotoolbox",
+              "h264_vaapi",
+              "libx264"
+            ],
+            "description": "Optional H.264 video encoder override (e.g. h264_amf for AMD GPU). Omit to use the auto-detected hardware GPU encoder."
           },
           "resolution": {
             "type": "string",
             "enum": [
               "480p",
               "720p",
-              "1080p"
+              "1080p",
+              "4k"
             ],
             "description": "Video only. Scale by the short side; omit to use the timeline size."
           },

@@ -68,7 +68,7 @@ permanent rules.
   worktree the subagent commits to its worktree branch and never pushes.
 
 ## Project-specific notes
-- **Personal fork:** `origin` is `barjuandavis/OpenChatCut` (upstream `0xsline/OpenChatCut`, AGPL-3.0-or-later). Keep upstream attribution intact when updating docs or syncing from `upstream/main`.
+- **Independent fork:** `origin` is `barjuandavis/OpenChatCut` (independent branch, AGPL-3.0-or-later `LICENSE` kept intact). Do not re-enable upstream update checks or re-introduce upstream repo links/references.
 - **Node version:** pinned in `.nvmrc` and `package.json` (`>=24.22.1 <25`). Activate the matching Node 24.x version before running builds, tests, or packaging.
 - **Skill directories:** `.agents/skills/` and `.claude/skills/` hold the vendored `davis-dev-skills` development workflow skills. Do not conflate them with `skills/openchatcut/`, which is OpenChatCut's own external MCP router skill validated by `npm run verify:agent-skill`.
 - **Windows desktop packaging:** ensure dependencies (`ONNXRUNTIME_NODE_INSTALL=skip npm ci`) and Remotion's headless browser (`node -e "import('@remotion/renderer').then(m => m.ensureBrowser())"`), then run `npm run desktop:dist:win` (outputs `release/OpenChatCut-<version>-x64.exe`).

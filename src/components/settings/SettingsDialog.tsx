@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { theme } from '../../theme';
 import { t, useT } from '../../i18n/locale';
 import { storageErrorMessage } from './storageErrorMessage';
@@ -24,14 +24,7 @@ import { SettingsVersionControl } from './SettingsVersionControl';
 import {
   CURRENT_APP_VERSION,
   formatDisplayVersion,
-  getUpstreamUpdateState,
-  hasDesktopUpdateSupport,
-  subscribeUpstreamUpdate,
 } from '../../ui/upstreamUpdate';
-import {
-  resolveUpstreamUpdateAction,
-  runUpstreamUpdateCommand,
-} from '../../ui/upstreamUpdateAction';
 import {
   SETTINGS_CATEGORIES, buildPatch, categoryGroupStats, findGroup, groupConfigured,
   modelValue, omitKey, savedMessage, vendorConfigured,
@@ -292,11 +285,6 @@ function useFieldContext(
 
 export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void; initialVendor?: string }) {
   const t = useT();
-  const updateState = useSyncExternalStore(
-    subscribeUpstreamUpdate,
-    getUpstreamUpdateState,
-    getUpstreamUpdateState,
-  );
   const { status, setStatus, loadError } = useKeyStatus();
   const [values, setValues] = useState<Values>({});
   const [removeSourceOnRelocate, setRemoveSourceOnRelocate] = useState(false);
@@ -333,8 +321,6 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
   const { requestClose, warn } = useCloseGuard(dirty, onClose);
   useEscape(requestClose);
 
-  const updateAction = resolveUpstreamUpdateAction(updateState, hasDesktopUpdateSupport());
-
   const shownError = error ?? loadError;
   const message = shownError ? { text: shownError, color: WARN }
     : warn ? { text: warn, color: theme.gold }
@@ -351,9 +337,6 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <SettingsVersionControl
               versionLabel={t('Current version: {version}', { version: formatDisplayVersion(CURRENT_APP_VERSION) })}
-              actionLabel={updateAction.label}
-              disabled={updateAction.disabled}
-              onAction={() => { runUpstreamUpdateCommand(updateAction.command); }}
             />
             <button type="button" onClick={requestClose} title={t('Close')} style={iconBtn}><Icon name="x" size={15} /></button>
           </div>

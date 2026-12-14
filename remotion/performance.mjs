@@ -201,8 +201,24 @@ const DIRECT_H264_ENCODERS = {
 };
 const VAAPI_DEVICE_PATTERN = /^\/dev\/dri\/renderD\d+$/;
 
+const X264_ONLY_VALUE_FLAGS = new Set(['-crf', '-preset', '-tune', '-x264-params', '-x264opts']);
+
+function stripX264OnlyFlags(args) {
+  const cleaned = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (X264_ONLY_VALUE_FLAGS.has(args[i]) && i + 1 < args.length) {
+      i += 1;
+      continue;
+    }
+    cleaned.push(args[i]);
+  }
+  return cleaned;
+}
+
 function overrideH264Args(args, encoder, vaapiDevice) {
-  const next = [...args];
+  const hasVideoCodec = args.some((arg, index) => arg === '-c:v' && index + 1 < args.length && args[index + 1] !== 'copy');
+  if (!hasVideoCodec) return [...args];
+  const next = stripX264OnlyFlags(args);
   const codecIndex = next.findIndex((arg, index) => arg === '-c:v' && index + 1 < next.length);
   if (codecIndex < 0 || next[codecIndex + 1] === 'copy') return next;
   next[codecIndex + 1] = encoder;
@@ -212,6 +228,14 @@ function overrideH264Args(args, encoder, vaapiDevice) {
   const pixelIndex = next.indexOf('-pix_fmt');
   if (pixelIndex >= 0 && pixelIndex + 1 < next.length) next[pixelIndex + 1] = pixelFormat;
   else next.splice(codecIndex, 0, '-pix_fmt', pixelFormat);
+  if (encoder === 'h264_amf') {
+    const insertAt = next.indexOf('-c:v') + 2;
+    const amfFlags = [];
+    if (!next.includes('-usage')) amfFlags.push('-usage', 'transcoding');
+    if (!next.includes('-quality')) amfFlags.push('-quality', 'balanced');
+    if (amfFlags.length > 0) next.splice(insertAt, 0, ...amfFlags);
+    return next;
+  }
   if (encoder !== 'h264_vaapi') return next;
 
   const deviceIndex = next.indexOf('-i');

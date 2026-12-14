@@ -95,6 +95,7 @@ async function completedResult(
     name: promoted.name,
     format: promoted.kind,
     codec: promoted.codec,
+    ...(promoted.encoder?.id ? { encoder: promoted.encoder.id } : {}),
     sizeBytes: promoted.sizeBytes,
     durationSeconds: promoted.durationSeconds,
     ...(promoted.width !== undefined ? { width: promoted.width } : {}),
@@ -174,7 +175,7 @@ export async function executeOfflineExportVideo(
     } else {
       const body: ExportRequest = { ...exportRequestFromDraft(ctx) };
       for (const key of [
-        'format', 'codec', 'name', 'startFrame', 'endFrameExclusive',
+        'format', 'codec', 'encoder', 'name', 'startFrame', 'endFrameExclusive',
         'startSeconds', 'endSeconds', 'resolution', 'fps', 'videoBitrate',
       ] as const) {
         if (args[key] !== undefined) (body as Record<string, unknown>)[key] = args[key];

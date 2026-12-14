@@ -156,6 +156,10 @@ export function h264HardwareCandidates(platform: NodeJS.Platform = process.platf
   return [];
 }
 
+export function isKnownH264Encoder(value: unknown): value is H264Encoder {
+  return typeof value === 'string' && Object.hasOwn(KNOWN_ENCODERS, value);
+}
+
 export function isHardwareH264Encoder(encoder: H264Encoder): boolean {
   return encoder !== 'libx264' && HARDWARE_ENCODERS[encoder] === true;
 }
@@ -342,17 +346,59 @@ export interface H264RenderOptions {
   readonly vaapiDevice: string;
 }
 
+const workingEncodersCache = new Map<string, Promise<H264EncoderProfile[]>>();
+
+export function resolveWorkingH264Encoders(
+  probeFfmpeg: string,
+  rendererFfmpeg = probeFfmpeg,
+  platform: NodeJS.Platform = process.platform,
+): Promise<H264EncoderProfile[]> {
+  const disabled = disabledByEnvironment();
+  const vaapiDevice = resolveVaapiDevice();
+  const key = `${probeFfmpeg}\0${rendererFfmpeg}\0${platform}\0${disabled}\0${vaapiDevice}`;
+  const existing = workingEncodersCache.get(key);
+  if (existing) return existing;
+
+  const resolving = (async () => {
+    const profiles: H264EncoderProfile[] = [];
+    if (!disabled) {
+      for (const candidate of h264HardwareCandidates(platform)) {
+        if (await probeEncoder(probeFfmpeg, candidate, vaapiDevice)
+          && await probeCompiledEncoder(rendererFfmpeg, candidate)) {
+          profiles.push(h264EncoderProfile(candidate));
+        }
+      }
+    }
+    profiles.push(h264EncoderProfile('libx264'));
+    return profiles;
+  })();
+  workingEncodersCache.set(key, resolving);
+  return resolving;
+}
+
 export async function resolveH264RenderOptions(
   probeFfmpeg: string,
   rendererFfmpeg = probeFfmpeg,
   platform: NodeJS.Platform = process.platform,
+  preferredEncoder?: H264Encoder,
 ): Promise<H264RenderOptions> {
+  const vaapiDevice = resolveVaapiDevice();
+  if (preferredEncoder === 'libx264' || disabledByEnvironment()) {
+    return { h264Profile: h264EncoderProfile('libx264'), vaapiDevice };
+  }
+  if (preferredEncoder && isKnownH264Encoder(preferredEncoder)) {
+    const works = await probeEncoder(probeFfmpeg, preferredEncoder, vaapiDevice)
+      && await probeCompiledEncoder(rendererFfmpeg, preferredEncoder);
+    if (works) {
+      return { h264Profile: h264EncoderProfile(preferredEncoder), vaapiDevice };
+    }
+  }
   const detected = await resolveH264EncoderProfile(probeFfmpeg, platform);
   const rendererSupportsDetected = !detected.hardware
     || await probeCompiledEncoder(rendererFfmpeg, detected.id);
   return {
     h264Profile: rendererSupportsDetected ? detected : h264EncoderProfile('libx264'),
-    vaapiDevice: resolveVaapiDevice(),
+    vaapiDevice,
   };
 }
 

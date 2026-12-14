@@ -15,6 +15,7 @@ import {
   type ExportSubtitleSettings,
   type ExportVideoSettings,
 } from './useExportDialogModel';
+import type { ExportEncoderPreference } from './exportWorkflowTypes';
 import type { ExportQaUiState, ExportTab } from './useExportWorkflow';
 import { fcpxmlBackgroundFillCount } from './fcpxml';
 import {
@@ -74,6 +75,27 @@ function VideoSettings({ video, busy, qualityMode, setQualityMode }: VideoSettin
           <option value="prores">{t('ProRes 422 HQ mezzanine (.mov)')}</option>
         </select>
       </Row>
+      {video.codec === 'h264' && (
+        <Row label={t('Encoder')}>
+          <select
+            className="cc-export-select"
+            value={video.encoderPreference}
+            onChange={(event) => video.setEncoderPreference(event.target.value as ExportEncoderPreference)}
+            disabled={busy}
+          >
+            <option value="auto">
+              {video.defaultH264Encoder
+                ? `${t('Auto')} (${video.defaultH264Encoder.label})`
+                : t('Auto')}
+            </option>
+            {video.availableH264Encoders.map((encoder) => (
+              <option key={encoder.id} value={encoder.id}>
+                {encoder.hardware ? `${encoder.label} (GPU)` : encoder.label}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
       {video.codec === 'prores' && (
         <p className="cc-export-footnote">
           {t('ProRes mezzanine files are large and server-rendered only. Use them for grading or Resolve handoff; use H.264 for web delivery.')}

@@ -50,7 +50,7 @@ export interface VideoExportContext {
   t: Translate;
   verifyCompletedExport: (completed: ExportJobResult, signal?: AbortSignal) => Promise<void>;
   /** Seams for verifies; production plans and renders with the real browser modules. */
-  planRoute?: (options: BrowserExportOptions) => Promise<ExportRoutePlan>;
+  planRoute?: (options: BrowserExportOptions & { encoderPreference?: UseExportWorkflowOptions['encoderPreference'] }) => Promise<ExportRoutePlan>;
   renderInBrowser?: (options: BrowserExportOptions) => Promise<BrowserExportAttempt>;
 }
 
@@ -328,7 +328,10 @@ async function exportVideo(context: VideoExportContext, ownerSignal?: AbortSigna
   context.setEngineReason(null);
   try {
     const options = browserOptions(context, controller.signal);
-    const plan = await (context.planRoute ?? planVideoExportRoute)(options);
+    const plan = await (context.planRoute ?? planVideoExportRoute)({
+      ...options,
+      ...(context.options.encoderPreference ? { encoderPreference: context.options.encoderPreference } : {}),
+    });
     controller.signal.throwIfAborted();
     setPlannedRoute(context, plan);
     if (plan.route === 'browser') await runBrowserThenServer(context, controller, plan);

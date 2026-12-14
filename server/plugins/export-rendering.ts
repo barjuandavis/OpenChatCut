@@ -1,11 +1,15 @@
 import { localized } from '../ui-locale.ts';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { mkdir, rename, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import {
   resolveH264RenderOptions,
   resolveH264TargetBitrate,
+  resolveWorkingH264Encoders,
+  type H264Encoder,
   type H264EncoderOutcome,
 } from '../media-acceleration.ts';
+import { ensureRemotionBinaries } from '../../desktop/remotion-binaries.ts';
 import { ffmpegBin } from '../media-binaries.ts';
 import {
   createExportFailure,
@@ -47,10 +51,36 @@ export async function cleanupExportOutputs(paths: Array<string | null>): Promise
   return cleanupStatus;
 }
 
-export async function h264RenderOptions(codec: string) {
-  return codec === 'h264'
-    ? resolveH264RenderOptions(ffmpegBin(), remotionHardwareFfmpegPath())
-    : {};
+let devHardwareBinariesPromise: Promise<void> | null = null;
+
+/**
+ * In packaged Windows builds, `preparePackagedRuntime` sets CC_REMOTION_HARDWARE_BINARIES_DIR
+ * to a mirror with `ffmpeg-static` (which includes AMD AMF / NVENC / QSV). In dev or standalone
+ * server mode that env var is unset, causing Remotion to probe its stock compositor ffmpeg
+ * (which lacks AMF) and silently fall back to software libx264. Lazily prepare the mirror once.
+ */
+async function ensureDevWindowsHardwareBinaries(): Promise<void> {
+  if (process.platform !== 'win32' || process.env.CC_REMOTION_HARDWARE_BINARIES_DIR) return;
+  if (!devHardwareBinariesPromise) {
+    devHardwareBinariesPromise = ensureRemotionBinaries({
+      userDataPath: join(tmpdir(), 'openchatcut-remotion-hw'),
+      version: 'dev',
+    }).then((binaries) => {
+      if (!process.env.CC_REMOTION_HARDWARE_BINARIES_DIR) {
+        process.env.CC_REMOTION_HARDWARE_BINARIES_DIR = binaries.hardware;
+      }
+    }).catch((error) => {
+      devHardwareBinariesPromise = null;
+      console.warn('[export] failed to prepare Windows hardware FFmpeg mirror:', error instanceof Error ? error.message : String(error));
+    });
+  }
+  await devHardwareBinariesPromise;
+}
+
+export async function h264RenderOptions(codec: string, preferredEncoder?: H264Encoder) {
+  if (codec !== 'h264') return {};
+  await ensureDevWindowsHardwareBinaries();
+  return resolveH264RenderOptions(ffmpegBin(), remotionHardwareFfmpegPath(), process.platform, preferredEncoder);
 }
 
 export async function renderExportPlan(
@@ -76,7 +106,7 @@ export async function renderExportPlan(
       frameRange: plan.frameRange,
       scale: plan.scale,
       videoBitrate: plan.videoBitrate,
-      ...await h264RenderOptions(plan.media.codec),
+      ...await h264RenderOptions(plan.media.codec, plan.encoder),
       onProgress: createRenderProgress(update, plan.totalFrames, plan.retimeFps ? 84 : 90),
       signal,
     }) as Partial<H264EncoderOutcome>;
@@ -94,6 +124,7 @@ export async function renderExportPlan(
         plan.videoBitrate ?? resolveH264TargetBitrate({ ...outputSize, fps: plan.retimeFps }),
         outputSize,
         signal,
+        plan.encoder,
       ));
       signal?.throwIfAborted();
       await unlink(filepath).catch(() => {});
@@ -127,6 +158,11 @@ export async function renderExportPlan(
 }
 
 export async function exportCapabilities() {
-  const { h264Profile } = await resolveH264RenderOptions(ffmpegBin(), remotionHardwareFfmpegPath());
-  return { h264: h264Profile, renderConcurrency: currentRenderConcurrency() };
+  await ensureDevWindowsHardwareBinaries();
+  const rendererFfmpeg = remotionHardwareFfmpegPath();
+  const [{ h264Profile }, h264Encoders] = await Promise.all([
+    resolveH264RenderOptions(ffmpegBin(), rendererFfmpeg),
+    resolveWorkingH264Encoders(ffmpegBin(), rendererFfmpeg),
+  ]);
+  return { h264: h264Profile, h264Encoders, renderConcurrency: currentRenderConcurrency() };
 }

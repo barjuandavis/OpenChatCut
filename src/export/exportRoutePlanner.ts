@@ -1,5 +1,5 @@
 import { inspectBrowserExport, isAbortError, type BrowserExportInspection, type BrowserExportOptions } from './browserExport';
-import type { ExportEngineInfo } from './exportWorkflowTypes';
+import type { ExportEncoderPreference, ExportEngineInfo } from './exportWorkflowTypes';
 import { serverScaledExportDimensions } from './mediaSettings';
 
 const PERFORMANCE_STORAGE_KEY = 'cc.exportPerformance.v1';
@@ -25,8 +25,9 @@ export interface ExportRoutePlan {
   reason: string;
 }
 
-interface ServerCapabilities {
+export interface ServerCapabilities {
   h264?: ExportEngineInfo;
+  h264Encoders?: ExportEngineInfo[];
   renderConcurrency?: number;
 }
 
@@ -43,7 +44,7 @@ function unknownServerEngine(): ExportEngineInfo {
   return { id: 'local-renderer', label: 'Local compatibility renderer', hardware: false, transport: 'server' };
 }
 
-async function loadServerCapabilities(signal?: AbortSignal): Promise<ServerCapabilities> {
+export async function loadServerCapabilities(signal?: AbortSignal): Promise<ServerCapabilities> {
   try {
     const response = await fetch('/export/capabilities', { signal });
     if (!response.ok) return {};
@@ -116,7 +117,9 @@ export function chooseSupportedRoute(
   return { route: 'browser' as const, engine: web, reason: 'The compatible browser path avoids an extra render process' };
 }
 
-export async function planVideoExportRoute(options: BrowserExportOptions): Promise<ExportRoutePlan> {
+export async function planVideoExportRoute(
+  options: BrowserExportOptions & { encoderPreference?: ExportEncoderPreference },
+): Promise<ExportRoutePlan> {
   const [browser, capabilities] = await Promise.all([
     inspectBrowser(options),
     loadServerCapabilities(options.signal),
@@ -141,6 +144,26 @@ export async function planVideoExportRoute(options: BrowserExportOptions): Promi
     };
   }
   const serverCanRender = serverScaledExportDimensions(options.state, options.resolution).representable;
+  const preferred = options.codec === 'h264' && options.encoderPreference && options.encoderPreference !== 'auto'
+    ? options.encoderPreference
+    : undefined;
+  if (preferred && serverCanRender) {
+    const chosen = capabilities.h264Encoders?.find((candidate) => candidate.id === preferred)
+      ?? (server.id === preferred ? server : {
+        id: preferred,
+        label: preferred === 'h264_amf' ? 'AMD AMF' : preferred === 'libx264' ? 'Software (libx264)' : preferred,
+        hardware: preferred !== 'libx264',
+        transport: 'server' as const,
+      });
+    return {
+      browser,
+      browserEngine: browserEngineInfo,
+      serverEngine: chosen,
+      route: 'server',
+      engine: chosen,
+      reason: `Using selected ${chosen.label} encoder`,
+    };
+  }
   return {
     browser,
     browserEngine: browserEngineInfo,
