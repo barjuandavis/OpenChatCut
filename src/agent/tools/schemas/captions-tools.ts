@@ -1,5 +1,5 @@
 import type { AgentToolSchema } from '../../tool-schema';
-import { CAPTION_MOTION_OPTIONS } from '../../../captions/captionMotion';
+import { CAPTION_EXIT_OPTIONS, CAPTION_MOTION_OPTIONS } from '../../../captions/captionMotion';
 
 const CAPTION_ACTIONS = [
   'enable', 'disable', 'hide_overlay', 'show_overlay',
@@ -25,8 +25,8 @@ export const CAPTIONS_TOOL_SCHEMAS: AgentToolSchema[] = [
       "- enable / disable: toggle captions data (enable optionally takes a built-in `preset` name).\n" +
       "- hide_overlay / show_overlay: global captionsHidden flag (toolbar caption visibility) — hides on-screen caption overlay and text clips without wiping caption data; show_overlay re-enables.\n" +
       "- template: no arg → list the 21 built-in presets; `templatePreset:\"netflix\"` → apply one (size/position preserved).\n" +
-      "- style: custom look via `json` — {font|fontFamily,sizePx|fontSizeRatio|fontSize,color,weight|fontWeight,fontStyle,textAlign|align,underline,strike,letterSpacing,lineHeight,strokeColor,strokeWidth,highlightColor,highlightBackground,shadow|shadowStrength,background|backgroundColor,backgroundOpacity,borderRadius,textTransform,displayMode,wordsPerPage,pacing}. Layered over the current template; unmapped fields are reported in `ignored`. sizePx is relative to CANVAS height — on 9:16 vertical (1080×1920) social captions want sizePx ≥ 86 (≈4.5% of height); leave size unset to keep the template default. pacing: 'phrase' (default, readable pages + karaoke highlight) — only use 'word' when the user explicitly wants single-word pop.\n" +
-      "- animation: deterministic burn-in motion shared by preview/export; set `motionPreset` to none, fade-up, pop, word-pop, or karaoke-pulse.\n" +
+      "- style: custom look via `json` — {font|fontFamily,sizePx|fontSizeRatio|fontSize,color,weight|fontWeight,fontStyle,textAlign|align,underline,strike,letterSpacing,lineHeight,strokeColor,strokeWidth,highlightColor,highlightBackground,shadow|shadowStrength,background|backgroundColor,backgroundOpacity,borderRadius,boxPadding|boxPaddingX|boxPaddingY,textTransform,displayMode,wordsPerPage,pacing}. Layered over the current template; unmapped fields are reported in `ignored`. sizePx is relative to CANVAS height — on 9:16 vertical (1080×1920) social captions want sizePx ≥ 86 (≈4.5% of height); leave size unset to keep the template default. pacing: 'phrase' (default, readable pages + karaoke highlight) — only use 'word' when the user explicitly wants single-word pop.\n" +
+      "- animation: deterministic burn-in motion shared by preview/export; set `motionPreset` (none, fade-up, pop, word-pop, karaoke-pulse) and/or independent `exitPreset` (none, fade, fade-down, pop-out).\n" +
       "- layout: place the whole block via `json` {preset:\"bottom-center|top-center|center|…3×3\", offsetXRatio, offsetYRatio, scale, rotation, opacity}; transforms may also be nested as `{transforms:{scale,rotation,opacity}}`.\n" +
       "- display_text: per-word DISPLAY overrides via `json` {overrides:[{wordRef, text, hidden, forcePageBreak}], clearOverrides} — get the opaque wordRef from read_captions. wordIndex remains a legacy fallback; wordRef is stable across regrouping and source reorder. Set clear:true on an entry to clear that word by either selector. Doesn't touch the transcript.\n" +
       "- source_set / source_add / source_remove / source_list: choose which transcribed track(s)/item(s) the captions read (json {mode:\"timeline\"} for all audible, or {sources:[{trackId|itemId}]}).\n" +
@@ -44,7 +44,12 @@ export const CAPTIONS_TOOL_SCHEMAS: AgentToolSchema[] = [
         motionPreset: {
           type: 'string',
           enum: CAPTION_MOTION_OPTIONS.map((option) => option.id),
-          description: 'For action=animation: deterministic caption motion preset.',
+          description: 'For action=animation: deterministic caption entrance/word motion preset.',
+        },
+        exitPreset: {
+          type: 'string',
+          enum: CAPTION_EXIT_OPTIONS.map((option) => option.id),
+          description: 'For action=animation: optional independent page exit motion preset.',
         },
         trackId: { type: 'string', description: 'For action=track only: source track alias (V1/A1) or id. To choose visible caption text prefer source_set.' },
         trackOrder: { anyOf: [{ type: 'number' }, { type: 'string' }], description: 'Internal 0-based timeline track order for action=track only. Call action=track with list=true to inspect the exact order.' },

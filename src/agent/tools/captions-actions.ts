@@ -1,5 +1,5 @@
 import type { AgentContext } from '../context';
-import type { CaptionsData, CaptionTemplate, CaptionPacing, CaptionAnchor, CaptionLayout, CaptionMotionPreset } from '../../captions/types';
+import type { CaptionsData, CaptionTemplate, CaptionPacing, CaptionAnchor, CaptionLayout, CaptionMotionPreset, CaptionExitPreset } from '../../captions/types';
 import { CAPTION_STYLES, CAPTION_STYLE_BY_ID } from '../../captions/styles';
 import { mapCaptionStyle } from '../../captions/styleMap';
 import { sourceList, sourceSet, sourceAdd, sourceRemove, languageMode, bilingual, firstTranscribedOnTrack } from './captions-sources';
@@ -8,7 +8,7 @@ import { listCaptionPresets, saveCaptionPreset, deleteCaptionPreset, resolveCapt
 import { captionsOnTrack, defaultTrackId, resolveTrackId, timelineTrackIds, trackAlias, type TimelineState } from '../../editor/types';
 import { hasOperationalTranscript } from '../../transcript/types';
 import { applyDisplayTextEntries } from './captions-word-overrides';
-import { isCaptionMotionPreset } from '../../captions/captionMotion';
+import { isCaptionExitPreset, isCaptionMotionPreset } from '../../captions/captionMotion';
 
 // edit_captions uses one tool with a multi-action dispatcher. Most action data
 // arrives as a JSON string in `json`. Backed by OpenChatCut's captions overlay
@@ -173,15 +173,36 @@ export async function editCaptions(args: Args, ctx: AgentContext): Promise<Resul
     return { ok: true, applied: Object.keys(styleOverride), ...(pacing ? { pacing } : {}), ...(ignored.length ? { ignored } : {}) };
   }
   if (action === 'animation') {
-    const requestedPreset = str(args.motionPreset) || str(json.preset);
-    if (!isCaptionMotionPreset(requestedPreset)) {
+    const requestedPreset = str(args.motionPreset) || str(json.preset) || str(json.motionPreset);
+    const requestedExit = str(args.exitPreset) || str(json.exitPreset);
+    if (!requestedPreset && !requestedExit) {
       return {
-        error: 'animation needs motionPreset: none|fade-up|pop|word-pop|karaoke-pulse',
+        error: 'animation needs motionPreset: none|fade-up|pop|word-pop|karaoke-pulse (and/or exitPreset: none|fade|fade-down|pop-out)',
       };
     }
-    const motionPreset: CaptionMotionPreset = requestedPreset;
-    ctx.commands.updateCaptions({ motionPreset });
-    return { ok: true, motionPreset };
+    const patch: Partial<CaptionsData> = {};
+    if (requestedPreset) {
+      if (!isCaptionMotionPreset(requestedPreset)) {
+        return {
+          error: 'animation needs motionPreset: none|fade-up|pop|word-pop|karaoke-pulse',
+        };
+      }
+      patch.motionPreset = requestedPreset as CaptionMotionPreset;
+    }
+    if (requestedExit) {
+      if (!isCaptionExitPreset(requestedExit)) {
+        return {
+          error: 'animation exitPreset must be none|fade|fade-down|pop-out',
+        };
+      }
+      patch.exitPreset = requestedExit as CaptionExitPreset;
+    }
+    ctx.commands.updateCaptions(patch);
+    return {
+      ok: true,
+      ...(patch.motionPreset ? { motionPreset: patch.motionPreset } : {}),
+      ...(patch.exitPreset ? { exitPreset: patch.exitPreset } : {}),
+    };
   }
   if (action === 'layout') {
     const layout = toLayout(json, s.width, s.height);

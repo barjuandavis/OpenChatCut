@@ -36,6 +36,7 @@ import type { SlipPreview } from '../editor/slip';
 import { SlipTwoUpPreview } from './SlipTwoUpPreview';
 import { PREVIEW_SHARED_AUDIO_TAGS } from './previewAudioPool';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
+import { SAFE_ZONE_PRESETS, type SafeZonePresetId } from '../geometry/safeZones';
 import { PreviewTransformOverlay } from './preview/PreviewTransformOverlay';
 import { fitPreviewCanvasSize, previewPaddedClientSize, previewStageContentSize, type PreviewCanvasSize } from './preview/previewCanvasGeometry';
 
@@ -142,6 +143,7 @@ export const PreviewPanel = memo(function PreviewPanel({
   const [stageSize, setStageSize] = useState<PreviewCanvasSize>({ width: 0, height: 0 });
   const [busy, setBusy] = useState(false);
   const [showSafe, setShowSafe] = useState(false);
+  const [safePreset, setSafePreset] = useState<SafeZonePresetId>('broadcast');
   const [autoEditCaption, setAutoEditCaption] = useState<{ trackId: TrackId; laneId: string } | null>(null);
   // Expose Player during full screen preview (` shortcut key/timeline toolbar button to make Player full screen)
   // Comes with a control bar; the editing state still uses the timeline transport, and does not display dual sets of controls.
@@ -316,6 +318,21 @@ export const PreviewPanel = memo(function PreviewPanel({
               {t('Safe Area')}
             </button>
           )}
+          {state.items.length > 0 && showSafe && (
+            <select
+              aria-label={t('Safe-area preset')}
+              value={safePreset}
+              onChange={(e) => setSafePreset(e.target.value as SafeZonePresetId)}
+              style={{
+                fontSize: 11, lineHeight: 1, padding: '2px 6px', borderRadius: 5, cursor: 'pointer',
+                border: `0.5px solid ${theme.border}`, background: theme.panelAlt, color: theme.text,
+              }}
+            >
+              {SAFE_ZONE_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>{p.label}</option>
+              ))}
+            </select>
+          )}
           {selectedItem && (
             <button type="button" onClick={onToggleInspector} aria-pressed={inspectorOpen}
               title={inspectorOpen ? t('Collapse properties') : t('Expand properties')}
@@ -433,7 +450,7 @@ export const PreviewPanel = memo(function PreviewPanel({
                     : t('Shader preview unavailable; showing unprocessed source')}
               </div>
             )}
-            {showSafe && <SafeZoneOverlay />}
+            {showSafe && <SafeZoneOverlay preset={safePreset} />}
             {pickMode && <RegionPickOverlay state={state} playerRef={playerRef} />}
             {!pickMode && !fullscreen && transformApi && (
               <PreviewTransformOverlay state={state} playerRef={playerRef} {...transformApi} />

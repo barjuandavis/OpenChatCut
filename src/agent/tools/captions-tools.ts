@@ -92,6 +92,7 @@ export async function execCaptionsTool(name: string, args: Args, ctx: AgentConte
         template: c.template,
         pacing: c.pacing,
         motionPreset: c.motionPreset ?? 'none',
+        ...(c.exitPreset ? { exitPreset: c.exitPreset } : {}),
         track: item ? trackAlias(s, item.track) : null,
         ...(c.sourceEntries?.length ? { sources: sourceList(c, s).sources } : {}),
         pageCount: pagesOut.length,

@@ -33,6 +33,8 @@ export type CaptionPacing = 'word' | 'phrase';
 
 /** Deterministic burn-in animation shared by Player preview and Remotion export. */
 export type CaptionMotionPreset = 'none' | 'fade-up' | 'pop' | 'word-pop' | 'karaoke-pulse';
+/** Optional independent exit animation for caption pages. */
+export type CaptionExitPreset = 'none' | 'fade' | 'fade-down' | 'pop-out';
 
 /** One translated caption phrase, timed on the (edited) timeline in ms. */
 export interface TranslatedCue {
@@ -47,6 +49,8 @@ export interface CaptionsData {
   pacing: CaptionPacing;
   /** Optional frame-derived motion. Missing and `none` both preserve the static legacy render. */
   motionPreset?: CaptionMotionPreset;
+  /** Optional independent exit motion. Unset keeps the legacy motionPreset exit behavior. */
+  exitPreset?: CaptionExitPreset;
   /** audio item whose (edited) transcript drives the captions */
   sourceItemId?: string | null;
   /** MULTI-source merge — Captions can summarize all transcribed tracks: item ids whose (edited) transcripts

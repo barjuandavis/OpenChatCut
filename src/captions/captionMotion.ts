@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { CaptionMotionPreset, CaptionPage } from './types';
+import type { CaptionExitPreset, CaptionMotionPreset, CaptionPage } from './types';
 
 export const CAPTION_MOTION_OPTIONS = [
   { id: 'none', label: "None" },
@@ -9,7 +9,15 @@ export const CAPTION_MOTION_OPTIONS = [
   { id: 'karaoke-pulse', label: "Karaoke pulse" },
 ] as const satisfies ReadonlyArray<{ id: CaptionMotionPreset; label: string }>;
 
+export const CAPTION_EXIT_OPTIONS = [
+  { id: 'none', label: "None" },
+  { id: 'fade', label: "Fade out" },
+  { id: 'fade-down', label: "Fade down" },
+  { id: 'pop-out', label: "Pop out" },
+] as const satisfies ReadonlyArray<{ id: CaptionExitPreset; label: string }>;
+
 const PRESETS = new Set<CaptionMotionPreset>(CAPTION_MOTION_OPTIONS.map((option) => option.id));
+const EXIT_PRESETS = new Set<CaptionExitPreset>(CAPTION_EXIT_OPTIONS.map((option) => option.id));
 const EMPTY_STYLE: CSSProperties = Object.freeze({});
 const PAGE_ENTER_MS = 180;
 const PAGE_EXIT_MS = 120;
@@ -17,6 +25,10 @@ const WORD_ENTER_MS = 140;
 
 export function isCaptionMotionPreset(value: unknown): value is CaptionMotionPreset {
   return typeof value === 'string' && PRESETS.has(value as CaptionMotionPreset);
+}
+
+export function isCaptionExitPreset(value: unknown): value is CaptionExitPreset {
+  return typeof value === 'string' && EXIT_PRESETS.has(value as CaptionExitPreset);
 }
 
 function clamp01(value: number): number {
@@ -45,17 +57,50 @@ export function captionPageMotionStyle(
   preset: CaptionMotionPreset | undefined,
   page: CaptionPage,
   timelineMs: number,
+  exitPreset?: CaptionExitPreset,
 ): CSSProperties {
-  if (!preset || preset === 'none' || preset === 'word-pop' || preset === 'karaoke-pulse') {
+  const hasPageEnter = preset === 'fade-up' || preset === 'pop';
+  const hasExplicitExit = exitPreset !== undefined && exitPreset !== 'none';
+  if (!hasPageEnter && !hasExplicitExit) {
     return EMPTY_STYLE;
   }
-  const enter = easeOutCubic((timelineMs - page.start) / PAGE_ENTER_MS);
-  const opacity = pageOpacity(page, timelineMs);
-  if (preset === 'fade-up') {
-    return { opacity, transform: `translateY(${Number(((1 - enter) * 18).toFixed(3))}px)` };
+
+  let opacity = 1;
+  const transforms: string[] = [];
+  let transformOrigin: string | undefined;
+
+  if (hasPageEnter) {
+    const enter = easeOutCubic((timelineMs - page.start) / PAGE_ENTER_MS);
+    const enterOpacity = exitPreset === undefined ? pageOpacity(page, timelineMs) : enter;
+    opacity = Math.min(opacity, enterOpacity);
+    if (preset === 'fade-up') {
+      transforms.push(`translateY(${Number(((1 - enter) * 18).toFixed(3))}px)`);
+    } else {
+      const scale = easeOutBack((timelineMs - page.start) / PAGE_ENTER_MS);
+      transforms.push(`scale(${Number((0.78 + scale * 0.22).toFixed(4))})`);
+      transformOrigin = 'center';
+    }
   }
-  const scale = easeOutBack((timelineMs - page.start) / PAGE_ENTER_MS);
-  return { opacity, transform: `scale(${Number((0.78 + scale * 0.22).toFixed(4))})`, transformOrigin: 'center' };
+
+  if (hasExplicitExit) {
+    const remaining = page.end - timelineMs;
+    if (remaining < PAGE_EXIT_MS) {
+      const exitT = clamp01(remaining / PAGE_EXIT_MS);
+      opacity = Math.min(opacity, exitT);
+      if (exitPreset === 'fade-down') {
+        transforms.push(`translateY(${Number(((1 - exitT) * 14).toFixed(3))}px)`);
+      } else if (exitPreset === 'pop-out') {
+        transforms.push(`scale(${Number((0.82 + exitT * 0.18).toFixed(4))})`);
+        transformOrigin = 'center';
+      }
+    }
+  }
+
+  return {
+    opacity,
+    ...(transforms.length ? { transform: transforms.join(' ') } : {}),
+    ...(transformOrigin ? { transformOrigin } : {}),
+  };
 }
 
 /** Per-word motion derived only from absolute edited-timeline milliseconds. */

@@ -12,17 +12,28 @@ import {
   projectGeometryThroughItem,
   transformFromSafeBox,
 } from '../../geometry/placement';
+import {
+  clampBoxToSafeRect,
+  getSafeZonePreset,
+  resolveSafeZonePresetId,
+  SAFE_ZONE_PRESET_IDS,
+  SAFE_ZONE_PRESETS,
+  safeZoneBoundsForCanvas,
+} from '../../geometry/safeZones';
+import { GET_SAFE_ZONE_TOOL_SCHEMA } from './schemas/safe-zone-tools';
 import { analyzeAssetGeometry, type VisualGeometryAsset } from '../../geometry/visual-geometry';
 
 type Args = Record<string, unknown>;
 
 export const PLACE_GRAPHICS_TOOL_SCHEMAS: AgentToolSchema[] = [
+  GET_SAFE_ZONE_TOOL_SCHEMA,
   {
     name: 'place_graphics_in_safe_zone',
     description: [
       'Move overlay graphics (motion-graphic / text / solid clips) into the safe zone of the video underneath: ',
       'visual geometry (person segmentation + face) picks the largest empty area in each clip\'s time window, ',
       'and the clip\'s transform (x/y % of canvas, scale) is written to center it there. Face is never covered.',
+      'Optionally pass platform (broadcast|tiktok|instagram-reels|youtube-shorts) to also avoid social app UI chrome.',
       'Uses the geometry cache; first call analyzes the underlying video (a few seconds).',
       'Call when overlays cover the speaker, or after adding graphics to a talking-head video.',
       'Pass itemId to place one clip, or omit to place every overlay graphic.',
@@ -31,6 +42,11 @@ export const PLACE_GRAPHICS_TOOL_SCHEMAS: AgentToolSchema[] = [
       type: 'object',
       properties: {
         itemId: { type: 'string', description: 'Optional: place only this clip (full id or unique prefix).' },
+        platform: {
+          type: 'string',
+          enum: [...SAFE_ZONE_PRESET_IDS],
+          description: 'Optional social/broadcast safe-zone preset to stay inside (tiktok, instagram-reels, youtube-shorts, broadcast).',
+        },
       },
     },
   },
@@ -112,10 +128,34 @@ export function canPlaceGraphic(state: TimelineState, item: TimelineItem): boole
 }
 
 export async function execPlaceGraphicsTool(name: string, args: Args, ctx: AgentContext): Promise<unknown> {
+  if (name === 'get_safe_zone') {
+    const state = ctx.getState();
+    const width = state.width || 1920;
+    const height = state.height || 1080;
+    if (args.platform !== undefined && String(args.platform).trim() !== '') {
+      const presetId = resolveSafeZonePresetId(args.platform);
+      if (!presetId) {
+        return { error: `Unknown safe-zone platform "${String(args.platform)}". Use one of: ${SAFE_ZONE_PRESET_IDS.join(', ')}` };
+      }
+      return { ok: true, safeZone: safeZoneBoundsForCanvas(presetId, width, height) };
+    }
+    return {
+      ok: true,
+      canvas: { width, height },
+      presets: SAFE_ZONE_PRESETS.map((p) => safeZoneBoundsForCanvas(p.id, width, height)),
+    };
+  }
   if (name !== 'place_graphics_in_safe_zone') return { error: `unknown tool ${name}` };
   const state = ctx.getState();
   const doc = ctx.getDoc();
   const fps = state.fps || 30;
+  const platformId = args.platform !== undefined && String(args.platform).trim() !== ''
+    ? resolveSafeZonePresetId(args.platform)
+    : null;
+  if (args.platform !== undefined && String(args.platform).trim() !== '' && !platformId) {
+    return { error: `Unknown safe-zone platform "${String(args.platform)}". Use one of: ${SAFE_ZONE_PRESET_IDS.join(', ')}` };
+  }
+  const platformSafeRect = platformId ? getSafeZonePreset(platformId).safeRect : null;
 
   const requested = typeof args.itemId === 'string' && args.itemId.trim() ? args.itemId.trim() : null;
   const graphics = state.items.filter((item) => GRAPHIC_KINDS[item.kind]);
@@ -168,7 +208,13 @@ export async function execPlaceGraphicsTool(name: string, args: Args, ctx: Agent
       continue;
     }
     const projectedGeometry = projectGeometryThroughItem(geometry, state, video);
-    const box = safeBoxForRange(projectedGeometry, window.startSec, window.endSec);
+    const rawBox = safeBoxForRange(projectedGeometry, window.startSec, window.endSec);
+    const box = rawBox && platformSafeRect
+      ? (() => {
+        const c = clampBoxToSafeRect({ x: rawBox.x, y: rawBox.y, width: rawBox.w, height: rawBox.h }, platformSafeRect);
+        return { x: c.x, y: c.y, w: c.width, h: c.height };
+      })()
+      : rawBox;
     const transform = box ? transformFromSafeBox(box, graphicAspectOf(item)) : null;
     if (!transform) {
       skipped.push(`${item.name} (safe area too small)`);

@@ -64,7 +64,7 @@ const ROUTING_GROUPS: readonly RoutingGroup[] = [
     requestKeywords: ['caption', 'subtitle', 'captions', 'subtitles', '字幕'],
     tools: [
       'read_captions', 'edit_captions', 'edit_item',
-      'apply_caption_avoidance', 'place_graphics_in_safe_zone',
+      'apply_caption_avoidance', 'place_graphics_in_safe_zone', 'get_safe_zone',
     ],
   },
   {
