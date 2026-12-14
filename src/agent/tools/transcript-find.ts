@@ -18,7 +18,7 @@ const MAX_LIMIT = 100;
 const FUZZY_MAX_SKIP = 3;
 
 export function normalize(s: string): string {
-  return s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
 }
 
 /** Locate a phrase in a word list; returns the first covering [start, start+count) run. */

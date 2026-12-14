@@ -283,7 +283,7 @@ async function transcribeViaServer(
   const json = await response.json() as {
     segments?: readonly {
       text?: string;
-      words?: readonly { word?: string; start?: number; end?: number }[];
+      words?: readonly { word?: string; start?: number; end?: number; probability?: number; p?: number }[];
     }[];
   };
   const text = (json.segments ?? [])

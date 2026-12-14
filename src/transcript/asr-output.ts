@@ -52,40 +52,39 @@ const MIN_MULTI_WORD_LOOP_REPEATS = 3;
 const MIN_SINGLE_WORD_LOOP_REPEATS = 5;
 
 function normalizeLoopToken(text: string): string {
-  return text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  return text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, '');
 }
 
 /**
  * Identify indices belonging to consecutive hallucinated phrase loops across
- * word/segment tokens. Preserves intentional short emphatic repeats (e.g.
- * "cepat, cepat!" or "no, no, no!" or a 2x repeated phrase) while dropping
- * Whisper-style loops ("Thank you for watching." x3+, or a single word x5+).
+ * word/segment tokens. Operates over non-empty normalized tokens so standalone
+ * punctuation segments cannot masquerade as a 2-word phrase or break alignment.
+ * Preserves intentional short emphatic repeats (e.g. "cepat, cepat!" or
+ * "no, no, no!" or a 2x repeated phrase) while dropping Whisper-style loops
+ * ("Thank you for watching." x3+, or a single word x5+).
  */
 function findHallucinatedLoopIndices<T extends { readonly text: string }>(
   segments: readonly T[],
 ): Set<number> {
   const dropped = new Set<number>();
-  const tokens = segments.map((s) => normalizeLoopToken(s.text));
+  const nonEmpty: { idx: number; tok: string }[] = [];
+  for (let idx = 0; idx < segments.length; idx += 1) {
+    const tok = normalizeLoopToken(segments[idx]!.text);
+    if (tok) nonEmpty.push({ idx, tok });
+  }
   let i = 0;
-  while (i < tokens.length) {
-    if (!tokens[i]) { i += 1; continue; }
+  while (i < nonEmpty.length) {
     let matchedEnd = -1;
-    const maxLen = Math.min(MAX_PHRASE_LOOP_WORDS, Math.floor((tokens.length - i) / 2));
+    const maxLen = Math.min(MAX_PHRASE_LOOP_WORDS, Math.floor((nonEmpty.length - i) / 2));
     for (let len = 1; len <= maxLen; len += 1) {
       const minRepeats = len === 1 ? MIN_SINGLE_WORD_LOOP_REPEATS : MIN_MULTI_WORD_LOOP_REPEATS;
-      if (i + len * minRepeats > tokens.length) continue;
-      // Require the candidate phrase to contain at least one non-empty token.
-      let hasToken = false;
-      for (let k = 0; k < len; k += 1) {
-        if (tokens[i + k]) { hasToken = true; break; }
-      }
-      if (!hasToken) continue;
+      if (i + len * minRepeats > nonEmpty.length) continue;
 
       let repeats = 1;
-      while (i + (repeats + 1) * len <= tokens.length) {
+      while (i + (repeats + 1) * len <= nonEmpty.length) {
         let same = true;
         for (let k = 0; k < len; k += 1) {
-          if (tokens[i + k] !== tokens[i + repeats * len + k]) {
+          if (nonEmpty[i + k]!.tok !== nonEmpty[i + repeats * len + k]!.tok) {
             same = false;
             break;
           }
@@ -99,7 +98,13 @@ function findHallucinatedLoopIndices<T extends { readonly text: string }>(
       }
     }
     if (matchedEnd > i) {
-      for (let k = i; k < matchedEnd; k += 1) dropped.add(k);
+      const firstIdx = nonEmpty[i]!.idx;
+      let lastIdx = nonEmpty[matchedEnd - 1]!.idx;
+      const nextWordIdx = matchedEnd < nonEmpty.length ? nonEmpty[matchedEnd]!.idx : segments.length;
+      while (lastIdx + 1 < nextWordIdx && !normalizeLoopToken(segments[lastIdx + 1]!.text)) {
+        lastIdx += 1;
+      }
+      for (let k = firstIdx; k <= lastIdx; k += 1) dropped.add(k);
       i = matchedEnd;
     } else {
       i += 1;

@@ -130,5 +130,13 @@ assert.equal(stripDegenerateSegments([], '').dropped, false, 'an empty transcrip
   assert.equal(res.segments.length, 4);
 }
 
+// Standalone punctuation tokens around a 3x single-word repeat must not masquerade as a 2-word loop.
+{
+  const punctuated = ['no', ',', 'no', ',', 'no', '!'].map((text, i) => ({ text, start: i * 100, end: (i + 1) * 100 }));
+  const res = stripDegenerateSegments(punctuated, 'no, no, no!');
+  assert.equal(res.dropped, false, 'standalone punctuation must not trigger false 2-word loop detection');
+  assert.equal(res.segments.length, 6);
+}
+
 console.log('local-asr-silence.verify: near-silent media returns an empty transcript before inference');
 console.log('local-asr-silence.verify: degenerate whisper output is dropped, speech is untouched');

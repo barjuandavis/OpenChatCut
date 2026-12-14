@@ -363,14 +363,15 @@ assert.match(invalidProvider.error ?? '', /unsupported transcription provider/);
     { text: 'مرحبا', start: 400, end: 600 },
     { text: '안녕', start: 600, end: 800 },
     { text: 'こんにちは', start: 800, end: 1000 },
+    { text: 'สวัสดี', start: 1000, end: 1200 },
   ];
   const uniState: TimelineState = {
     fps: 30, width: 1920, height: 1080, selectedId: null,
-    items: [{ id: 'uni', track: 'A1', startFrame: 0, durationInFrames: 30, name: 'vo', kind: 'audio', src: '/uni.mp3', transcript: uniWords }],
+    items: [{ id: 'uni', track: 'A1', startFrame: 0, durationInFrames: 36, name: 'vo', kind: 'audio', src: '/uni.mp3', transcript: uniWords }],
   };
   const d = makeDraft(docFromTimeline(uniState));
   const c: AgentContext = { commands: d.commands, getState: d.getState, getDoc: d.getDoc, getCreativeMode: () => null, templates: [], audio: [] };
-  for (const query of ['cafe\u0301', 'ПРИВЕТ', 'مرحبا', '안녕', 'こんにちは']) {
+  for (const query of ['cafe\u0301', 'ПРИВЕТ', 'مرحبا', '안녕', 'こんにちは', 'สวัสดี']) {
     const hit = await execTranscriptTool('find_transcript', { query }, c) as { found: boolean };
     assert.strictEqual(hit.found, true, `Unicode find_transcript should match "${query}"`);
   }
