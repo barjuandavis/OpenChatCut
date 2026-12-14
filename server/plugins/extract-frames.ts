@@ -200,6 +200,111 @@ async function extractOneFrame(input: string, timeMs: number, outPath: string): 
   ], FFMPEG_TIMEOUT_MS);
 }
 
+export interface ExtractFramesRequest {
+  src?: string;
+  sourceTimesMs?: unknown;
+  count?: number;
+  fromMs?: number;
+  toMs?: number;
+  cols?: number;
+}
+
+export interface ExtractFramesContactSheetResult {
+  ok: true;
+  base64: string;
+  mediaType: 'image/jpeg';
+  sampleCount: number;
+  sourceTimesMs: number[];
+  labels: string[];
+  renderedBy: 'ffmpeg';
+  note: string;
+}
+
+export class ExtractFramesError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function extractFramesContactSheet(
+  body: ExtractFramesRequest,
+  onSkip?: (message: string) => void,
+): Promise<ExtractFramesContactSheetResult> {
+  const src = String(body.src ?? '').trim();
+  const name = uploadNameFromSrc(src);
+  if (!name) throw new ExtractFramesError(400, 'src must be /media/uploads/<safe-name>');
+  const inputPath = resolveUploadFile(name);
+  if (!inputPath || !existsSync(inputPath)) {
+    throw new ExtractFramesError(404, `media not found: ${name}`);
+  }
+
+  const work = await mkdtemp(join(tmpdir(), 'cc-frames-'));
+  try {
+    let times: number[];
+    if (Array.isArray(body.sourceTimesMs) && body.sourceTimesMs.length) {
+      times = body.sourceTimesMs
+        .map((t) => Number(t))
+        .filter((t) => Number.isFinite(t) && t >= 0)
+        .slice(0, MAX_SAMPLES);
+    } else {
+      const durationMs = await probeDurationMs(inputPath);
+      const fromMs = typeof body.fromMs === 'number' && body.fromMs >= 0 ? body.fromMs : 0;
+      const toMs = typeof body.toMs === 'number' && body.toMs > fromMs
+        ? Math.min(body.toMs, durationMs)
+        : durationMs;
+      const count = typeof body.count === 'number' ? body.count : DEFAULT_SAMPLES;
+      // Changes are given priority (the fixed camera position will not return N pictures of the same image); analysis failure automatically returns to uniform sampling
+      const scenes = await sceneChangeTimesMs(inputPath, fromMs, toMs);
+      times = scenes.length
+        ? pickDistinctTimes(scenes, fromMs, toMs, count)
+        : sampleTimesMs(fromMs, toMs, count);
+    }
+    if (!times.length) throw new ExtractFramesError(400, 'no sample times');
+
+    const cells: { jpeg: Buffer; label: string }[] = [];
+    for (let i = 0; i < times.length; i += 1) {
+      const t = times[i]!;
+      const framePath = join(work, `f-${i}.jpg`);
+      try {
+        await extractOneFrame(inputPath, t, framePath);
+        cells.push({
+          jpeg: await readFile(framePath),
+          label: formatTimeLabel(t),
+        });
+      } catch (err) {
+        onSkip?.(`[extract-frames] skip t=${t}ms: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (!cells.length) {
+      throw new ExtractFramesError(422, 'could not extract any frames (codec/corrupt?)');
+    }
+
+    const cols = typeof body.cols === 'number' && body.cols > 0
+      ? Math.min(8, Math.round(body.cols))
+      : undefined;
+    const sheet = await tileContactSheet(cells, {
+      cellWidth: cells.length > 9 ? 280 : 320,
+      cols,
+    });
+
+    return {
+      ok: true,
+      base64: sheet.toString('base64'),
+      mediaType: 'image/jpeg',
+      sampleCount: cells.length,
+      sourceTimesMs: times.slice(0, cells.length),
+      labels: cells.map((c) => c.label),
+      renderedBy: 'ffmpeg',
+      note: `contact sheet · ${cells.length} samples from ${name}`,
+    };
+  } finally {
+    await rm(work, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export function extractFramesPlugin(): Plugin {
   return {
     name: 'openchatcut-extract-frames',
@@ -209,98 +314,19 @@ export function extractFramesPlugin(): Plugin {
           sendJson(res, 405, { error: 'method not allowed — use POST' });
           return;
         }
-        const work = await mkdtemp(join(tmpdir(), 'cc-frames-'));
         try {
-          const body = (await readJson(req)) as {
-            src?: string;
-            sourceTimesMs?: unknown;
-            count?: number;
-            fromMs?: number;
-            toMs?: number;
-            cols?: number;
-          };
-          const src = String(body.src ?? '').trim();
-          const name = uploadNameFromSrc(src);
-          if (!name) {
-            sendJson(res, 400, { error: 'src must be /media/uploads/<safe-name>' });
-            return;
-          }
-          const inputPath = resolveUploadFile(name);
-          if (!inputPath || !existsSync(inputPath)) {
-            sendJson(res, 404, { error: `media not found: ${name}` });
-            return;
-          }
-
-          let times: number[];
-          if (Array.isArray(body.sourceTimesMs) && body.sourceTimesMs.length) {
-            times = body.sourceTimesMs
-              .map((t) => Number(t))
-              .filter((t) => Number.isFinite(t) && t >= 0)
-              .slice(0, MAX_SAMPLES);
-          } else {
-            const durationMs = await probeDurationMs(inputPath);
-            const fromMs = typeof body.fromMs === 'number' && body.fromMs >= 0 ? body.fromMs : 0;
-            const toMs = typeof body.toMs === 'number' && body.toMs > fromMs
-              ? Math.min(body.toMs, durationMs)
-              : durationMs;
-            const count = typeof body.count === 'number' ? body.count : DEFAULT_SAMPLES;
-            // Changes are given priority (the fixed camera position will not return N pictures of the same image); analysis failure automatically returns to uniform sampling
-            const scenes = await sceneChangeTimesMs(inputPath, fromMs, toMs);
-            times = scenes.length
-              ? pickDistinctTimes(scenes, fromMs, toMs, count)
-              : sampleTimesMs(fromMs, toMs, count);
-          }
-          if (!times.length) {
-            sendJson(res, 400, { error: 'no sample times' });
-            return;
-          }
-
-          const cells: { jpeg: Buffer; label: string }[] = [];
-          for (let i = 0; i < times.length; i += 1) {
-            const t = times[i]!;
-            const framePath = join(work, `f-${i}.jpg`);
-            try {
-              await extractOneFrame(inputPath, t, framePath);
-              cells.push({
-                jpeg: await readFile(framePath),
-                label: formatTimeLabel(t),
-              });
-            } catch (err) {
-              server.config.logger.info(
-                `[extract-frames] skip t=${t}ms: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            }
-          }
-          if (!cells.length) {
-            sendJson(res, 422, { error: 'could not extract any frames (codec/corrupt?)' });
-            return;
-          }
-
-          const cols = typeof body.cols === 'number' && body.cols > 0
-            ? Math.min(8, Math.round(body.cols))
-            : undefined;
-          const sheet = await tileContactSheet(cells, {
-            cellWidth: cells.length > 9 ? 280 : 320,
-            cols,
-          });
-
-          sendJson(res, 200, {
-            ok: true,
-            base64: sheet.toString('base64'),
-            mediaType: 'image/jpeg',
-            sampleCount: cells.length,
-            sourceTimesMs: times.slice(0, cells.length),
-            labels: cells.map((c) => c.label),
-            renderedBy: 'ffmpeg',
-            note: `contact sheet · ${cells.length} samples from ${name}`,
-          });
+          const body = (await readJson(req)) as ExtractFramesRequest;
+          const result = await extractFramesContactSheet(body, (msg) => server.config.logger.info(msg));
+          sendJson(res, 200, result);
         } catch (err) {
+          if (err instanceof ExtractFramesError) {
+            sendJson(res, err.status, { error: err.message });
+            return;
+          }
           const message = err instanceof Error ? err.message : String(err);
           server.config.logger.error(`[extract-frames] ${message}`);
           const status = /ENOENT|spawn ffmpeg|spawn ffprobe/i.test(message) ? 503 : 500;
           sendJson(res, status, { error: message });
-        } finally {
-          await rm(work, { recursive: true, force: true }).catch(() => {});
         }
       });
     },

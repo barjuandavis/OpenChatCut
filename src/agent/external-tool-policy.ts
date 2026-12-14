@@ -45,6 +45,10 @@ const SERVER_DIRECT_READ_TOOL_NAMES: Record<string, true> = {
   // AGENT_IMPORT_ROOTS like the import tools below.
   browse_local_media: true,
   read_local_text_file: true,
+  // Server-backed visual inspection: ffmpeg contact sheets and Remotion stills
+  // run directly on the server without needing an open browser tab.
+  view_timeline_frames: true,
+  view_asset_frames: true,
 };
 
 const SERVER_DIRECT_EDIT_TOOL_NAMES: Record<string, true> = {

@@ -11,6 +11,7 @@ import { CORE_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/core-tools.js';
 import { CAPTIONS_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/captions-tools.js';
 import { EDIT_ITEM_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/edit-item-tools.js';
 import { EFFECT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/effect-tools.js';
+import { FRAMES_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/frames-tool.js';
 import { LAYOUT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/layout-tools.js';
 import { LIBRARY_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/library-tools.js';
 import { MARKERS_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/markers-tools.js';
@@ -43,6 +44,7 @@ const OFFLINE_SCHEMA_GROUPS = [
   CORE_TOOL_SCHEMAS,
   EDIT_ITEM_TOOL_SCHEMAS,
   EFFECT_TOOL_SCHEMAS,
+  FRAMES_TOOL_SCHEMAS,
   LAYOUT_TOOL_SCHEMAS,
   LIBRARY_TOOL_SCHEMAS,
   TIMELINE_TOOL_SCHEMAS,

@@ -38,8 +38,11 @@ argument.
 - Keep every editor call in the same edit session.
 - Re-read the project after a failed mutation or when the timeline may be
   stale.
-- Use `view_timeline_frames`, `inspect_color`, or the verification skill after
-  visual edits.
+- Use `view_timeline_frames` (composed timeline stills, including uncommitted
+  draft edits) and `view_asset_frames` (source media contact sheet) to inspect
+  frames as MCP image blocks—both work in browser and offline/headless MCP
+  sessions. Use `inspect_color` or the verification skill when a browser editor
+  is connected.
 - Keep generation and other immediate side effects outside a proposal unless
   the exposed tool explicitly supports the draft session.
 

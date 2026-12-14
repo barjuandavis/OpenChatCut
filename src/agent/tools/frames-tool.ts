@@ -23,6 +23,40 @@ import { MAX_FRAMES, pickFrames } from './frames-pick';
 
 type Args = Record<string, unknown>;
 
+export interface FramesToolRenderResult {
+  frames: { frame: number; base64: string }[];
+  gridBase64?: string;
+  renderedBy?: string;
+}
+
+export interface FramesToolExtractResult {
+  base64?: string;
+  sampleCount?: number;
+  sourceTimesMs?: number[];
+  labels?: string[];
+  renderedBy?: string;
+  note?: string;
+}
+
+export interface FramesToolExecutionOptions {
+  renderStills?: (input: {
+    state: TimelineState;
+    frames: number[];
+    grid: boolean;
+    fps: number;
+    project?: ProjectDoc;
+    timelineId?: string;
+  }) => Promise<FramesToolRenderResult | { error: string }>;
+  extractAssetFrames?: (body: {
+    src: string;
+    sourceTimesMs?: number[];
+    count?: number;
+    fromMs?: number;
+    toMs?: number;
+  }) => Promise<FramesToolExtractResult | null>;
+  skipVisionBypass?: boolean;
+}
+
 /** Default sample count for a broad media scan. */
 const DEFAULT_ASSET_SCAN = 6;
 const DEFAULT_TIMELINE_SCAN = 4;
@@ -193,7 +227,29 @@ async function renderStills(
   note: string,
   project?: ProjectDoc,
   timelineId?: string,
+  options?: FramesToolExecutionOptions,
 ): Promise<ImagePayload | { error: string }> {
+  if (options?.renderStills) {
+    try {
+      const data = await options.renderStills({
+        state,
+        frames,
+        grid: true,
+        fps: state.fps,
+        ...(project && timelineId ? { project, timelineId } : {}),
+      });
+      if ('error' in data) return data;
+      return packImages(data.frames, data.gridBase64, note, { renderedBy: data.renderedBy ?? 'remotion' });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'TimeoutError') {
+        return {
+          error: `render-still timed out after ${Math.round(renderStillBudgetMs(frames.length) / 1000)}s for ${frames.length} frame(s). `
+            + 'Request fewer frames per call; very large source images (e.g. >4K photos) render slowly, so downscale them before placing them.',
+        };
+      }
+      return { error: `render-still request failed: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
   let prepared: Awaited<ReturnType<typeof prepareBrowserRenderSnapshots>> | undefined;
   try {
     prepared = await prepareBrowserRenderSnapshots({ state, project, timelineId });
@@ -247,11 +303,18 @@ async function extractAssetContactSheet(
   asset: MediaAsset,
   fps: number,
   metadata: Pick<ImagePayload, 'coordinateSpace' | 'assetId' | 'itemId' | 'sourceWindow'>,
+  options?: FramesToolExecutionOptions,
 ): Promise<ImagePayload | { error: string } | null> {
   if (!src.startsWith('/media/uploads/')) return null;
   if (asset.kind !== 'video' && asset.kind !== 'gif') return null;
 
-  const body: Record<string, unknown> = { src };
+  const body: {
+    src: string;
+    sourceTimesMs?: number[];
+    count?: number;
+    fromMs?: number;
+    toMs?: number;
+  } = { src };
   const sourceTimesMs = explicitSourceTimesMs(args, fps);
   if (sourceTimesMs) {
     body.sourceTimesMs = sourceTimesMs;
@@ -262,24 +325,22 @@ async function extractAssetContactSheet(
   }
 
   try {
-    const res = await fetch('/api/extract-frames', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      // Fall through to Remotion path
-      return null;
+    let data: FramesToolExtractResult | null;
+    if (options?.extractAssetFrames) {
+      data = await options.extractAssetFrames(body);
+    } else {
+      const res = await fetch('/api/extract-frames', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        // Fall through to Remotion path
+        return null;
+      }
+      data = (await res.json()) as FramesToolExtractResult;
     }
-    const data = (await res.json()) as {
-      base64?: string;
-      sampleCount?: number;
-      sourceTimesMs?: number[];
-      labels?: string[];
-      renderedBy?: string;
-      note?: string;
-    };
-    if (!data.base64) return null;
+    if (!data?.base64) return null;
     const labels = data.labels ?? [];
     const labelLine = labels.length
       ? `cells L→R T→B: ${labels.map((l, i) => `[${i + 1}]${l}`).join(' ')}`
@@ -341,7 +402,11 @@ function assetPreviewState(base: TimelineState, asset: MediaAsset, track: TrackI
   };
 }
 
-async function viewTimelineFrames(args: Args, ctx: AgentContext): Promise<unknown> {
+async function viewTimelineFrames(
+  args: Args,
+  ctx: AgentContext,
+  options?: FramesToolExecutionOptions,
+): Promise<unknown> {
   let state: Timeline;
   let total: number;
   const project = ctx.getDoc();
@@ -356,13 +421,17 @@ async function viewTimelineFrames(args: Args, ctx: AgentContext): Promise<unknow
   }
   const frames = pickFrames(args, total, state.fps, DEFAULT_TIMELINE_SCAN);
   const note = `Timeline “${state.name}”, ${frames.length} frames (absolute timeline positions f${frames.join(', f')}, total ${total} @${state.fps}fps). Draft timeline composite including uncommitted edits`;
-  const rendered = await renderStills(state, frames, note, project, state.id);
+  const rendered = await renderStills(state, frames, note, project, state.id, options);
   return 'error' in rendered
     ? rendered
     : { ...rendered, coordinateSpace: 'timeline', timelineId: state.id };
 }
 
-async function viewAssetFrames(args: Args, ctx: AgentContext): Promise<unknown> {
+async function viewAssetFrames(
+  args: Args,
+  ctx: AgentContext,
+  options?: FramesToolExecutionOptions,
+): Promise<unknown> {
   const target = resolveAssetFrameTarget(args, ctx);
   if ('error' in target) return target;
   const { asset, item, base, sourceWindow } = target;
@@ -437,6 +506,7 @@ async function viewAssetFrames(args: Args, ctx: AgentContext): Promise<unknown> 
       asset,
       fps,
       metadata,
+      options,
     );
     if (sheet && !('error' in sheet)) {
       return { ...sheet, note: `${sheet.note} · ${windowNote}` };
@@ -454,18 +524,28 @@ async function viewAssetFrames(args: Args, ctx: AgentContext): Promise<unknown> 
   );
   const state = assetPreviewState(base, asset, track);
   const note = `Source asset “${asset.name}”, ${frames.length} frames (source positions f${frames.join(', f')}, total ${total}). Standalone preview before timeline compositing · ${windowNote}`;
-  const rendered = await renderStills(state, frames, note);
+  const rendered = await renderStills(state, frames, note, undefined, undefined, options);
   return 'error' in rendered ? rendered : { ...rendered, ...metadata };
 }
 
-export async function execFramesTool(name: string, args: Args, ctx: AgentContext): Promise<unknown> {
+export async function execFramesToolWithOptions(
+  name: string,
+  args: Args,
+  ctx: AgentContext,
+  options?: FramesToolExecutionOptions,
+): Promise<unknown> {
   const result = name === 'view_timeline_frames'
-    ? await viewTimelineFrames(args, ctx)
+    ? await viewTimelineFrames(args, ctx, options)
     : name === 'view_asset_frames'
-      ? await viewAssetFrames(args, ctx)
+      ? await viewAssetFrames(args, ctx, options)
       : { error: `unknown tool ${name}` };
+  if (options?.skipVisionBypass) return result;
   return await maybeDescribeFramesResult(
     result,
     name === 'view_asset_frames' ? 'asset-frames' : 'timeline-frames',
   );
+}
+
+export async function execFramesTool(name: string, args: Args, ctx: AgentContext): Promise<unknown> {
+  return execFramesToolWithOptions(name, args, ctx);
 }

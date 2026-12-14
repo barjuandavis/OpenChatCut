@@ -3,6 +3,8 @@ import { isExternalDraftTool, isExternalServerDirectCall } from './external-tool
 
 assert.equal(isExternalDraftTool('apply_layout'), true);
 assert.equal(isExternalServerDirectCall('apply_layout', {}), true);
+assert.equal(isExternalServerDirectCall('view_timeline_frames', {}), true);
+assert.equal(isExternalServerDirectCall('view_asset_frames', {}), true);
 assert.equal(isExternalServerDirectCall('edit_captions', { action: 'display_text' }), true);
 assert.equal(isExternalServerDirectCall('edit_captions', { action: 'language_mode', mode: 'original' }), true);
 assert.equal(isExternalServerDirectCall('edit_captions', { action: 'language_mode', mode: 'translation' }), true);

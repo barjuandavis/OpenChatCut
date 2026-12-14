@@ -27,6 +27,69 @@ import {
 const CLIP_EXT: Record<string, string> = { prores: 'mov', vp8: 'webm', vp9: 'webm', h264: 'mp4' };
 const CLIP_MIME: Record<string, string> = { mov: 'video/quicktime', webm: 'video/webm', mp4: 'video/mp4' };
 
+export interface RenderStillPayloadInput {
+  state?: unknown;
+  project?: unknown;
+  timelineId?: unknown;
+  frames: number[];
+  grid?: boolean;
+  fps?: number;
+  signal?: AbortSignal;
+  onGridFallback?: (message: string) => void;
+}
+
+export interface RenderStillPayloadResult {
+  frames: Array<{ frame: number; base64: string }>;
+  gridBase64?: string;
+  renderedBy: 'remotion';
+}
+
+export async function renderTimelineStillsWithGrid(
+  input: RenderStillPayloadInput,
+): Promise<RenderStillPayloadResult> {
+  let cleanupRenderMedia: (() => Promise<void>) | undefined;
+  try {
+    const accepted = await acceptExportSubmission({
+      state: input.state,
+      project: input.project,
+      timelineId: input.timelineId,
+    }, { signal: input.signal });
+    const plan: ExportPlan = accepted.plan;
+    cleanupRenderMedia = accepted.cleanup;
+    const rendered = await renderTimelineStills({
+      state: plan.state,
+      project: plan.project,
+      timelineId: plan.timelineId,
+      frames: input.frames,
+      signal: input.signal,
+    }) as Array<{ frame: number; base64: string }>;
+    const fps = typeof input.fps === 'number' && input.fps > 0 ? input.fps : plan.state.fps;
+    const wantGrid = input.grid !== false && rendered.length >= 2;
+    let gridBase64: string | undefined;
+    if (wantGrid) {
+      try {
+        const sheet = await tileContactSheet(
+          rendered.map((renderedFrame) => ({
+            jpeg: Buffer.from(renderedFrame.base64, 'base64'),
+            label: formatFrameLabel(renderedFrame.frame, fps),
+          })),
+          { cellWidth: rendered.length > 9 ? 280 : 320 },
+        );
+        input.signal?.throwIfAborted();
+        gridBase64 = sheet.toString('base64');
+      } catch (gridError) {
+        input.onGridFallback?.(
+          `[render-still] grid tile failed, falling back to multi-image: ${gridError instanceof Error ? gridError.message : String(gridError)}`,
+        );
+      }
+    }
+    input.signal?.throwIfAborted();
+    return { frames: rendered, gridBase64, renderedBy: 'remotion' };
+  } finally {
+    await cleanupRenderMedia?.();
+  }
+}
+
 export function registerRenderStillRoute(server: ViteDevServer): void {
   // POST /render-still { state, frames:[n], grid?, fps? }
   //   → { frames: [{frame, base64}], gridBase64?, renderedBy: 'remotion' }
@@ -37,7 +100,6 @@ export function registerRenderStillRoute(server: ViteDevServer): void {
       sendError(res, 405, 'method not allowed — use POST');
       return;
     }
-    let cleanupRenderMedia: (() => Promise<void>) | undefined;
     const requestAbort = bindRequestAbort(req, res);
     try {
       const body = (await readJsonBody(req)) as {
@@ -54,67 +116,32 @@ export function registerRenderStillRoute(server: ViteDevServer): void {
         sendError(res, 400, 'frames must be a non-empty number[]');
         return;
       }
-      let plan: ExportPlan;
-      try {
-        const accepted = await acceptExportSubmission({
-          state: body?.state,
-          project: body?.project,
-          timelineId: body?.timelineId,
-        }, { signal: requestAbort.controller.signal });
-        plan = accepted.plan;
-        cleanupRenderMedia = accepted.cleanup;
-      } catch (error) {
-        if (requestAbort.controller.signal.aborted) throw error;
-        if (!sendSequenceGraphFailure(res, error)) {
-          const failure = exportFailureFrom(error);
-          if (failure) sendExportFailure(res, failure.stage === 'preflight' ? 422 : 500, failure);
-          else sendError(res, 400, error instanceof Error ? error.message : String(error));
-        }
-        return;
-      }
-      const rendered = await renderTimelineStills({
-        state: plan.state,
-        project: plan.project,
-        timelineId: plan.timelineId,
+      const payload = await renderTimelineStillsWithGrid({
+        state: body?.state,
+        project: body?.project,
+        timelineId: body?.timelineId,
         frames,
+        grid: body?.grid,
+        fps: body?.fps,
         signal: requestAbort.controller.signal,
-      }) as Array<{ frame: number; base64: string }>;
-      const fps = typeof body?.fps === 'number' && body.fps > 0 ? body.fps : plan.state.fps;
-      const wantGrid = body?.grid !== false && rendered.length >= 2;
-      let gridBase64: string | undefined;
-      if (wantGrid) {
-        try {
-          const sheet = await tileContactSheet(
-            rendered.map((renderedFrame) => ({
-              jpeg: Buffer.from(renderedFrame.base64, 'base64'),
-              label: formatFrameLabel(renderedFrame.frame, fps),
-            })),
-            { cellWidth: rendered.length > 9 ? 280 : 320 },
-          );
-          requestAbort.controller.signal.throwIfAborted();
-          gridBase64 = sheet.toString('base64');
-        } catch (gridError) {
-          server.config.logger.info(
-            `[render-still] grid tile failed, falling back to multi-image: ${gridError instanceof Error ? gridError.message : String(gridError)}`,
-          );
-        }
-      }
-      requestAbort.controller.signal.throwIfAborted();
+        onGridFallback: (message) => server.config.logger.info(message),
+      });
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({
-        frames: rendered,
-        gridBase64,
-        renderedBy: 'remotion',
-      }));
+      res.end(JSON.stringify(payload));
     } catch (error) {
       if (requestAbort.controller.signal.aborted) return;
+      if (sendSequenceGraphFailure(res, error)) return;
+      const failure = exportFailureFrom(error);
+      if (failure) {
+        sendExportFailure(res, failure.stage === 'preflight' ? 422 : 500, failure);
+        return;
+      }
       const message = error instanceof Error ? error.message : String(error);
       server.config.logger.error(`[render-still] ${message}`);
       if (!res.headersSent) sendError(res, 500, message);
       else res.end();
     } finally {
-      await cleanupRenderMedia?.();
       requestAbort.dispose();
     }
   });

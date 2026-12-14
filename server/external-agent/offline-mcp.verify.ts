@@ -102,6 +102,8 @@ try {
   assert.equal(initialTools.has('target_project'), true);
   assert.equal(initialTools.has('set_aspect_ratio'), true);
   assert.equal(initialTools.has('apply_layout'), true);
+  assert.equal(initialTools.has('view_timeline_frames'), true);
+  assert.equal(initialTools.has('view_asset_frames'), true);
   assert.equal(initialTools.has('submit_render_job'), false);
 
   const target = await client.callTool({ name: 'target_project', arguments: { projectId } });
@@ -216,6 +218,72 @@ try {
   const savedBottom = savedLayoutDoc.timelines[0].items.find((item) => item.id === 'clip-bottom');
   assert.ok(savedTop?.transform?.crop && savedBottom?.transform?.crop, 'both clips receive independent layout crops');
   assert.notEqual(savedTop.transform.y, savedBottom.transform.y, 'top and bottom slots have distinct vertical positions');
+
+  // view_timeline_frames and view_asset_frames must execute offline and produce MCP image content blocks.
+  const { executeOfflineFramesTool } = await import('./offline-frames.ts');
+  const { toMcpContent } = await import('./mcp-result.ts');
+  const { OfflineExternalEditRuntime } = await import('./offline-runtime.ts');
+  const framesDoc = projectDoc(1920, 1080);
+  framesDoc.assets = [{
+    id: 'asset-demo',
+    kind: 'video',
+    name: 'demo.mp4',
+    src: '/media/uploads/demo.mp4',
+    durationInFrames: 90,
+    width: 1920,
+    height: 1080,
+  }];
+  framesDoc.timelines[0].items = [{
+    id: 'clip-demo',
+    kind: 'video',
+    name: 'demo.mp4',
+    track: 'track-v1',
+    startFrame: 0,
+    durationInFrames: 90,
+    src: '/media/uploads/demo.mp4',
+  }];
+  await setStoredEntry(`project:${projectId}`, framesDoc);
+  const framesRuntime = await OfflineExternalEditRuntime.create(projectId, 'http://127.0.0.1:5199', {
+    executeTool: (name, args, ctx) => executeOfflineFramesTool(name, args, ctx, {
+      renderStills: async ({ frames }) => ({
+        frames: frames.map((frame) => ({ frame, base64: `STILL_${frame}` })),
+        gridBase64: 'GRID_TIMELINE_JPEG',
+        renderedBy: 'remotion',
+      }),
+      extractAssetFrames: async () => ({
+        base64: 'GRID_ASSET_JPEG',
+        sampleCount: 2,
+        sourceTimesMs: [500, 1500],
+        labels: ['0:00.5', '0:01.5'],
+        renderedBy: 'ffmpeg',
+      }),
+    }),
+  });
+  try {
+    const framesBegin = await framesRuntime.execute('begin_edit_session', { approvalMode: 'auto' }) as { editSessionId: string };
+    const timelineFrames = await framesRuntime.execute('view_timeline_frames', {
+      editSessionId: framesBegin.editSessionId,
+      frames: [0, 30],
+    });
+    const timelineMcpBlocks = toMcpContent(timelineFrames);
+    assert.ok(
+      timelineMcpBlocks.some((block) => block.type === 'image' && block.data === 'GRID_TIMELINE_JPEG' && block.mimeType === 'image/jpeg'),
+      'view_timeline_frames returns MCP image content block offline',
+    );
+    const assetFrames = await framesRuntime.execute('view_asset_frames', {
+      editSessionId: framesBegin.editSessionId,
+      assetId: 'asset-demo',
+      count: 2,
+    });
+    const assetMcpBlocks = toMcpContent(assetFrames);
+    assert.ok(
+      assetMcpBlocks.some((block) => block.type === 'image' && block.data === 'GRID_ASSET_JPEG' && block.mimeType === 'image/jpeg'),
+      'view_asset_frames returns MCP image content block offline',
+    );
+    await framesRuntime.execute('discard_edit_session', { editSessionId: framesBegin.editSessionId });
+  } finally {
+    await framesRuntime.dispose();
+  }
 } finally {
   await resetMcpSessionsForTest();
   await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
