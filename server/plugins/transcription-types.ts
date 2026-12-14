@@ -41,6 +41,7 @@ export interface NormalizedTranscriptWord {
   start: number;
   end: number;
   speaker: string | null;
+  confidence?: number;
 }
 
 export interface NormalizedTranscriptUtterance {

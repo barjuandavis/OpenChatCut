@@ -49,6 +49,7 @@ export function whisperServerVadArgs(
 export interface WhisperWordToken {
   readonly text?: string;
   readonly offsets?: { from: number; to: number };
+  readonly p?: number;
 }
 
 export interface WhisperJsonSegment {
@@ -84,6 +85,22 @@ interface MutableChunk {
   text: string;
   start: number;
   end: number;
+  probSum: number;
+  probCount: number;
+}
+
+function normalizeProbability(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  if (value < 0 || value > 1) return undefined;
+  return value;
+}
+
+function finalizeChunks(chunks: MutableChunk[]): DesktopAsrChunk[] {
+  return chunks.map(({ text, start, end, probSum, probCount }) => (
+    probCount > 0
+      ? { text, start, end, confidence: Math.round((probSum / probCount) * 1000) / 1000 }
+      : { text, start, end }
+  ));
 }
 
 /**
@@ -92,19 +109,36 @@ interface MutableChunk {
  * use spaces) starts a new chunk; continuations and trailing punctuation
  * extend the word before them.
  */
-function appendWhisperToken(chunks: MutableChunk[], rawText: string, start: number, end: number): void {
+function appendWhisperToken(
+  chunks: MutableChunk[],
+  rawText: string,
+  start: number,
+  end: number,
+  probability?: number,
+): void {
   const text = rawText.trim();
   if (!text) return;
+  const prob = normalizeProbability(probability);
   const previous = chunks[chunks.length - 1];
   // `text[0]` tears surrogate pairs, and the CJK extension ranges are astral:
   // test the first code point.
   const first = String.fromCodePoint(text.codePointAt(0)!);
   if (!previous || /^\s/.test(rawText) || NO_SPACE_SCRIPT_TOKEN.test(first)) {
-    chunks.push({ text, start, end });
+    chunks.push({
+      text,
+      start,
+      end,
+      probSum: prob ?? 0,
+      probCount: prob !== undefined ? 1 : 0,
+    });
     return;
   }
   previous.text += text;
   previous.end = Math.max(previous.end, end);
+  if (prob !== undefined) {
+    previous.probSum += prob;
+    previous.probCount += 1;
+  }
 }
 
 /** Project whisper.cpp token output into the desktop ASR chunk contract. */
@@ -122,24 +156,30 @@ export function whisperTokensToChunks(
       if (!tokenText || !offsets
         || typeof offsets.from !== 'number' || typeof offsets.to !== 'number') continue;
       if (tokenText.startsWith('[') || tokenText.endsWith(']')) continue;
-      appendWhisperToken(chunks, token.text ?? '', Math.round(offsets.from), Math.round(offsets.to));
+      appendWhisperToken(chunks, token.text ?? '', Math.round(offsets.from), Math.round(offsets.to), token.p);
     }
   }
-  return { text, chunks };
+  return { text, chunks: finalizeChunks(chunks) };
 }
 
 /** Project whisper.cpp server verbose_json words (BPE tokens) into the chunk contract. */
 export function whisperWordsToChunks(
-  words: readonly { word?: string; start?: number; end?: number }[] | undefined,
+  words: readonly { word?: string; start?: number; end?: number; probability?: number; p?: number }[] | undefined,
 ): DesktopAsrChunk[] {
   const chunks: MutableChunk[] = [];
   for (const word of words ?? []) {
     const text = (word.word ?? '').trim();
     if (!text || typeof word.start !== 'number' || typeof word.end !== 'number') continue;
     if (text.startsWith('[') || text.endsWith(']')) continue;
-    appendWhisperToken(chunks, word.word ?? '', Math.round(word.start * 1000), Math.round(word.end * 1000));
+    appendWhisperToken(
+      chunks,
+      word.word ?? '',
+      Math.round(word.start * 1000),
+      Math.round(word.end * 1000),
+      word.probability ?? word.p,
+    );
   }
-  return chunks;
+  return finalizeChunks(chunks);
 }
 
 export async function writeWav(samples: Float32Array, path: string): Promise<void> {

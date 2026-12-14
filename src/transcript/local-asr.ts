@@ -246,6 +246,7 @@ function toTranscriptResult(result: AsrResult): TranscriptResult {
     start: chunk.start,
     end: Math.max(chunk.start + 1, chunk.end),
     speaker: null,
+    ...(typeof chunk.confidence === 'number' ? { confidence: chunk.confidence } : {}),
   }));
   const text = kept.dropped ? kept.text : (result.text || words.map((word) => word.text).join(''));
   const utterances = words.length

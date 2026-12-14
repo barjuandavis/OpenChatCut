@@ -185,4 +185,28 @@ assert.deepEqual(
 );
 assert.equal(whisperWordsToChunks(undefined).length, 0, 'missing words yield no chunks');
 
+// Token/word probabilities are averaged per joined word when present and omitted when absent.
+{
+  const withProb = whisperTokensToChunks([
+    {
+      text: ' cepat!',
+      tokens: [
+        { text: ' cep', offsets: { from: 0, to: 120 }, p: 0.8 },
+        { text: 'at', offsets: { from: 120, to: 240 }, p: 0.9 },
+        { text: '!', offsets: { from: 240, to: 280 }, p: 1.0 },
+      ],
+    },
+  ]).chunks;
+  assert.deepEqual(withProb, [{ text: 'cepat!', start: 0, end: 280, confidence: 0.9 }]);
+
+  const serverProb = whisperWordsToChunks([
+    { word: ' halo', start: 0.1, end: 0.4, probability: 0.9456 },
+    { word: ' dunia', start: 0.4, end: 0.8 },
+  ]);
+  assert.deepEqual(serverProb, [
+    { text: 'halo', start: 100, end: 400, confidence: 0.946 },
+    { text: 'dunia', start: 400, end: 800 },
+  ]);
+}
+
 console.log('native-asr-worker.verify: whisper server words projection OK');

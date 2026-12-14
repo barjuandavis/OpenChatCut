@@ -7,6 +7,8 @@ export interface TranscriptWord {
   start: number; // ms
   end: number; // ms
   speaker?: string | null; // 'A' | 'B' | ... when diarization is on
+  /** Optional ASR token/word probability in [0, 1] when supplied by the provider. */
+  confidence?: number;
 }
 
 export interface TranscriptCarrier {

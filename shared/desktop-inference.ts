@@ -83,6 +83,7 @@ export interface DesktopAsrChunk {
   readonly text: string;
   readonly start: number;
   readonly end: number;
+  readonly confidence?: number;
 }
 
 export interface DesktopAsrResponse {

@@ -376,4 +376,25 @@ assert.match(invalidProvider.error ?? '', /unsupported transcription provider/);
   }
 }
 
+// find_transcript(includeWordTimestamps: true) exposes optional word confidence when present.
+{
+  const confWords: TranscriptWord[] = [
+    { text: 'halo', start: 0, end: 200, confidence: 0.912 },
+    { text: 'dunia', start: 200, end: 500 },
+  ];
+  const confState: TimelineState = {
+    fps: 30, width: 1920, height: 1080, selectedId: null,
+    items: [{ id: 'conf', track: 'A1', startFrame: 0, durationInFrames: 15, name: 'vo', kind: 'audio', src: '/conf.mp3', transcript: confWords }],
+  };
+  const d = makeDraft(docFromTimeline(confState));
+  const c: AgentContext = { commands: d.commands, getState: d.getState, getDoc: d.getDoc, getCreativeMode: () => null, templates: [], audio: [] };
+  const hit = await execTranscriptTool('find_transcript', { query: 'halo dunia', includeWordTimestamps: true }, c) as {
+    found: boolean;
+    matches: Array<{ words?: Array<{ text: string; confidence?: number }> }>;
+  };
+  assert.strictEqual(hit.found, true);
+  assert.strictEqual(hit.matches[0]?.words?.[0]?.confidence, 0.912);
+  assert.strictEqual('confidence' in (hit.matches[0]?.words?.[1] ?? {}), false);
+}
+
 console.log('transcript-tools.check: ok');

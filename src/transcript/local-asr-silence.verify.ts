@@ -70,5 +70,65 @@ assert.equal(clean.dropped, false);
 assert.equal(clean.text, 'Aurolog test clip.', 'a clean transcript passes through untouched');
 assert.equal(stripDegenerateSegments([], '').dropped, false, 'an empty transcript is not a drop');
 
+// Multi-word Whisper hallucination loop (3x+ consecutive phrase) is dropped while
+// surrounding real speech survives.
+{
+  const loopSegs = [
+    { text: 'Mouse', start: 0, end: 200 },
+    { text: 'ini', start: 200, end: 400 },
+    { text: 'Thank', start: 400, end: 500 },
+    { text: 'you', start: 500, end: 600 },
+    { text: 'for', start: 600, end: 700 },
+    { text: 'watching.', start: 700, end: 900 },
+    { text: 'Thank', start: 900, end: 1000 },
+    { text: 'you', start: 1000, end: 1100 },
+    { text: 'for', start: 1100, end: 1200 },
+    { text: 'watching.', start: 1200, end: 1400 },
+    { text: 'Thank', start: 1400, end: 1500 },
+    { text: 'you', start: 1500, end: 1600 },
+    { text: 'for', start: 1600, end: 1700 },
+    { text: 'watching.', start: 1700, end: 1900 },
+    { text: 'cepat.', start: 1900, end: 2200 },
+  ];
+  const res = stripDegenerateSegments(loopSegs, loopSegs.map((s) => s.text).join(' '));
+  assert.equal(res.dropped, true);
+  assert.deepEqual(res.segments.map((s) => s.text), ['Mouse', 'ini', 'cepat.']);
+  assert.equal(res.text, 'Mouse ini cepat.');
+}
+
+// Single-word hallucination loop (5x+) is dropped.
+{
+  const singleLoop = ['you', 'you', 'you', 'you', 'you'].map((text, i) => ({ text, start: i * 100, end: (i + 1) * 100 }));
+  const res = stripDegenerateSegments(singleLoop, 'you you you you you');
+  assert.equal(res.dropped, true);
+  assert.deepEqual(res.segments, []);
+}
+
+// Intentional short emphatic repeats (2-4x single word, 2x phrase) are preserved.
+{
+  const emphatic = [
+    { text: 'cepat,', start: 0, end: 200 },
+    { text: 'cepat!', start: 200, end: 400 },
+    { text: 'no,', start: 400, end: 600 },
+    { text: 'no,', start: 600, end: 800 },
+    { text: 'no!', start: 800, end: 1000 },
+  ];
+  const res = stripDegenerateSegments(emphatic, 'cepat, cepat! no, no, no!');
+  assert.equal(res.dropped, false, 'short emphatic repeats must be preserved');
+  assert.equal(res.segments.length, 5);
+}
+
+{
+  const twoPhrase = [
+    { text: 'sangat', start: 0, end: 200 },
+    { text: 'cepat,', start: 200, end: 400 },
+    { text: 'sangat', start: 400, end: 600 },
+    { text: 'cepat.', start: 600, end: 800 },
+  ];
+  const res = stripDegenerateSegments(twoPhrase, 'sangat cepat, sangat cepat.');
+  assert.equal(res.dropped, false, '2x emphatic phrase repeat must be preserved');
+  assert.equal(res.segments.length, 4);
+}
+
 console.log('local-asr-silence.verify: near-silent media returns an empty transcript before inference');
 console.log('local-asr-silence.verify: degenerate whisper output is dropped, speech is untouched');
