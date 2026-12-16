@@ -45,6 +45,11 @@ argument.
   is connected.
 - Keep generation and other immediate side effects outside a proposal unless
   the exposed tool explicitly supports the draft session.
+- A new project has V1 only. Before placing audio, create the track with
+  `edit_track` `action: "create"`, `json: {"trackType":"audio"}`; `edit_item`
+  does not create tracks and rejects the whole batch without one.
+- A tool call can succeed at the transport level and still fail: check
+  `outcome`, `ok`, and `error` in every result before continuing.
 
 ## Split-screen layouts and per-clip crops
 
@@ -69,3 +74,14 @@ argument.
 5. If the status is `rejected` or `discarded`, report that exact result.
 
 Applied operations form one atomic undo step.
+
+## Export
+
+- Call `export_video` with a short `timeoutSeconds`, then call it again with
+  the returned `renderId` until `status` is `completed`. Never start a second
+  render for the same timeline.
+- `name` is a label. The file is at the returned `filePath`.
+- If the response or `renderId` is lost, call `export_video` with
+  `list: true` to find the finished file.
+- Responses may arrive as `text/event-stream`. Lines starting with `:` are
+  keepalive comments; skip them and parse only `data:` lines.

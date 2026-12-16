@@ -18,6 +18,8 @@ type Args = Record<string, unknown>;
 export interface OfflineExportDependencies {
   startExportJob: (body: ExportRequest | null, options: StartExportJobOptions) => Promise<string>;
   getGenerationJobSnapshot: (renderId: string) => GenerationJobSnapshot | null | undefined;
+  /** Export jobs the server still remembers, any project. */
+  listExportJobs: () => GenerationJobSnapshot[];
   promoteExportResult: <T extends { assetId: string; path: string; sizeBytes?: number }>(
     result: T,
     directory: string,
@@ -32,15 +34,20 @@ export interface OfflineExportDependencies {
 // the real dependencies load lazily at first call (same policy as
 // offline-executor.ts). Verifications inject stubs and never touch them.
 async function serverDependencies(): Promise<OfflineExportDependencies> {
-  const [submission, runtime, jobs, mediaDir] = await Promise.all([
+  const [submission, runtime, jobs, mediaDir, store, types] = await Promise.all([
     import('../plugins/export-job-submission.ts'),
     import('../plugins/export-runtime.ts'),
     import('../plugins/generation-jobs.ts'),
     import('../media-dir.ts'),
+    import('../plugins/generation-job-store.ts'),
+    import('../plugins/generation-job-types.ts'),
   ]);
   return {
     startExportJob: submission.startExportJob,
     getGenerationJobSnapshot: jobs.getGenerationJobSnapshot,
+    listExportJobs: () => [...store.jobs.values()]
+      .filter((job) => job.params.kind === 'export')
+      .map(types.snapshotOf),
     promoteExportResult: runtime.promoteExportResult,
     uploadDir: mediaDir.uploadDir,
     sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
@@ -129,6 +136,30 @@ async function waitForExport(
   }
 }
 
+/** Recent export jobs, newest first, so a client that lost its renderId (or the
+ * whole response) can find the output without rendering again. Finished jobs
+ * are collected here too, which gives them their durable managed path. */
+async function listExports(deps: OfflineExportDependencies): Promise<Record<string, unknown>> {
+  const snapshots = deps.listExportJobs().sort((a, b) => b.createdAt - a.createdAt);
+  const exports = await Promise.all(snapshots.map(async (snapshot) => {
+    const entry = {
+      renderId: snapshot.id,
+      name: snapshot.params.name,
+      status: snapshot.status === 'succeeded' ? 'completed' : snapshot.status,
+      createdAt: new Date(snapshot.createdAt).toISOString(),
+    };
+    if (snapshot.status === 'failed') return { ...entry, error: snapshot.error ?? 'export failed' };
+    if (snapshot.status !== 'succeeded') return { ...entry, progress: snapshot.progress };
+    try {
+      const { filePath, path, sizeBytes } = await completedResult(snapshot, deps);
+      return { ...entry, filePath, path, sizeBytes };
+    } catch (error) {
+      return { ...entry, error: error instanceof Error ? error.message : String(error) };
+    }
+  }));
+  return { ok: true, exports };
+}
+
 /** Build the export request from the draft the session would review. */
 export function exportRequestFromDraft(ctx: AgentContext): ExportRequest {
   const project = ctx.getDoc();
@@ -144,11 +175,12 @@ function mergedDependencies(
   injected: Partial<OfflineExportDependencies> | undefined,
 ): OfflineExportDependencies | Promise<OfflineExportDependencies> {
   if (!injected) return serverDependencies();
-  const { startExportJob, getGenerationJobSnapshot, promoteExportResult, uploadDir, sleep, now } = injected;
+  const { startExportJob, getGenerationJobSnapshot, listExportJobs, promoteExportResult, uploadDir, sleep, now } = injected;
   if (startExportJob && getGenerationJobSnapshot && promoteExportResult && uploadDir) {
     return {
       startExportJob,
       getGenerationJobSnapshot,
+      listExportJobs: listExportJobs ?? (() => []),
       promoteExportResult,
       uploadDir,
       sleep: sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))),
@@ -168,6 +200,7 @@ export async function executeOfflineExportVideo(
   if (name !== 'export_video') return { error: `unknown tool ${name}` };
   try {
     const deps = await mergedDependencies(injected);
+    if (args.list === true) return listExports(deps);
     const requested = renderIdOf(args);
     let renderId: string;
     if (requested) {
@@ -185,6 +218,11 @@ export async function executeOfflineExportVideo(
         controller,
         onRenderFailure: (failure) => console.error(`[export_video] ${failure.message}`),
       });
+      // Collect the output even if this caller never comes back for it (lost
+      // response, dropped connection): an uncollected job file is swept after
+      // EXPORT_JOB_RETENTION_MS, a collected one is ordinary managed media.
+      // ponytail: in-process waiter, lost on server restart; `list` collects then.
+      void waitForExport(renderId, MAX_TIMEOUT_SECONDS, deps).catch(() => undefined);
     }
     return waitForExport(renderId, timeoutSecondsOf(args), deps);
   } catch (error) {
