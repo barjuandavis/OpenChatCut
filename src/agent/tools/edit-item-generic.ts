@@ -371,7 +371,7 @@ export function validateAuthoredAdd(
   }
   const track = resolveTrackId(state, entry.track ?? entry.trackId ?? 'V1', 'video')
     ?? defaultTrackId(state, 'video');
-  if (!track) return { error: 'no video track for placement — create one with edit_track first' };
+  if (!track) return { error: 'no video track for placement — create one first with edit_track action=create json={"trackType":"video"}' };
   const startFrame = finiteNum(entry.startFrame) ?? finiteNum(entry.fromFrame);
   const durationInFrames = finiteNum(entry.durationInFrames);
   const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : undefined;
@@ -481,7 +481,7 @@ export function validateGenericAdd(
   const family = type === 'audio' ? 'audio' : 'video';
   const track = resolveTrackId(state, entry.track ?? entry.trackId ?? (family === 'audio' ? 'A1' : 'V1'), family)
     ?? defaultTrackId(state, family);
-  if (!track) return { error: `no ${family} track for placement — create one with edit_track first` };
+  if (!track) return { error: `no ${family} track for placement — create one first with edit_track action=create json={"trackType":"${family}"}` };
   const startFrame = finiteNum(entry.startFrame) ?? finiteNum(entry.fromFrame);
   const durationInFrames = finiteNum(entry.durationInFrames);
   const sourceWindow = validateSourceWindow(type, asset, state.fps || 30, entry, durationInFrames);

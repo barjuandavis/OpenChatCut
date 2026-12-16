@@ -209,6 +209,23 @@ const elevenLabsProbe: ProbeDef = {
   }),
 };
 
+// Speech needs the key's text_to_speech permission, which GET /v1/models does
+// not check, so a restricted key used to test green and then fail every line.
+// An empty-text request is rejected before any synthesis (nothing is billed):
+// 401/403 means the key may not speak, any other rejection means it may.
+const elevenLabsVoiceProbe: ProbeDef = {
+  needs: [['ELEVENLABS_API_KEY']],
+  run: async (get) => {
+    const response = await fetch(`${base(get, 'ELEVENLABS_BASE_URL', 'https://api.elevenlabs.io')}/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM`, {
+      method: 'POST',
+      signal: t(),
+      headers: { 'xi-api-key': get('ELEVENLABS_API_KEY'), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '' }),
+    });
+    return [400, 404, 422].includes(response.status) ? new Response('{}', { status: 200 }) : response;
+  },
+};
+
 const cartesiaProbe: ProbeDef = {
   needs: [['CARTESIA_API_KEY']],
   run: (get) => fetch('https://api.cartesia.ai/voices?limit=1', {
@@ -283,7 +300,7 @@ export const PROBES: Record<string, ProbeDef> = {
       signal: t(), headers: bearer(get('WAVESPEED_API_KEY')),
     }),
   },
-  'voice/elevenlabs': elevenLabsProbe,
+  'voice/elevenlabs': elevenLabsVoiceProbe,
   'voice/openai': openAiMediaProbe,
   'voice/gemini': geminiMediaProbe,
   'voice/mistral': mistralMediaProbe,

@@ -17,12 +17,14 @@ export const EXPORT_VIDEO_TOOL_SCHEMA: AgentToolSchema = {
     'Render the current timeline of this edit session to a video file in the app media folder and return its absolute path, so you can inspect the result with your own tools.',
     'Uses the server export pipeline (no browser editor needed), so this works in a headless MCP session.',
     'Blocks until the render finishes or timeoutSeconds elapses; on timeout, call again with the returned renderId to resume polling without starting a second render.',
+    'If the response or renderId is lost, call with list:true to find recent exports (name, state, absolute path) instead of rendering again.',
     'MP4/H.264 by default. Optional frame boundaries use a half-open [startFrame, endFrameExclusive) range.',
   ].join(' '),
   input_schema: {
     type: 'object',
     properties: {
-      name: { type: 'string', description: 'Output filename. Defaults to the timeline name.' },
+      name: { type: 'string', description: 'Label for this export, returned as `name` and shown by list. It is not the file on disk: read the absolute path from `filePath`. Defaults to the timeline name.' },
+      list: { type: 'boolean', description: 'List recent export jobs on this machine (all projects) with renderId, name, status and filePath. Starts no render; other arguments are ignored.' },
       format: { type: 'string', enum: ['video', 'audio'], description: 'Defaults to video.' },
       codec: { type: 'string', enum: ['h264', 'vp8', 'prores', 'mp3', 'wav'], description: 'Video: h264 (default), vp8, or prores. Audio: mp3 (default) or wav.' },
       encoder: {

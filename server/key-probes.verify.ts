@@ -107,6 +107,32 @@ assert.match(networkMessage(Object.assign(new Error('The operation was aborted d
   }
 }
 
+// 6c. ElevenLabs voice test checks the speech permission, not just the key:
+// a key that lists models but may not speak must fail with the provider's
+// reason, and the probe must never send text that could be synthesized.
+{
+  const originalFetch = globalThis.fetch;
+  let sentText: unknown = 'unset';
+  let status = 401;
+  globalThis.fetch = async (input, init) => {
+    assert.match(String(input), /\/v1\/text-to-speech\//);
+    sentText = (JSON.parse(String(init?.body ?? '{}')) as { text?: unknown }).text;
+    return status === 401
+      ? Response.json({ detail: { status: 'missing_permissions', message: 'The API key you used is missing the permission text_to_speech to execute this operation.' } }, { status })
+      : Response.json({ detail: { status: 'invalid_text' } }, { status });
+  };
+  try {
+    const restricted = await runProbe('voice/elevenlabs', { ELEVENLABS_API_KEY: 'restricted' });
+    assert.equal(restricted.ok, false, 'a key without text_to_speech does not test green');
+    assert.equal(sentText, '', 'probe sends no text to synthesize');
+    status = 422;
+    const allowed = await runProbe('voice/elevenlabs', { ELEVENLABS_API_KEY: 'full' });
+    assert.equal(allowed.ok, true, 'a validation rejection means the key may speak');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 // 7. Proxy page uses its own connectivity semantics rather than provider/API-key language.
 {
   const missing = await runProxyProbe({ PROXY_URL: '' });

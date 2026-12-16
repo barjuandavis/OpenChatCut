@@ -149,4 +149,56 @@ assert.equal(failed.status, 'failed');
 assert.equal(failed.code, 'export_output_unreadable');
 assert.equal(failed.error, 'encode failed');
 
+// A caller that gives up after a bounded wait (or loses the response) never
+// collects the output itself: the render must still be promoted when it ends,
+// and list:true must find it by name without starting another render.
+{
+  let status: 'running' | 'succeeded' = 'running';
+  let promoted = 0;
+  let renders = 0;
+  let tick = 0;
+  const snapshot = () => ({
+    id: 'render-5',
+    operationId: 'render-5',
+    status,
+    progress: status === 'running' ? 10 : 100,
+    retryClass: 'none' as const,
+    timestamps: { createdAt: 0, submittedAt: 0, updatedAt: 0 },
+    createdAt: 5,
+    updatedAt: 5,
+    params: { kind: 'export', name: 'LH-BC01.mp4' },
+    retentionMs: 60_000,
+    ...(status === 'succeeded' ? { result: {
+      assetId: 'asset-5', kind: 'video', name: 'LH-BC01.mp4',
+      path: '/media/uploads/openchatcut-export-job-asset-5.mp4',
+      durationSeconds: 6, sizeBytes: 1024, codec: 'h264',
+    } } : {}),
+  });
+  const deps = {
+    startExportJob: async () => { renders += 1; return 'render-5'; },
+    getGenerationJobSnapshot: (id: string) => id === 'render-5' ? snapshot() : null,
+    listExportJobs: () => [snapshot()],
+    promoteExportResult: async <T extends { path: string }>(result: T) => {
+      promoted += 1;
+      return { ...result, path: '/media/uploads/openchatcut-derived-asset-5.mp4' };
+    },
+    uploadDir: () => uploadDirPath,
+    // The render finishes only after the caller's 1s wait has expired.
+    sleep: async () => { tick += 600; if (tick >= 3_000) status = 'succeeded'; },
+    now: () => tick,
+  };
+  const abandoned = await executeOfflineExportVideo('export_video', { name: 'LH-BC01', timeoutSeconds: 1 }, { getDoc: () => projectDoc() } as never, deps as never) as Result;
+  assert.equal(abandoned.waitExpired, true);
+  for (let i = 0; i < 20 && promoted === 0; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(promoted, 1, 'an uncollected export is still promoted when it finishes');
+
+  const listed = await executeOfflineExportVideo('export_video', { list: true }, { getDoc: () => projectDoc() } as never, deps as never) as { exports: Result[] };
+  assert.equal(renders, 1, 'list starts no render');
+  assert.equal(listed.exports.length, 1);
+  assert.equal(listed.exports[0].renderId, 'render-5');
+  assert.equal(listed.exports[0].name, 'LH-BC01.mp4');
+  assert.equal(listed.exports[0].status, 'completed');
+  assert.equal(listed.exports[0].filePath, join(uploadDirPath, 'openchatcut-derived-asset-5.mp4'));
+}
+
 console.log('offline-export.verify: ok');
