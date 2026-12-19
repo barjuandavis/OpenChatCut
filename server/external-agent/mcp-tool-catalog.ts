@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { voiceProviderReadiness } from '../key-probes.ts';
 import { connectedProjectIds, editorStatuses, registeredTools } from './broker.ts';
 import { bindingMode, boundProjectId } from './mcp-binding.ts';
 import { MCP_CONTROL_TOOL_NAMES, MCP_CONTROL_TOOLS } from './mcp-controls.ts';
@@ -57,10 +60,25 @@ export function currentToolList(session: McpSession): Tool[] {
   return tools;
 }
 
+let cachedAppVersion: string | undefined;
+
+function appVersion(): string {
+  if (cachedAppVersion !== undefined) return cachedAppVersion;
+  try {
+    const pkgPath = fileURLToPath(new URL('../../package.json', import.meta.url));
+    const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown };
+    cachedAppVersion = typeof parsed.version === 'string' ? parsed.version : 'unknown';
+  } catch {
+    cachedAppVersion = 'unknown';
+  }
+  return cachedAppVersion;
+}
+
 export async function mcpStatus(
   session: McpSession,
   requestedProjectId?: string | null,
 ): Promise<Record<string, unknown>> {
+  const allTools = fullMcpTools(session);
   const tools = mcpTools(session);
   const lockProjectId = requestedProjectId ?? boundProjectId(session);
   const projectLock = lockProjectId
@@ -72,7 +90,15 @@ export async function mcpStatus(
     binding: session.binding ?? session.offline?.binding() ?? null,
     bindingMode: bindingMode(session),
     projectLock,
+    build: {
+      version: appVersion(),
+      uptimeSeconds: Math.round(process.uptime()),
+    },
+    speechCapabilities: {
+      localVoiceToolAvailable: allTools.some((tool) => tool.name === 'generate_local_voice'),
+      providers: voiceProviderReadiness(),
+    },
     toolCount: tools.length,
-    exposure: mcpToolExposureStatus(session.exposure, tools.length, fullMcpTools(session).length),
+    exposure: mcpToolExposureStatus(session.exposure, tools.length, allTools.length),
   });
 }

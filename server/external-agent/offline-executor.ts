@@ -154,6 +154,13 @@ export async function executeOfflineTool(
     ]);
     return execSilenceToolWithDeps(name, args, ctx, { loadWaveform: loadWaveformPeaksForSrc });
   }
+  if (name === 'inspect_speech_take') {
+    const [{ execSpeechQaToolWithDeps }, { loadWaveformPeaksForSrc }] = await Promise.all([
+      import('../../src/agent/tools/speech-qa-tools.js'),
+      import('../audio-analysis.js'),
+    ]);
+    return execSpeechQaToolWithDeps(name, args, ctx, { loadWaveform: loadWaveformPeaksForSrc });
+  }
   if (name === 'search_fonts') {
     const { execFontTool } = await import('../../src/agent/tools/font-tools.js');
     return execFontTool(name, args, ctx);

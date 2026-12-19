@@ -472,6 +472,50 @@ export function makeGetter(overrides: Record<string, unknown>): Get {
   return (name) => clean.has(name) ? clean.get(name)! : getKey(name);
 }
 
+export type SpeechProviderReadinessState =
+  | 'unconfigured'
+  | 'configured_untested'
+  | 'speech_verified'
+  | 'speech_failed';
+
+export interface SpeechProviderReadiness {
+  provider: string;
+  configured: boolean;
+  readiness: SpeechProviderReadinessState;
+  lastCheckedAt?: string;
+  lastError?: string;
+}
+
+const probeOutcomes = new Map<string, { ok: boolean; checkedAt: string; error?: string }>();
+
+function recordProbeOutcome(page: string, overrides: Record<string, unknown>, result: ProbeResult): void {
+  if (Object.keys(overrides).length > 0) return;
+  probeOutcomes.set(page, {
+    ok: result.ok,
+    checkedAt: new Date().toISOString(),
+    ...(result.ok ? {} : { error: result.message }),
+  });
+}
+
+export function voiceProviderReadiness(get: Get = getKey): SpeechProviderReadiness[] {
+  return Object.entries(PROBES)
+    .filter(([page]) => page.startsWith('voice/'))
+    .map(([page, probe]) => {
+      const provider = page.slice('voice/'.length);
+      const configured = probe.needs.some((group) => group.every((name) => get(name).length > 0));
+      if (!configured) return { provider, configured: false, readiness: 'unconfigured' };
+      const outcome = probeOutcomes.get(page);
+      if (!outcome) return { provider, configured: true, readiness: 'configured_untested' };
+      return {
+        provider,
+        configured: true,
+        readiness: outcome.ok ? 'speech_verified' : 'speech_failed',
+        lastCheckedAt: outcome.checkedAt,
+        ...(outcome.error ? { lastError: outcome.error } : {}),
+      };
+    });
+}
+
 /** Run a connectivity probe of the provider's page. Unconfigured/unknown pages are returned before sending a request and do not hit the network.*/
 export async function runProbe(page: string, overrides: Record<string, unknown>): Promise<ProbeResult> {
   if (page === 'agent/proxy') return runProxyProbe(overrides);
@@ -490,22 +534,32 @@ export async function runProbe(page: string, overrides: Record<string, unknown>)
     const bodyText = await response.text().catch(() => '');
     if (response.ok) {
       const vendorError = probe.postCheck?.(bodyText) ?? null;
-      if (vendorError) return { ok: false, status: response.status, latencyMs, message: vendorError };
+      if (vendorError) {
+        const failed = { ok: false, status: response.status, latencyMs, message: vendorError };
+        recordProbeOutcome(page, overrides, failed);
+        return failed;
+      }
       const models = probe.models?.(bodyText);
       const modelText = models
         ? models.length > 0 ? localized({ en: ` · Models found: ${models.length}`, zh: ` · 已读取 ${models.length} 个模型` }) : localized({ en: ' · The endpoint returned no model list', zh: ' · 接口未返回模型列表' })
         : '';
       const okText = probe.okText?.(bodyText) ?? localized({ en: 'Connected · Authentication succeeded', zh: '连接成功 · 鉴权通过' });
-      return {
+      const passed: ProbeResult = {
         ok: true,
         status: response.status,
         latencyMs,
         message: `${okText}${modelText} · ${latencyMs}ms`,
         ...(models ? { models } : {}),
       };
+      recordProbeOutcome(page, overrides, passed);
+      return passed;
     }
-    return { ...classifyStatus(response.status, bodyText), latencyMs };
+    const classified = { ...classifyStatus(response.status, bodyText), latencyMs };
+    recordProbeOutcome(page, overrides, classified);
+    return classified;
   } catch (error) {
-    return { ok: false, latencyMs: Date.now() - started, message: networkMessage(error) };
+    const failed = { ok: false, latencyMs: Date.now() - started, message: networkMessage(error) };
+    recordProbeOutcome(page, overrides, failed);
+    return failed;
   }
 }

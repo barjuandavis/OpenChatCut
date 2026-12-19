@@ -25,6 +25,7 @@ import { TIMELINE_IMPORT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/time
 import { EXPORT_VIDEO_TOOL_SCHEMA } from '../../src/agent/tools/schemas/external-export-tools.js';
 import { LOUDNESS_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/loudness-tools.js';
 import { SILENCE_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/silence-tools.js';
+import { SPEECH_QA_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/speech-qa-tools.js';
 import { FONT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/font-tools.js';
 import { GET_SAFE_ZONE_TOOL_SCHEMA } from '../../src/agent/tools/schemas/safe-zone-tools.js';
 
@@ -64,6 +65,7 @@ const OFFLINE_SCHEMA_GROUPS = [
   TIMELINE_IMPORT_TOOL_SCHEMAS,
   LOUDNESS_TOOL_SCHEMAS,
   SILENCE_TOOL_SCHEMAS,
+  SPEECH_QA_TOOL_SCHEMAS,
   FONT_TOOL_SCHEMAS,
   [GET_SAFE_ZONE_TOOL_SCHEMA],
   // Server-rendered export: headless sessions have no editor tab to run the

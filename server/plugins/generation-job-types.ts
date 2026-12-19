@@ -89,6 +89,7 @@ export interface GenerationOperationTimestamps {
   submittedAt: number;
   acceptedAt?: number;
   startedAt?: number;
+  firstFrameAt?: number;
   succeededAt?: number;
   failedAt?: number;
   updatedAt: number;

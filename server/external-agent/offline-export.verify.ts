@@ -209,6 +209,9 @@ assert.equal(failed.error, 'encode failed');
   assert.equal(running.processedFrames, 18);
   assert.equal(running.totalFrames, 180);
   assert.equal(queued.projectId, 'another');
+  assert.equal(queued.queuePosition, 1);
+  assert.equal(queued.queuedSeconds, 2);
+  assert.equal(queued.elapsedSeconds, 0);
   assert.equal(queued.estimatedRemainingSeconds, undefined);
 
   const abandoned = await executeOfflineExportVideo('export_video', { name: 'LH-BC01', timeoutSeconds: 1 }, { getDoc: () => projectDoc() } as never, deps as never) as Result;
@@ -225,6 +228,88 @@ assert.equal(failed.error, 'encode failed');
   assert.equal(listed.exports[0].name, 'LH-BC01.mp4');
   assert.equal(listed.exports[0].status, 'completed');
   assert.equal(listed.exports[0].filePath, join(uploadDirPath, 'openchatcut-derived-asset-5.mp4'));
+}
+
+// Steady-state ETA excludes startup overhead before firstFrameAt and waits
+// until measured frame rendering is underway.
+{
+  let nowMs = 31_000;
+  let processed = 50;
+  const coldStartSnapshot = () => ({
+    id: 'render-eta',
+    operationId: 'render-eta',
+    status: 'running' as const,
+    progress: 10,
+    phase: 'rendering',
+    processedFrames: processed,
+    totalFrames: 5400,
+    retryClass: 'none' as const,
+    timestamps: { createdAt: 0, submittedAt: 0, startedAt: 0, firstFrameAt: 30_000, updatedAt: nowMs },
+    createdAt: 0,
+    updatedAt: nowMs,
+    params: { kind: 'export', name: 'film.mp4', firstFrameCount: 50 },
+    retentionMs: 60_000,
+  });
+  const etaDeps = {
+    startExportJob: async () => 'render-eta',
+    getGenerationJobSnapshot: () => coldStartSnapshot(),
+    listExportJobs: () => [coldStartSnapshot()],
+    promoteExportResult: async <T extends { path: string }>(r: T) => r,
+    uploadDir: () => uploadDirPath,
+    sleep: async () => undefined,
+    now: () => nowMs,
+  };
+  const early = await executeOfflineExportVideo('export_video', { list: true }, {} as never, etaDeps as never) as Result & { exports: Result[] };
+  assert.equal(early.exports[0].elapsedSeconds, 31);
+  assert.equal(early.exports[0].estimatedRemainingSeconds, undefined, 'no bogus ETA before frames advance past firstFrameCount');
+
+  nowMs = 45_000;
+  processed = 500;
+  const steady = await executeOfflineExportVideo('export_video', { list: true }, {} as never, etaDeps as never) as Result & { exports: Result[] };
+  assert.equal(steady.exports[0].elapsedSeconds, 45);
+  // 450 frames in 15s = 30 fps -> 4900 remaining frames = 163.3s (not 45 * 4900 / 500 = 441s).
+  assert.equal(steady.exports[0].estimatedRemainingSeconds, 163.3);
+}
+
+// Rename an export label in place without starting a new render.
+{
+  let label = 'draft.mp4';
+  const renamed = await executeOfflineExportVideo('export_video', { renderId: 'render-rename', name: 'bc01-1-5-final' }, {} as never, {
+    startExportJob: async () => { throw new Error('must not start render'); },
+    getGenerationJobSnapshot: () => null,
+    renameExportJob: async (id, name) => {
+      label = name;
+      return {
+        id,
+        operationId: id,
+        status: 'succeeded',
+        progress: 100,
+        retryClass: 'none',
+        timestamps: { createdAt: 0, submittedAt: 0, updatedAt: 0 },
+        createdAt: 0,
+        updatedAt: 0,
+        params: { kind: 'export', name: label },
+        retentionMs: 60_000,
+        result: {
+          assetId: 'asset-r',
+          kind: 'video',
+          name: label,
+          path: '/media/uploads/openchatcut-export-job-asset-r.mp4',
+          durationSeconds: 10,
+          sizeBytes: 2048,
+          codec: 'h264',
+        },
+      };
+    },
+    promoteExportResult: async (r) => ({ ...r, path: '/media/uploads/openchatcut-derived-asset-r.mp4' }),
+    uploadDir: () => uploadDirPath,
+    sleep: async () => undefined,
+    now: () => 0,
+  }) as Result;
+  assert.equal(renamed.ok, true);
+  assert.equal(renamed.renamed, true);
+  assert.equal(renamed.name, 'bc01-1-5-final');
+  assert.equal(label, 'bc01-1-5-final');
 }
 
 console.log('offline-export.verify: ok');

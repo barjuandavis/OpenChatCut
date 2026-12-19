@@ -69,7 +69,7 @@ export function validateAdd(ctx: AgentContext, entry: Entry): OpResult {
 }
 
 export function validateUpdate(ctx: AgentContext, entry: Entry): OpResult {
-  if (entry.operation !== undefined) return validateSlipUpdate(ctx.getState(), entry);
+  if (entry.operation !== undefined) return validateSlipUpdate(ctx.getState(), entry, ctx.getDoc().assets);
   const item = findItem(ctx.getState().items, entry.itemId ?? entry.id ?? entry.targetItemId);
   const type = resolveUpdateType(entry, item?.kind, GENERIC_ITEM_KINDS);
   // Common LLM mistake: type:"effect" (or default effect) + volume/timing on a real clip.

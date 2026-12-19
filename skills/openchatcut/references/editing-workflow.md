@@ -45,9 +45,16 @@ argument.
   is connected.
 - Keep generation and other immediate side effects outside a proposal unless
   the exposed tool explicitly supports the draft session.
-- A new project has V1 only. Before placing audio, create the track with
-  `edit_track` `action: "create"`, `json: {"trackType":"audio"}`; `edit_item`
-  does not create tracks and rejects the whole batch without one.
+- A new project has V1 only. Pass `createTrackIfMissing: true` on `edit_item`
+  to auto-create A1 (or the next audio/video track alias) in the same atomic
+  batch, or create tracks explicitly with `edit_track` `action: "create"`,
+  `json: {"trackType":"audio"}`.
+- To swap a clip's media in place without creating a new project, use
+  `edit_item` `updates: [{ operation: "relink_media", itemId, assetId }]` (or
+  `src`). It keeps the clip's track, start, and duration and rejects shorter
+  video/audio replacements unless `allowShorter: true` is passed.
+- To reset a timeline in place without creating a new project, call
+  `clear_timeline`.
 - A tool call can succeed at the transport level and still fail: check
   `outcome`, `ok`, and `error` in every result before continuing.
 
@@ -80,7 +87,12 @@ Applied operations form one atomic undo step.
 - Call `export_video` with a short `timeoutSeconds`, then call it again with
   the returned `renderId` until `status` is `completed`. Never start a second
   render for the same timeline.
-- `name` is a label. The file is at the returned `filePath`.
+- `name` is a label. The file is at the returned `filePath`. To rename an
+  existing export label without re-rendering, call `export_video` with both
+  `renderId` and `name`.
+- Multiple exports queue automatically in the app. Polling and `list: true`
+  report `queuePosition` and `queuedSeconds` while queued, and `elapsedSeconds`
+  plus steady-state `estimatedRemainingSeconds` while running.
 - If the response or `renderId` is lost, call `export_video` with
   `list: true` to find the finished file.
 - Responses may arrive as `text/event-stream`. Lines starting with `:` are
