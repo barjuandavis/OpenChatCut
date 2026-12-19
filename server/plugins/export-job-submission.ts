@@ -31,6 +31,7 @@ export interface StartExportJobOptions {
   /** Aborts the render; the caller owns the controller so it can also wire
    * request disconnects or a session cancellation. */
   controller: AbortController;
+  projectId?: string;
   /** Called from the render task when a failure is recorded on the job. */
   onRenderFailure?: (failure: ExportFailure) => void;
   /** Best-effort materialized-media cleanup failures (never fail the job). */
@@ -59,6 +60,7 @@ export async function startExportJob(
     signal.throwIfAborted();
     const jobParams: Record<string, unknown> = {
       kind: 'export',
+      ...(options.projectId ? { projectId: options.projectId } : {}),
       format: plan.format,
       codec: plan.media.codec,
       name: plan.filename,

@@ -68,20 +68,32 @@ function renderIdOf(args: Args): string | undefined {
     : undefined;
 }
 
-function waitingResult(snapshot: GenerationJobSnapshot, waitExpired: boolean): Record<string, unknown> {
+function renderProgress(snapshot: GenerationJobSnapshot, now: number) {
+  const elapsedSeconds = Math.max(0, Math.round((now - (snapshot.timestamps.startedAt ?? snapshot.createdAt)) / 100) / 10);
+  const processedFrames = snapshot.processedFrames ?? 0;
+  const totalFrames = snapshot.totalFrames ?? (typeof snapshot.params.totalFrames === 'number' ? snapshot.params.totalFrames : undefined);
+  return {
+    progress: snapshot.progress,
+    elapsedSeconds,
+    ...(typeof snapshot.params.projectId === 'string' ? { projectId: snapshot.params.projectId } : {}),
+    ...(processedFrames > 0 && totalFrames !== undefined && totalFrames > processedFrames && elapsedSeconds > 0
+      ? { estimatedRemainingSeconds: Math.round(elapsedSeconds * (totalFrames - processedFrames) / processedFrames * 10) / 10 }
+      : {}),
+    ...(snapshot.phase ? { phase: snapshot.phase } : {}),
+    ...(snapshot.processedFrames !== undefined ? { processedFrames: snapshot.processedFrames } : {}),
+    ...(totalFrames !== undefined ? { totalFrames } : {}),
+  };
+}
+
+function waitingResult(snapshot: GenerationJobSnapshot, now: number): Record<string, unknown> {
   return {
     ok: true,
     renderId: snapshot.id,
     status: snapshot.status,
-    progress: snapshot.progress,
-    ...(snapshot.phase ? { phase: snapshot.phase } : {}),
-    ...(snapshot.processedFrames !== undefined ? { processedFrames: snapshot.processedFrames } : {}),
-    ...(snapshot.totalFrames !== undefined ? { totalFrames: snapshot.totalFrames } : {}),
-    ...(waitExpired ? {
-      waitExpired: true,
-      background: true,
-      next: 'The render continues in the background. Call export_video again with this renderId to wait for the output; do not start another render for the same timeline.',
-    } : {}),
+    ...renderProgress(snapshot, now),
+    waitExpired: true,
+    background: true,
+    next: 'The render continues in the background. Call export_video again with this renderId to wait for the output; do not start another render for the same timeline.',
   };
 }
 
@@ -131,7 +143,8 @@ async function waitForExport(
         ...(snapshot.retryable !== undefined ? { retryable: snapshot.retryable } : {}),
       };
     }
-    if (deps.now() >= deadline) return waitingResult(snapshot, true);
+    const now = deps.now();
+    if (now >= deadline) return waitingResult(snapshot, now);
     await deps.sleep(POLL_INTERVAL_MS);
   }
 }
@@ -141,6 +154,8 @@ async function waitForExport(
  * are collected here too, which gives them their durable managed path. */
 async function listExports(deps: OfflineExportDependencies): Promise<Record<string, unknown>> {
   const snapshots = deps.listExportJobs().sort((a, b) => b.createdAt - a.createdAt);
+  const now = deps.now();
+  const activeCount = snapshots.filter(({ status }) => status === 'queued' || status === 'running').length;
   const exports = await Promise.all(snapshots.map(async (snapshot) => {
     const entry = {
       renderId: snapshot.id,
@@ -149,7 +164,7 @@ async function listExports(deps: OfflineExportDependencies): Promise<Record<stri
       createdAt: new Date(snapshot.createdAt).toISOString(),
     };
     if (snapshot.status === 'failed') return { ...entry, error: snapshot.error ?? 'export failed' };
-    if (snapshot.status !== 'succeeded') return { ...entry, progress: snapshot.progress };
+    if (snapshot.status !== 'succeeded') return { ...entry, ...renderProgress(snapshot, now) };
     try {
       const { filePath, path, sizeBytes } = await completedResult(snapshot, deps);
       return { ...entry, filePath, path, sizeBytes };
@@ -157,7 +172,7 @@ async function listExports(deps: OfflineExportDependencies): Promise<Record<stri
       return { ...entry, error: error instanceof Error ? error.message : String(error) };
     }
   }));
-  return { ok: true, exports };
+  return { ok: true, busy: activeCount > 0, activeCount, exports };
 }
 
 /** Build the export request from the draft the session would review. */
@@ -216,6 +231,7 @@ export async function executeOfflineExportVideo(
       const controller = new AbortController();
       renderId = await deps.startExportJob(body, {
         controller,
+        projectId: ctx.getProjectId?.(),
         onRenderFailure: (failure) => console.error(`[export_video] ${failure.message}`),
       });
       // Collect the output even if this caller never comes back for it (lost

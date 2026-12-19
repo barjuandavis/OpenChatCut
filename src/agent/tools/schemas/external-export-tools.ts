@@ -17,6 +17,7 @@ export const EXPORT_VIDEO_TOOL_SCHEMA: AgentToolSchema = {
     'Render the current timeline of this edit session to a video file in the app media folder and return its absolute path, so you can inspect the result with your own tools.',
     'Uses the server export pipeline (no browser editor needed), so this works in a headless MCP session.',
     'Blocks until the render finishes or timeoutSeconds elapses; on timeout, call again with the returned renderId to resume polling without starting a second render.',
+    'Polling reports elapsedSeconds and, when frame progress permits, estimatedRemainingSeconds. list:true reports busy and activeCount for queued and running exports across all projects.',
     'If the response or renderId is lost, call with list:true to find recent exports (name, state, absolute path) instead of rendering again.',
     'MP4/H.264 by default. Optional frame boundaries use a half-open [startFrame, endFrameExclusive) range.',
   ].join(' '),

@@ -95,7 +95,7 @@ assert.match(String(resumed.error), /not found/);
 
 // Non-terminal job with a bounded wait returns a background hint.
 let clock = 0;
-const waiting = await executeOfflineExportVideo('export_video', { timeoutSeconds: 1 }, { getDoc: () => projectDoc() } as never, {
+const waiting = await executeOfflineExportVideo('export_video', { renderId: 'render-3', timeoutSeconds: 1 }, { getDoc: () => projectDoc() } as never, {
   startExportJob: async () => 'render-3',
   getGenerationJobSnapshot: (id) => id !== 'render-3' ? null : {
     id,
@@ -120,6 +120,8 @@ const waiting = await executeOfflineExportVideo('export_video', { timeoutSeconds
 assert.equal(waiting.status, 'running');
 assert.equal(waiting.waitExpired, true);
 assert.equal(waiting.background, true);
+assert.equal(waiting.elapsedSeconds, 2);
+assert.equal(waiting.estimatedRemainingSeconds, 3);
 
 // Failed jobs surface the job error instead of throwing.
 const failed = await executeOfflineExportVideo('export_video', {}, { getDoc: () => projectDoc() } as never, {
@@ -162,11 +164,13 @@ assert.equal(failed.error, 'encode failed');
     operationId: 'render-5',
     status,
     progress: status === 'running' ? 10 : 100,
+    processedFrames: 18,
+    totalFrames: 180,
     retryClass: 'none' as const,
     timestamps: { createdAt: 0, submittedAt: 0, updatedAt: 0 },
     createdAt: 5,
     updatedAt: 5,
-    params: { kind: 'export', name: 'LH-BC01.mp4' },
+    params: { kind: 'export', projectId: 'other', name: 'LH-BC01.mp4' },
     retentionMs: 60_000,
     ...(status === 'succeeded' ? { result: {
       assetId: 'asset-5', kind: 'video', name: 'LH-BC01.mp4',
@@ -187,12 +191,34 @@ assert.equal(failed.error, 'encode failed');
     sleep: async () => { tick += 600; if (tick >= 3_000) status = 'succeeded'; },
     now: () => tick,
   };
+  const active = await executeOfflineExportVideo('export_video', { list: true }, {} as never, {
+    ...deps,
+    now: () => 2_005,
+    listExportJobs: () => [snapshot(), {
+      ...snapshot(), id: 'queued', status: 'queued', progress: 0, processedFrames: 0,
+      params: { projectId: 'another' },
+    }],
+  } as never) as Result & { exports: Result[] };
+  assert.equal(active.busy, true);
+  assert.equal(active.activeCount, 2);
+  const [running, queued] = active.exports;
+  assert.equal(running.renderId, 'render-5');
+  assert.equal(running.projectId, 'other');
+  assert.equal(running.elapsedSeconds, 2);
+  assert.equal(running.progress, 10);
+  assert.equal(running.processedFrames, 18);
+  assert.equal(running.totalFrames, 180);
+  assert.equal(queued.projectId, 'another');
+  assert.equal(queued.estimatedRemainingSeconds, undefined);
+
   const abandoned = await executeOfflineExportVideo('export_video', { name: 'LH-BC01', timeoutSeconds: 1 }, { getDoc: () => projectDoc() } as never, deps as never) as Result;
   assert.equal(abandoned.waitExpired, true);
   for (let i = 0; i < 20 && promoted === 0; i += 1) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(promoted, 1, 'an uncollected export is still promoted when it finishes');
 
-  const listed = await executeOfflineExportVideo('export_video', { list: true }, { getDoc: () => projectDoc() } as never, deps as never) as { exports: Result[] };
+  const listed = await executeOfflineExportVideo('export_video', { list: true }, { getDoc: () => projectDoc() } as never, deps as never) as Result & { exports: Result[] };
+  assert.equal(listed.busy, false);
+  assert.equal(listed.activeCount, 0);
   assert.equal(renders, 1, 'list starts no render');
   assert.equal(listed.exports.length, 1);
   assert.equal(listed.exports[0].renderId, 'render-5');
