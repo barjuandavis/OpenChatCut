@@ -160,6 +160,8 @@ export function provisionedProblem({ expected, record, binary, probe }) {
     // real, runnable executable matching its recorded digest.
   } else if (record.version !== expected.version) {
     return `provisioned from ${record.version ?? 'an unrecorded version'}, want ${expected.version}`;
+  } else if (record.source === 'build' && record.backend === 'vulkan') {
+    if (record.archiveSha256 != null || record.asset != null) return 'Vulkan build cannot claim an archive';
   } else if (record.archiveSha256 !== expected.archiveSha256) {
     return 'provenance archive digest does not match the pinned digest';
   }
@@ -233,6 +235,7 @@ async function installedRecord(binPath, source, spec, extra = {}) {
     version: VERSION,
     platform: `${process.platform}-${process.arch}`,
     source,
+    backend: spec.asset ? 'cpu' : 'metal',
     asset: spec.asset ?? null,
     archiveSha256: spec.archiveSha256 ?? null,
     binaryBytes: binary.bytes,
@@ -287,13 +290,13 @@ export async function flattenExecutableDir(targetDir, executable) {
   return binPath;
 }
 
-async function buildFromSource(srcDir, buildDir) {
+async function buildFromSource(srcDir, buildDir, vulkan) {
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
   const run = promisify(execFile);
   const binName = `whisper-cli${process.platform === 'win32' ? '.exe' : ''}`;
   const builtCli = join(buildDir, 'build', 'bin', binName);
-  if (existsSync(builtCli)) return builtCli;
+  if (!vulkan && existsSync(builtCli)) return builtCli;
   if (!existsSync(join(srcDir, 'CMakeLists.txt'))) {
     await rm(srcDir, { recursive: true, force: true });
     await run('git', ['clone', '--depth', '1', '--branch', VERSION, 'https://github.com/ggml-org/whisper.cpp.git', srcDir]);
@@ -304,9 +307,16 @@ async function buildFromSource(srcDir, buildDir) {
   } catch {
     throw new Error('cmake is required to build whisper.cpp on this platform (brew install cmake); or set OPENCHATCUT_WHISPER_CLI to a prebuilt binary');
   }
-  await run('cmake', ['-B', join(buildDir, 'build'), '-DCMAKE_BUILD_TYPE=Release', ...metalFlag, srcDir]);
-  await run('cmake', ['--build', join(buildDir, 'build'), '--config', 'Release', '-j', '--target', 'whisper-cli', 'whisper-server']);
-  return builtCli;
+  // Dynamic backends let CPU inference start even without a Vulkan loader.
+  const flags = vulkan ? [
+    '-DGGML_VULKAN=1', '-DBUILD_SHARED_LIBS=ON', '-DGGML_BACKEND_DL=ON',
+    '-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON', '-DCMAKE_INSTALL_RPATH=$ORIGIN',
+    '-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=' + dirname(builtCli).replaceAll('\\', '/'),
+  ] : metalFlag;
+  await run('cmake', ['-B', join(buildDir, 'build'), '-DCMAKE_BUILD_TYPE=Release', ...flags, srcDir]);
+  await run('cmake', ['--build', join(buildDir, 'build'), '--config', 'Release', '-j', '--target', 'whisper-cli', 'whisper-server',
+    ...(vulkan ? ['ggml-cpu', 'ggml-vulkan'] : [])], { maxBuffer: 32 << 20 });
+  return await findExecutable(dirname(builtCli), binName) ?? builtCli;
 }
 
 async function copyExecutable(from, to) {
@@ -349,13 +359,14 @@ async function provisionFromOverride(override, binPath, targetDir, spec) {
   return await installedRecord(binPath, 'override', spec, { overridePath: override });
 }
 
-async function provisionFromSource(binPath, targetDir, spec, platformKey) {
-  const srcDir = join(BUILD_CACHE, 'whisper.cpp');
-  const cli = await buildFromSource(srcDir, BUILD_CACHE);
+async function provisionFromSource(binPath, targetDir, spec, platformKey, vulkan = false) {
+  const cache = vulkan ? join(BUILD_CACHE, VERSION, platformKey, 'vulkan') : BUILD_CACHE;
+  const cli = await buildFromSource(join(cache, 'whisper.cpp'), cache, vulkan);
+  if (vulkan) await rm(targetDir, { recursive: true, force: true });
   await mkdir(targetDir, { recursive: true });
   await shipSourceRuntime(cli, targetDir);
   console.log(`[whisper-cli] built ${platformKey} from source -> ${binPath}`);
-  return await installedRecord(binPath, 'build', spec);
+  return await installedRecord(binPath, 'build', spec, vulkan ? { backend: 'vulkan', archiveSha256: null, asset: null } : {});
 }
 
 async function provisionFromAsset(binPath, targetDir, spec, platformKey) {
@@ -390,6 +401,13 @@ async function inspectProvisioned(binPath, spec) {
     probe,
   };
   let problem = provisionedProblem(snapshot);
+  if (!problem && record.source === 'build' && record.backend === 'vulkan') {
+    const siblings = process.platform === 'win32'
+      ? ['whisper-server.exe', 'ggml-vulkan.dll', 'ggml-cpu.dll']
+      : ['whisper-server', 'libggml-vulkan.so', 'libggml-cpu.so'];
+    const missing = siblings.find((name) => !existsSync(join(dirname(binPath), name)));
+    if (missing) problem = 'missing Vulkan runtime file ' + missing;
+  }
   // Darwin source builds can still pass `--help` when the cmake build cache is
   // on this machine (absolute LC_RPATH). Run the dylib check even when the only
   // other defect is a missing provenance record: otherwise the adopt branch
@@ -409,9 +427,10 @@ async function main() {
   const binPath = join(targetDir, spec.executable);
   const override = process.env.OPENCHATCUT_WHISPER_CLI;
 
+  const vulkan = Boolean(spec.asset) && (process.argv.includes('--vulkan') || process.env.OPENCHATCUT_WHISPER_BACKEND === 'vulkan');
   if (!override) {
     const state = await inspectProvisioned(binPath, spec);
-    if (!state.problem) {
+    if (!state.problem && (!vulkan || state.record.backend === 'vulkan')) {
       console.log(`[whisper-cli] ${platformKey} verified at ${binPath}`);
       return;
     }
@@ -425,14 +444,29 @@ async function main() {
       console.log(`[whisper-cli] adopted the existing ${platformKey} binary at ${binPath} (it runs; no provenance existed)`);
       return;
     }
-    console.log(`[whisper-cli] re-provisioning ${platformKey}: ${state.problem}`);
+    console.log(`[whisper-cli] re-provisioning ${platformKey}: ${state.problem ?? 'Vulkan requested'}`);
   }
 
+  if (vulkan && !override) {
+    try {
+      if (!process.env.VULKAN_SDK) throw new Error('VULKAN_SDK is unset');
+      const record = await provisionFromSource(binPath, targetDir, spec, platformKey, true);
+      await writeProvenance(binPath, record);
+      const { problem } = await inspectProvisioned(binPath, spec);
+      if (problem) throw new Error(problem);
+      return;
+    } catch (error) {
+      console.warn('[whisper-cli] Vulkan unavailable, using pinned CPU archive:', error.message);
+      const state = await inspectProvisioned(binPath, spec);
+      if (!state.problem && state.record.source === 'asset') return;
+    }
+  }
   const record = override
     ? await provisionFromOverride(override, binPath, targetDir, spec)
     : spec.asset
       ? await provisionFromAsset(binPath, targetDir, spec, platformKey)
       : await provisionFromSource(binPath, targetDir, spec, platformKey);
+  if (override && vulkan) record.backend = 'vulkan';
   await writeProvenance(binPath, record);
 
   const { problem } = await inspectProvisioned(binPath, spec);

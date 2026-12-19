@@ -27,6 +27,8 @@ import { extractPcm } from './native-asr-pcm.ts';
 import {
   nativeGgmlFileName,
   whisperLanguage,
+  whisperBackend,
+  withWhisperCpuRetry,
   whisperServerVadArgs,
   whisperTokensToChunks,
   whisperVadArgs,
@@ -61,7 +63,8 @@ const port = process.parentPort;
 if (!port) throw new Error('native ASR process requires a parent port');
 let runtime: NativeWorkerData | null = null;
 let loaded: LoadedEngine | null = null;
-let whisperServer: { child: ChildProcess; port: number; ggmlPath: string } | null = null;
+interface WhisperServer { child: ChildProcess; port: number; ggmlPath: string; backend: DesktopAsrBackend }
+let whisperServer: WhisperServer | null = null;
 /** Set once a whisper-cli build rejects `--vad`; later runs skip it instead of failing. */
 let vadUnsupported = false;
 const lifecycle = new NativeAsrWorkerLifecycle();
@@ -122,7 +125,7 @@ function runWhisperCli(
   ggmlPath: string,
   wavPath: string,
   language: string,
-  useGpu: boolean,
+  gpuArgs: string[],
   signal?: AbortSignal,
   vad: readonly string[] = [],
 ): Promise<{ jsonPath: string; stderr: string }> {
@@ -138,8 +141,8 @@ function runWhisperCli(
       '-nt',
       '-of', wavPath,
       ...vad,
+      ...gpuArgs,
     ];
-    if (!useGpu) args.push('-ng');
     const child: ChildProcess = spawn(requireRuntime().whisperCliPath, args, {
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
@@ -160,7 +163,8 @@ function runWhisperCli(
     };
     signal?.addEventListener('abort', onAbort, { once: true });
     child.stderr?.on('data', (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_LIMIT);
+      stderr = (stderr + chunk.toString('utf8'));
+      if (stderr.length > STDERR_LIMIT) stderr = stderr.slice(0, 6000) + stderr.slice(-2000);
     });
     child.once('error', (error) => {
       if (settled) return;
@@ -192,17 +196,17 @@ async function runWhisperCliDetectingSpeech(
   ggmlPath: string,
   wavPath: string,
   language: string,
-  useGpu: boolean,
+  gpuArgs: string[],
   signal?: AbortSignal,
 ): Promise<{ jsonPath: string; stderr: string }> {
   const vad = vadArgs();
   try {
-    return await runWhisperCli(ggmlPath, wavPath, language, useGpu, signal, vad);
+    return await runWhisperCli(ggmlPath, wavPath, language, gpuArgs, signal, vad);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (vad.length === 0 || !/unknown argument/i.test(message)) throw error;
     vadUnsupported = true;
-    return await runWhisperCli(ggmlPath, wavPath, language, useGpu, signal, []);
+    return await runWhisperCli(ggmlPath, wavPath, language, gpuArgs, signal, []);
   }
 }
 
@@ -230,13 +234,17 @@ async function stopWhisperServer(): Promise<void> {
   }
 }
 
-async function ensureWhisperServer(ggmlPath: string): Promise<{ child: ChildProcess; port: number; ggmlPath: string }> {
-  if (whisperServer && !whisperServer.child.killed && whisperServer.ggmlPath === ggmlPath) {
+async function ensureWhisperServer(ggmlPath: string): Promise<WhisperServer> {
+  if (whisperServer && whisperServer.child.exitCode === null && !whisperServer.child.signalCode && !whisperServer.child.killed && whisperServer.ggmlPath === ggmlPath) {
     return whisperServer;
   }
   await stopWhisperServer();
   const bin = serverBinaryPath();
   if (!existsSync(bin)) throw new Error('whisper-server is unavailable; falling back to whisper-cli.');
+  return withWhisperCpuRetry((args) => startWhisperServer(bin, ggmlPath, args));
+}
+
+async function startWhisperServer(bin: string, ggmlPath: string, args: string[]): Promise<WhisperServer> {
   const serverPort = await freePort();
   const child = spawn(bin, [
     '-m', ggmlPath,
@@ -244,14 +252,20 @@ async function ensureWhisperServer(ggmlPath: string): Promise<{ child: ChildProc
     '--port', String(serverPort),
     '-t', '8',
     ...serverVadArgs(),
+    ...args,
   ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
-  child.stderr?.resume();
+  let stderr = '';
+  child.stderr?.on('data', (chunk: Buffer) => {
+    if (stderr.length < STDERR_LIMIT) stderr += chunk.toString('utf8');
+  });
+  let failed = false;
+  child.once('error', () => { failed = true; });
   const deadline = Date.now() + SERVER_READY_TIMEOUT_MS;
-  while (Date.now() < deadline) {
+  while (!failed && child.exitCode === null && !child.signalCode && Date.now() < deadline) {
     try {
       const response = await fetch(`http://127.0.0.1:${serverPort}/health`);
       if (response.ok) {
-        whisperServer = { child, port: serverPort, ggmlPath };
+        whisperServer = { child, port: serverPort, ggmlPath, backend: whisperBackend(stderr, args, requireRuntime().platform) };
         return whisperServer;
       }
     } catch {
@@ -268,7 +282,7 @@ async function transcribeViaServer(
   wavPath: string,
   language: string,
   signal?: AbortSignal,
-): Promise<{ text: string; chunks: DesktopAsrChunk[] }> {
+): Promise<{ text: string; chunks: DesktopAsrChunk[]; backend: DesktopAsrBackend }> {
   const srv = await ensureWhisperServer(ggmlPath);
   const form = new FormData();
   form.append('file', new Blob([await readFile(wavPath)], { type: 'audio/wav' }), 'input.wav');
@@ -291,7 +305,7 @@ async function transcribeViaServer(
     .filter(Boolean)
     .join('\n');
   const chunks = whisperWordsToChunks(json.segments?.flatMap((segment) => segment.words ?? []));
-  return { text, chunks };
+  return { text, chunks, backend: srv.backend };
 }
 
 async function transcribeWithEngine(
@@ -304,41 +318,21 @@ async function transcribeWithEngine(
   const wavPath = join(dir, 'input.wav');
   try {
     await writeWav(samples, wavPath);
-    // 1. Persistent whisper-server: model loaded once, Metal by default.
+    const language = whisperLanguage(request.language);
     try {
-      const { text, chunks } = await transcribeViaServer(
-        engine.ggmlPath, wavPath, whisperLanguage(request.language), signal,
-      );
-      return {
-        requestId: request.requestId,
-        backend: engine.backend,
-        text,
-        chunks,
-      };
-    } catch {
-      // 2. whisper-cli spawn fallback (Metal, then CPU).
-      let json: WhisperJson;
-      let backend: DesktopAsrBackend = engine.backend;
-      try {
-        const { jsonPath } = await runWhisperCliDetectingSpeech(
-          engine.ggmlPath, wavPath, whisperLanguage(request.language), true, signal,
-        );
-        json = JSON.parse(await readFile(jsonPath, 'utf8')) as WhisperJson;
-      } catch (gpuError) {
-        if (engine.backend === 'native-cpu') throw gpuError;
-        const { jsonPath } = await runWhisperCliDetectingSpeech(
-          engine.ggmlPath, wavPath, whisperLanguage(request.language), false, signal,
-        );
-        json = JSON.parse(await readFile(jsonPath, 'utf8')) as WhisperJson;
-        backend = 'native-cpu';
-      }
-      const { text, chunks } = whisperTokensToChunks(json.transcription);
-      return {
-        requestId: request.requestId,
-        backend,
-        text,
-        chunks,
-      };
+      const result = await transcribeViaServer(engine.ggmlPath, wavPath, language, signal);
+      return { requestId: request.requestId, ...result };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return await withWhisperCpuRetry(async (args) => {
+        const { jsonPath, stderr } = await runWhisperCliDetectingSpeech(engine.ggmlPath, wavPath, language, args, signal);
+        const json = JSON.parse(await readFile(jsonPath, 'utf8')) as WhisperJson;
+        return {
+          requestId: request.requestId,
+          backend: whisperBackend(stderr, args, requireRuntime().platform),
+          ...whisperTokensToChunks(json.transcription),
+        };
+      }, signal);
     }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -373,10 +367,10 @@ async function preload(request: DesktopAsrPreloadRequest): Promise<DesktopModelL
   // Warm the persistent server so the first transcription does not pay the
   // cold model-load cost; failure is non-fatal (transcribe falls back to
   // whisper-cli spawn).
-  await ensureWhisperServer(engine.ggmlPath).catch(() => undefined);
+  const server = await ensureWhisperServer(engine.ggmlPath).catch(() => undefined);
   return {
     requestId: request.requestId,
-    backend: engine.backend,
+    backend: server?.backend ?? engine.backend,
     result: { type: 'loaded' },
   };
 }

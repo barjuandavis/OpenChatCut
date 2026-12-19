@@ -34,7 +34,7 @@ function isRequestId(value: unknown): value is string {
 
 function isBackend(value: unknown): value is DesktopInferenceBackend {
   return value === 'coreml' || value === 'cuda' || value === 'directml'
-    || value === 'native-cpu' || value === 'native-metal';
+    || value === 'native-cpu' || value === 'native-metal' || value === 'native-vulkan';
 }
 
 function isHardwareCapabilities(value: unknown): boolean {

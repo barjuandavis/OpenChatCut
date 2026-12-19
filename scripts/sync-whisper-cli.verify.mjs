@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import {
   adoptable,
+  copySharedLibrariesBeside,
   archiveProblem,
   darwinSiblingLibrariesProblem,
   fetchArchive,
@@ -39,6 +40,12 @@ const tree = async (root, files) => {
 try {
   // ── the real Windows layout: whisper-bin-x64.zip nests under Release/ ──────
   {
+    const source = await tree(join(scratch, 'build'), {
+      'whisper-cli.exe': 'cli', 'ggml-vulkan.dll': 'gpu', 'ggml.dll': 'core', 'whisper.dll': 'asr',
+    });
+    const dest = await mkdtemp(join(scratch, 'dll-'));
+    await copySharedLibrariesBeside(join(source, 'whisper-cli.exe'), dest);
+    assert.deepEqual((await readdir(dest)).sort(), ['ggml-vulkan.dll', 'ggml.dll', 'whisper.dll']);
     const target = await mkdtemp(join(scratch, 'win-'));
     await tree(target, {
       'Release/whisper-cli.exe': 'exe',
@@ -225,6 +232,10 @@ assert.match(VERSION, /^v\d+\.\d+\.\d+$/);
   };
   const binary = { bytes: 830_792, executable: true, sha256: 'b'.repeat(64) };
   const good = { expected, record, binary, probe: { problem: null } };
+  const build = { ...record, source: 'build', backend: 'vulkan', archiveSha256: null, asset: null };
+  assert.equal(provisionedProblem({ ...good, record: build }), null);
+  assert.ok(provisionedProblem({ ...good, record: { ...build, version: 'old' } }));
+  assert.ok(provisionedProblem({ ...good, record: { ...build, archiveSha256: record.archiveSha256 } }));
 
   assert.equal(provisionedProblem(good), null, 'a verified binary is reused');
   assert.match(

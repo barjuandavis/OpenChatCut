@@ -1,5 +1,5 @@
 // Pure helpers shared between the native-ASR worker and its verification.
-import type { DesktopAsrChunk } from '../shared/desktop-inference.ts';
+import type { DesktopAsrBackend, DesktopAsrChunk } from '../shared/desktop-inference.ts';
 import { ASR_INFERENCE_CONTRACT } from '../shared/asr-inference-contract.ts';
 import { ASR_MODELS } from '../shared/asr-models.ts';
 
@@ -204,4 +204,19 @@ export async function writeWav(samples: Float32Array, path: string): Promise<voi
   }
   const { writeFile } = await import('node:fs/promises');
   await writeFile(path, Buffer.concat([header, pcm]));
+}
+
+export function whisperBackend(stderr: string, args: readonly string[], platform: NodeJS.Platform): DesktopAsrBackend {
+  if (args.includes('-ng') || /no GPU found|no Vulkan devices|falling back to CPU/i.test(stderr)) return 'native-cpu';
+  if (/using (?:device |GPU )?Vulkan|Vulkan\d+ (?:buffer|compute)|ggml_vulkan:\s*\d+ =/i.test(stderr)) return 'native-vulkan';
+  return platform === 'darwin' ? 'native-metal' : 'native-cpu';
+}
+
+export async function withWhisperCpuRetry<T>(run: (args: string[]) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  try {
+    return await run([]);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return run(['-ng']);
+  }
 }

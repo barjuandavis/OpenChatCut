@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {
   nativeGgmlFileName,
+  whisperBackend,
+  withWhisperCpuRetry,
   whisperServerVadArgs,
   whisperTokensToChunks,
   whisperVadArgs,
@@ -210,3 +212,23 @@ assert.equal(whisperWordsToChunks(undefined).length, 0, 'missing words yield no 
 }
 
 console.log('native-asr-worker.verify: whisper server words projection OK');
+
+const gpuLog = 'whisper_backend_init_gpu: using Vulkan0 backend';
+assert.equal(whisperBackend(gpuLog, [], 'win32'), 'native-vulkan');
+assert.equal(whisperBackend('ggml_vulkan: 0 = AMD Radeon', [], 'linux'), 'native-vulkan');
+assert.equal(whisperBackend('ggml_vulkan: no Vulkan devices found', [], 'linux'), 'native-cpu');
+assert.equal(whisperBackend(gpuLog, ['-ng'], 'win32'), 'native-cpu');
+const attempts: string[][] = [];
+const result = await withWhisperCpuRetry(async (args) => {
+  attempts.push(args);
+  if (!args.length) throw new Error('Vulkan init failed');
+  return whisperBackend(gpuLog, args, 'linux');
+});
+assert.deepEqual(attempts, [[], ['-ng']]);
+assert.equal(result, 'native-cpu');
+let failures = 0;
+await assert.rejects(withWhisperCpuRetry(async () => {
+  failures++;
+  throw new Error('failed');
+}), /failed/);
+assert.equal(failures, 2);

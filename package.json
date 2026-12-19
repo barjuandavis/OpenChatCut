@@ -22,6 +22,7 @@
     "verify:run-recovery-storage": "node --import tsx server/agent-runs/run-recovery-store.verify.ts && node --import tsx server/agent-runs/run-recovery-lifecycle.verify.ts && node --import tsx server/agent-runs/api-recovery-messages.verify.ts",
     "verify:agent-local-media": "tsx desktop/agent-local-media.verify.ts && tsx desktop/agent-path-import.verify.ts && tsx desktop/agent-path-import.e2e.verify.ts && tsx src/agent/tools/agent-path-import-tools.verify.ts",
     "sync:mediapipe": "node scripts/sync-mediapipe.mjs",
+    "sync:whisper-cli:vulkan": "node scripts/sync-whisper-cli.mjs --vulkan",
     "sync:whisper-cli": "node scripts/sync-whisper-cli.mjs",
     "generate:server-tool-catalog": "tsx server/agent-runs/generate-tool-catalog.mts",
     "verify:server-tool-catalog": "tsx server/agent-runs/generate-tool-catalog.mts --check",

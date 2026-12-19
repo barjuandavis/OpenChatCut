@@ -17,8 +17,8 @@ export const DESKTOP_INFERENCE_CHANNELS = {
   progress: 'openchatcut:inference-progress',
 } as const;
 
-export type DesktopInferenceBackend = 'coreml' | 'cuda' | 'directml' | 'native-cpu' | 'native-metal';
-export type DesktopAsrBackend = 'directml' | 'native-cpu' | 'native-metal';
+export type DesktopInferenceBackend = 'coreml' | 'cuda' | 'directml' | 'native-cpu' | 'native-metal' | 'native-vulkan';
+export type DesktopAsrBackend = 'directml' | 'native-cpu' | 'native-metal' | 'native-vulkan';
 
 export type DesktopGpuVendor = 'amd' | 'apple' | 'intel' | 'microsoft' | 'nvidia' | 'unknown';
 

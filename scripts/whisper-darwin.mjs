@@ -7,7 +7,7 @@ export const PROVENANCE_SUFFIX = '.provenance.json';
 export const LEGACY_DIGEST_SUFFIX = '.sha256';
 
 export function isWhisperSharedLibraryName(name) {
-  return /^(libwhisper|libggml)/.test(name);
+  return /^(libwhisper|libggml)/.test(name) || /\.dll$/i.test(name);
 }
 
 export async function copySharedLibrariesBeside(sourceBin, targetDir) {
