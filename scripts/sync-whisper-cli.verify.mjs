@@ -325,6 +325,9 @@ assert.match(VERSION, /^v\d+\.\d+\.\d+$/);
   );
   assert.equal(isWhisperSharedLibraryName('libwhisper.1.dylib'), true);
   assert.equal(isWhisperSharedLibraryName('libggml-metal.0.dylib'), true);
+  assert.equal(isWhisperSharedLibraryName('ggml-vulkan.dll'), true);
+  assert.equal(isWhisperSharedLibraryName('whisper.dll'), true);
+  assert.equal(isWhisperSharedLibraryName('unrelated.dll'), false);
   assert.equal(isWhisperSharedLibraryName('whisper-cli'), false);
   assert.equal(isWhisperSharedLibraryName('whisper-cli.provenance.json'), false);
 }

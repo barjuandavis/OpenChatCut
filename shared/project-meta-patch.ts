@@ -2,10 +2,14 @@ export function projectMetaPatch(args: Record<string, unknown>) {
   const patch: { name?: string; description?: string | null } = {};
   if (typeof args.json === 'string' && args.json.trim()) {
     try {
-      const parsed = JSON.parse(args.json) as Record<string, unknown>;
-      if (typeof parsed.name === 'string') patch.name = parsed.name;
-      if (parsed.description === null) patch.description = null;
-      else if (typeof parsed.description === 'string') patch.description = parsed.description;
+      const parsed: unknown = JSON.parse(args.json);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { error: 'json must be valid JSON object' };
+      }
+      const record = parsed as Record<string, unknown>;
+      if (typeof record.name === 'string') patch.name = record.name;
+      if (record.description === null) patch.description = null;
+      else if (typeof record.description === 'string') patch.description = record.description;
     } catch {
       return { error: 'json must be valid JSON object' };
     }

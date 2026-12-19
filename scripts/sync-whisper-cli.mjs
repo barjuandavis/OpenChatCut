@@ -362,9 +362,30 @@ async function provisionFromOverride(override, binPath, targetDir, spec) {
 async function provisionFromSource(binPath, targetDir, spec, platformKey, vulkan = false) {
   const cache = vulkan ? join(BUILD_CACHE, VERSION, platformKey, 'vulkan') : BUILD_CACHE;
   const cli = await buildFromSource(join(cache, 'whisper.cpp'), cache, vulkan);
-  if (vulkan) await rm(targetDir, { recursive: true, force: true });
-  await mkdir(targetDir, { recursive: true });
-  await shipSourceRuntime(cli, targetDir);
+  if (vulkan) {
+    const stagingDir = `${targetDir}.staging`;
+    const stagedBin = join(stagingDir, spec.executable);
+    await rm(stagingDir, { recursive: true, force: true });
+    await mkdir(stagingDir, { recursive: true });
+    try {
+      await shipSourceRuntime(cli, stagingDir);
+      const siblings = process.platform === 'win32'
+        ? ['whisper-server.exe', 'ggml-vulkan.dll', 'ggml-cpu.dll']
+        : ['whisper-server', 'libggml-vulkan.so', 'libggml-cpu.so'];
+      const missing = siblings.find((name) => !existsSync(join(stagingDir, name)));
+      if (missing) throw new Error(`missing Vulkan runtime file ${missing}`);
+      const probe = await probeHelp(stagedBin);
+      if (!probe.ok) throw new Error(`staged Vulkan binary failed --help: ${probe.detail}`);
+      await rm(targetDir, { recursive: true, force: true });
+      await rename(stagingDir, targetDir);
+    } catch (err) {
+      await rm(stagingDir, { recursive: true, force: true });
+      throw err;
+    }
+  } else {
+    await mkdir(targetDir, { recursive: true });
+    await shipSourceRuntime(cli, targetDir);
+  }
   console.log(`[whisper-cli] built ${platformKey} from source -> ${binPath}`);
   return await installedRecord(binPath, 'build', spec, vulkan ? { backend: 'vulkan', archiveSha256: null, asset: null } : {});
 }
