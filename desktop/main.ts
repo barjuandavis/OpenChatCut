@@ -82,6 +82,8 @@ import {
   installWindowsGpuCrashRecovery,
   installWindowsRendererRecovery,
 } from './window-recovery.ts';
+import { createLifecycleLogger, parseTrayModeConfig } from './lifecycle-log.ts';
+import { installDesktopTray, trayIconCandidates, type DesktopTrayHandle } from './tray.ts';
 
 // Electron main process entry. dev mode: esbuild hits desktop-dist/main.mjs,dist/ in the codebase root;
 // Packaging form: dist/, resonance-bundle, chrome-headless-shell use extraResources.
@@ -96,8 +98,26 @@ const PRELOAD_PATH = join(dirname(fileURLToPath(import.meta.url)), 'preload.cjs'
 const SMOKE = process.env.CC_SMOKE === '1';
 const SMOKE_RENDER = process.env.CC_SMOKE_RENDER === '1';
 const SMOKE_TIMEOUT_MS = SMOKE_RENDER ? 240_000 : 90_000;
+const TRAY_CONFIG = SMOKE
+  ? { enabled: false, startHidden: false }
+  : parseTrayModeConfig(process.argv, process.env);
 let mainWindow: BrowserWindow | null = null;
+let desktopTray: DesktopTrayHandle | null = null;
 let directoryWatchForRestart: ReturnType<typeof installDirectoryWatchIpc> | undefined;
+let quitting = false;
+let quitReason = 'app-quit';
+let lifecycleLog: ReturnType<typeof createLifecycleLogger> | null = null;
+
+function recordLifecycle(event: string, reason?: string, detail?: Record<string, unknown>): void {
+  if (!lifecycleLog) {
+    try {
+      lifecycleLog = createLifecycleLogger(app.getPath('userData'));
+    } catch {
+      return;
+    }
+  }
+  lifecycleLog.record(event, reason, detail);
+}
 
 type DesktopIpcHandler = Parameters<typeof ipcMain.handle>[1];
 
@@ -421,7 +441,7 @@ async function boot(): Promise<void> {
   const initialBounds = resolveInitialDesktopWindowBounds(screen.getPrimaryDisplay().workArea);
   const win = new BrowserWindow({
     ...initialBounds,
-    show: !SMOKE,
+    show: !SMOKE && !TRAY_CONFIG.startHidden,
     backgroundColor: '#111111',
     title: 'OpenChatCut',
     ...desktopWindowFrameOptions(),
@@ -438,9 +458,39 @@ async function boot(): Promise<void> {
   installResponsiveWindowScale(win);
   const uninstallRendererRecovery = installWindowsRendererRecovery(win);
   mainWindow = win;
+  win.on('close', (event) => {
+    if (!TRAY_CONFIG.enabled || quitting) return;
+    event.preventDefault();
+    win.hide();
+    recordLifecycle('window-hidden-to-tray', 'window-close-intercepted');
+  });
   win.once('closed', () => {
     uninstallRendererRecovery();
     mainWindow = null;
+  });
+  if (TRAY_CONFIG.enabled) {
+    desktopTray = installDesktopTray({
+      iconCandidates: trayIconCandidates(DIST_DIR, app.isPackaged ? process.resourcesPath : undefined),
+      origin,
+      onShow: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (!mainWindow.isVisible()) mainWindow.show();
+        focusExistingWindow(mainWindow);
+      },
+      onQuit: () => {
+        quitting = true;
+        quitReason = 'tray-quit';
+        recordLifecycle('quit-requested', quitReason);
+        app.quit();
+      },
+    });
+  }
+  recordLifecycle('startup', 'ready', {
+    version: app.getVersion(),
+    origin,
+    trayMode: TRAY_CONFIG.enabled,
+    startHidden: TRAY_CONFIG.startHidden,
+    packaged: app.isPackaged,
   });
   installDesktopPageGuards(win, origin);
   win.webContents.on('context-menu', (_event, params) => {
@@ -457,17 +507,70 @@ async function boot(): Promise<void> {
   }
 }
 
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => {
+  if (TRAY_CONFIG.enabled && !quitting) {
+    recordLifecycle('window-all-closed', 'kept-alive-in-tray');
+    return;
+  }
+  quitReason = 'window-all-closed';
+  recordLifecycle('window-all-closed', 'quitting');
+  app.quit();
+});
+
+app.on('before-quit', () => {
+  quitting = true;
+  recordLifecycle('before-quit', quitReason);
+});
+
+app.on('will-quit', () => {
+  desktopTray?.destroy();
+  desktopTray = null;
+  recordLifecycle('will-quit', quitReason);
+});
+
+app.on('render-process-gone', (_event, _contents, details) => {
+  recordLifecycle('render-process-gone', details.reason, { exitCode: details.exitCode });
+});
+
+app.on('child-process-gone', (_event, details) => {
+  recordLifecycle('child-process-gone', details.reason, {
+    type: details.type,
+    exitCode: details.exitCode,
+    ...(details.name ? { name: details.name } : {}),
+  });
+});
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    quitting = true;
+    quitReason = `signal-${signal}`;
+    recordLifecycle('signal', quitReason);
+    app.quit();
+  });
+}
+
+process.on('uncaughtException', (error) => {
+  recordLifecycle('uncaught-exception', error.message, { name: error.name });
+});
+
+process.on('unhandledRejection', (reason) => {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  recordLifecycle('unhandled-rejection', message);
+});
 
 onAcceptedShutdown(app, closeSqliteProjectStore, (error) => console.error('[desktop] project store shutdown failed:', error));
 const hasSingleInstanceLock = app.hasSingleInstanceLock() || requestProfileScopedSingleInstanceLock(app, runtimeProfile());
 if (!hasSingleInstanceLock) {
+  recordLifecycle('second-instance-exit', 'lock-held-by-existing-instance');
   app.quit();
 } else {
   applyWindowsGpuCrashFallback(app);
   installWindowsGpuCrashRecovery(app, () => BrowserWindow.getAllWindows());
   app.on('second-instance', () => {
-    if (mainWindow) focusExistingWindow(mainWindow);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (!mainWindow.isVisible()) mainWindow.show();
+      focusExistingWindow(mainWindow);
+    }
   });
 }
 
@@ -478,6 +581,7 @@ if (SMOKE) {
 if (hasSingleInstanceLock) {
   boot().catch((err) => {
     const detail = err instanceof Error ? err.message : String(err);
+    recordLifecycle('boot-failed', detail);
     console.error('[desktop] boot failed:', err instanceof Error ? err.stack ?? err.message : err);
     if (SMOKE) exitSmoke(1);
     else {
