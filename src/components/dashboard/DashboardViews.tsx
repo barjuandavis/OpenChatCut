@@ -17,7 +17,7 @@ import {
   nameInput, newCard, searchBox, searchClear, searchEmpty, searchIcon, searchInput,
   settingsBtn, thumb,
 } from './dashboardStyles';
-import { relativeProjectTime, type DashboardModel, type DashboardProps } from './useDashboardModel';
+import { relativeProjectTime, useProjectPoster, type DashboardModel, type DashboardProps } from './useDashboardModel';
 
 function ModelSetupCard({ onOpen }: { onOpen: () => void }) {
   const t = useT();
@@ -139,11 +139,12 @@ function ProjectActions({ project, props, model }: { project: ProjectMeta; props
 
 function ProjectCard({ project, props, model }: { project: ProjectMeta; props: DashboardProps; model: DashboardModel }) {
   const t = useT();
+  const { card: cardRef, poster } = useProjectPoster(project);
   return (
-    <div style={card}>
+    <div ref={cardRef} style={card}>
       <button onClick={() => props.onOpen(project.id)} style={thumb} title={t('Open {name}', { name: project.name })}>
-        {model.thumbs[project.id]
-          ? <img src={model.thumbs[project.id]} alt="" draggable={false} loading="lazy" decoding="async" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
+        {poster
+          ? <img src={poster} alt="" draggable={false} loading="lazy" decoding="async" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
           : <span style={{ color: theme.borderLight, display: 'inline-flex' }}><Icon name="play" size={26} /></span>}
       </button>
       <div style={{ padding: '9px 11px', display: 'flex', flexDirection: 'column', gap: 4 }}>

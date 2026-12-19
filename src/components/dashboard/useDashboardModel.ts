@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type RefObject } from 'react';
+import { observePoster } from './posterQueue';
 import { getAgentModelSnapshot, subscribeAgentModels, type AgentModelSnapshot } from '../../agent/model-selection';
 import { useT } from '../../i18n/locale';
 import { loadProject, loadProjectThumb, saveProjectThumb } from '../../persist/projectStore';
@@ -46,12 +47,10 @@ export interface DashboardModel {
   setDialog: (dialog: DashboardDialog, open: boolean) => void;
   rename: RenameModel;
   transfer: TransferModel;
-  thumbs: Readonly<Record<string, string>>;
 }
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
-const THUMB_RENDER_CONCURRENCY = 2;
 const THUMB_RENDER_VERSION = 1;
 const thumbKey = (project: ProjectMeta) => project.updatedAt + THUMB_RENDER_VERSION;
 
@@ -63,8 +62,8 @@ export function relativeProjectTime(ms: number, translate: Translate): string {
   return translate('{n} d ago', { n: Math.floor(seconds / 86400) });
 }
 
-async function renderProjectPoster(project: ProjectMeta): Promise<string | null> {
-  const doc = await loadProject(project.id);
+async function renderProjectPoster(id: string): Promise<string | null> {
+  const doc = await loadProject(id);
   const timeline = doc?.timelines.find((entry) => entry.id === doc.activeTimelineId) ?? doc?.timelines[0];
   if (!timeline?.items?.length) return null;
   const posterItem = timeline.items.filter((item) => item.kind !== 'audio')
@@ -82,49 +81,31 @@ async function renderProjectPoster(project: ProjectMeta): Promise<string | null>
   return base64 ? `data:image/jpeg;base64,${base64}` : null;
 }
 
-async function hydrateProjectPosters(
-  projects: ProjectMeta[],
-  rendering: Set<string>,
-  setThumbs: Dispatch<SetStateAction<Record<string, string>>>,
-  isAlive: () => boolean,
-): Promise<void> {
-  const active = projects.filter((project) => !project.deletedAt);
-  const cached = await Promise.all(active.map(async (project) => ({ project, thumb: await loadProjectThumb(project.id) })));
-  if (!isAlive()) return;
-  setThumbs(Object.fromEntries(cached.filter(({ project, thumb }) => thumb?.key === thumbKey(project))
-    .map(({ project, thumb }) => [project.id, thumb!.dataUrl])));
-  const queue = cached.filter(({ project, thumb }) => thumb?.key !== thumbKey(project)
-    && !rendering.has(`${project.id}@${thumbKey(project)}`));
-  let cursor = 0;
-  const worker = async () => {
-    while (isAlive()) {
-      const entry = queue[cursor++];
-      if (!entry) return;
-      const key = thumbKey(entry.project);
-      const cacheKey = `${entry.project.id}@${key}`;
-      rendering.add(cacheKey);
-      try {
-        const dataUrl = await renderProjectPoster(entry.project);
-        if (!dataUrl) continue;
-        await saveProjectThumb(entry.project.id, key, dataUrl);
-        if (isAlive()) setThumbs((previous) => ({ ...previous, [entry.project.id]: dataUrl }));
-      } catch { /* Keep old pictures or placeholders. */ } finally {
-        rendering.delete(cacheKey);
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(THUMB_RENDER_CONCURRENCY, queue.length) }, worker));
-}
-
-function useProjectPosters(projects: ProjectMeta[]): Readonly<Record<string, string>> {
-  const [thumbs, setThumbs] = useState<Record<string, string>>({});
-  const renderingRef = useRef(new Set<string>());
+export function useProjectPoster(project: ProjectMeta) {
+  const card = useRef<HTMLDivElement>(null);
+  const [poster, setPoster] = useState<string>();
+  const { id, deletedAt } = project;
+  const key = thumbKey(project);
   useEffect(() => {
+    if (!card.current || deletedAt) return;
     let alive = true;
-    void hydrateProjectPosters(projects, renderingRef.current, setThumbs, () => alive);
-    return () => { alive = false; };
-  }, [projects]);
-  return thumbs;
+    const cancel = observePoster(card.current, async () => {
+      try {
+        const cached = await loadProjectThumb(id);
+        if (!alive) return;
+        if (cached?.key === key) {
+          setPoster(cached.dataUrl);
+          return;
+        }
+        const dataUrl = await renderProjectPoster(id);
+        if (!dataUrl || !alive) return;
+        setPoster(dataUrl);
+        await saveProjectThumb(id, key, dataUrl);
+      } catch { /* Keep the previous poster or placeholder. */ }
+    });
+    return () => { alive = false; cancel(); };
+  }, [id, key, deletedAt]);
+  return { card, poster };
 }
 
 function useProjectRename(onRename: DashboardProps['onRename']): RenameModel {
@@ -181,7 +162,6 @@ export function useDashboardModel(props: DashboardProps): DashboardModel {
   const { dialogs, setDialog } = useDashboardDialogs();
   const rename = useProjectRename(props.onRename);
   const transfer = useProjectTransfer(props.onImport);
-  const thumbs = useProjectPosters(props.projects);
   return {
     modelSnapshot,
     query,
@@ -192,6 +172,5 @@ export function useDashboardModel(props: DashboardProps): DashboardModel {
     setDialog,
     rename,
     transfer,
-    thumbs,
   };
 }
