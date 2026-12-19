@@ -26,7 +26,7 @@ export const MCP_CONTROL_TOOLS: Tool[] = [
   },
   {
     name: 'create_project',
-    description: 'Create an empty OpenChatCut project with one active timeline and one video track.',
+    description: 'Create an empty OpenChatCut project with one active timeline and one video track. To rename an existing project use edit_project action=update with name.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -39,6 +39,22 @@ export const MCP_CONTROL_TOOLS: Tool[] = [
       },
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'edit_project',
+    description: 'Rename an existing project or change its description immediately without creating a duplicate. Use action=update with name or description, or json containing those fields. Defaults to the bound project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['update'] },
+        projectId: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        json: { type: 'string' },
+      },
+      required: ['action'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
     name: 'target_project',

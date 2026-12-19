@@ -1,3 +1,4 @@
+import { projectMetaPatch } from '../../../shared/project-meta-patch.js';
 export { PROJECT_TOOL_SCHEMAS, PROJECT_TOOL_NAMES } from './schemas/project-tools';
 import type { AgentContext } from '../context';
 import type { ProjectDoc, TimelineState } from '../../editor/types';
@@ -251,23 +252,8 @@ async function execEdit(args: Args, ctx: AgentContext): Promise<unknown> {
   if (!meta) return { error: `project not found: ${projectId}` };
   if (meta.deletedAt) return { error: 'project is soft-deleted; restore_project first' };
 
-  let patch: { name?: string; description?: string | null } = {};
-  if (typeof args.json === 'string' && args.json.trim()) {
-    try {
-      const parsed = JSON.parse(args.json) as Record<string, unknown>;
-      if (typeof parsed.name === 'string') patch.name = parsed.name;
-      if (parsed.description === null) patch.description = null;
-      else if (typeof parsed.description === 'string') patch.description = parsed.description;
-    } catch {
-      return { error: 'json must be valid JSON object' };
-    }
-  }
-  // also accept top-level name for convenience
-  if (typeof args.name === 'string') patch.name = args.name;
-  if (!patch.name && patch.description === undefined) {
-    return { error: 'update requires json {name?, description?} or name' };
-  }
-
+  const patch = projectMetaPatch(args);
+  if ('error' in patch) return patch;
   const next = await updateProjectMeta(meta.id, patch);
   if (!next) return { error: 'update failed' };
   // Notify live editor title if this is the open project

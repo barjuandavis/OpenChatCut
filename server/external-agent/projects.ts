@@ -1,6 +1,7 @@
+import { projectMetaPatch } from '../../shared/project-meta-patch.ts';
 import { localized } from '../ui-locale.ts';
 import { randomUUID } from 'node:crypto';
-import { getStoredEntry, setStoredEntry } from '../plugins/project-store.ts';
+import { getStoredEntry, setStoredEntry, withSerializedProjectStore } from '../plugins/project-store.ts';
 import { CURRENT_PROJECT_VERSION } from '../../shared/project-version.ts';
 
 interface ProjectMeta {
@@ -73,4 +74,20 @@ export async function createExternalProject(
   await setStoredEntry(`project:${meta.id}`, emptyProject(args));
   await setStoredEntry('projects', [meta, ...projects]);
   return meta;
+}
+
+export async function updateExternalProject(projectId: string, args: Record<string, unknown>) {
+  const patch = projectMetaPatch(args);
+  if ('error' in patch) throw new Error(patch.error);
+  return withSerializedProjectStore(async (store) => {
+    const { value } = await store.readEntry('projects');
+    const meta = projectMetas(value).find((entry) => entry.id === projectId);
+    if (!meta || meta.deletedAt) throw new Error('Project missing or deleted');
+    if (patch.name !== undefined) meta.name = patch.name;
+    if (patch.description === null) delete meta.description;
+    else if (patch.description !== undefined) meta.description = patch.description;
+    meta.updatedAt = Date.now();
+    await store.writeEntry('projects', value);
+    return { ok: true, projectId, name: meta.name, description: meta.description ?? null };
+  });
 }

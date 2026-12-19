@@ -26,7 +26,7 @@ import {
 } from './mcp-binding.ts';
 import { MCP_CONTROL_TOOL_NAMES } from './mcp-controls.ts';
 import type { OfflineEditorBinding } from './offline-runtime.ts';
-import { createExternalProject, listExternalProjects } from './projects.ts';
+import { createExternalProject, listExternalProjects, updateExternalProject } from './projects.ts';
 import { mcpServerInstructions } from './mcp-instructions.ts';
 import { registerMcpPrompts } from './mcp-prompts.ts';
 import { currentToolList, fullMcpTools, mcpStatus, mcpTools } from './mcp-tool-catalog.ts';
@@ -108,6 +108,13 @@ async function callControlTool(
       ...project,
       editorUrl: editorUrl(args, project.id, baseUrl),
     }));
+  }
+  if (name === 'edit_project') {
+    if (args.action !== 'update') throw new ExternalEditorCallError('rejected', 'Only update is supported. Speaker edits require the browser editor.');
+    if (!boundProjectId(session) && !requestedProjectId(args.projectId)) {
+      throw new ExternalEditorCallError('rejected', 'Pass projectId or target_project first.');
+    }
+    return updateExternalProject(projectForRead(session, args.projectId), args);
   }
   if (name === 'create_project') {
     if (boundProjectId(session)) {

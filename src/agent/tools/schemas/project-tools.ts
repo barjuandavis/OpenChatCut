@@ -19,7 +19,7 @@ export const PROJECT_TOOL_SCHEMAS: AgentToolSchema[] = [
   {
     name: 'create_project',
     description: [
-      'Create a new empty project (one timeline, one video track) and return projectId + editorUrl.',
+      'Create a new empty project (one timeline, one video track) and return projectId + editorUrl. To rename an existing project use edit_project action=update with name.',
       'Does not auto-open unless you call target_project with the returned id.',
     ].join(' '),
     input_schema: {
@@ -79,7 +79,7 @@ export const PROJECT_TOOL_SCHEMAS: AgentToolSchema[] = [
   {
     name: 'edit_project',
     description: [
-      'Update project-level settings or speakers. action=update: change name/description via json {"name"?, "description"?}.',
+      'Rename a project with action=update and name. Supply name or description directly or via json {"name"?, "description"?}.',
       'action=speaker-update: project-wide rename/merge a speaker — {from:"A", to:"New name"} relabels every word of that speaker across all transcribed clips in the open project.',
       'speaker-create/speaker-delete are unsupported here (no speaker roster — speakers are per-word diarization labels); use speaker-update to relabel, or manage_transcript fix per clip.',
     ].join(' '),
@@ -90,6 +90,8 @@ export const PROJECT_TOOL_SCHEMAS: AgentToolSchema[] = [
           type: 'string',
           enum: ['update', 'speaker-create', 'speaker-update', 'speaker-delete'],
         },
+        name: { type: 'string' },
+        description: { type: 'string' },
         id: { type: 'string', description: 'Speaker ID (for speaker ops) — the existing diarization label to target (alias of from / json.id).' },
         from: { type: 'string', description: 'speaker-update: existing speaker label to rename (e.g. "A").' },
         to: { type: 'string', description: 'speaker-update: new speaker name.' },

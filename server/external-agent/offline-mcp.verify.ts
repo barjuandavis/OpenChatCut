@@ -120,6 +120,23 @@ try {
   assert.equal(resultField(target, 'bindingMode'), 'offline');
   assert.equal(mcpSessionsForTest()[0].bindingMode, 'offline');
 
+  assert.ok(initialTools.has('edit_project'));
+  for (const args of [{ action: 'update', projectId: 'other', name: 'Wrong' }, { action: 'speaker-update' }]) {
+    const rejected = await client.callTool({ name: 'edit_project', arguments: args });
+    assert.equal(rejected.isError, true);
+  }
+  const rename = await client.callTool({
+    name: 'edit_project', arguments: { action: 'update', name: 'Corrected', description: 'First' },
+  });
+  assert.equal(rename.isError, undefined);
+  const projects = (await getStoredEntry('projects')).value as Record<string, unknown>[];
+  assert.equal(projects.length, 1);
+  assert.equal(projects[0].id, projectId);
+  assert.equal(projects[0].name, 'Corrected');
+  assert.equal(projects[0].description, 'First');
+  await client.callTool({ name: 'edit_project', arguments: { action: 'update', json: '{"name":"Final"}' } });
+  assert.equal(((await getStoredEntry('projects')).value as { name: string }[])[0].name, 'Final');
+
   const manual = await client.callTool({ name: 'begin_edit_session', arguments: { approvalMode: 'manual' } });
   assert.equal(manual.isError, true);
   assert.equal(resultField(manual, 'outcome'), 'rejected');
