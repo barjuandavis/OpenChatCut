@@ -21,6 +21,7 @@ const TOP_LEVEL_KEYS: Record<string, true> = {
   adds: true,
   updates: true,
   deletes: true,
+  createTrackIfMissing: true,
   ripple: true,
   validateOnly: true,
   projectId: true,
@@ -46,6 +47,9 @@ function failedBatch(
 function collectOperations(args: Args): { operations?: EditItemOperation[]; error?: string } {
   const unknown = Object.keys(args).find((key) => !TOP_LEVEL_KEYS[key]);
   if (unknown) return { error: `unknown field "${unknown}" on edit_item` };
+  if (args.createTrackIfMissing !== undefined && typeof args.createTrackIfMissing !== 'boolean') {
+    return { error: 'createTrackIfMissing must be a boolean' };
+  }
   const operations: EditItemOperation[] = [];
   for (const bucket of ['adds', 'updates', 'deletes'] as const) {
     const rawBucket = args[bucket];

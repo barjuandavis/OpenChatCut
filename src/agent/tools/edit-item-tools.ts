@@ -1,5 +1,7 @@
 export { EDIT_ITEM_TOOL_SCHEMAS, EDIT_ITEM_TOOL_NAMES } from './schemas/edit-item-tools';
 import type { AgentContext } from '../context';
+import { resolveTrackId, timelineTrackIds, trackKind } from '../../editor/types';
+import { GENERIC_ITEM_KINDS } from './edit-item-generic';
 import { makeDraft } from '../../editor/store';
 import type { DraftEngine } from '../../editor/store';
 import { executeAtomicEditBatch } from './edit-item-batch';
@@ -39,7 +41,21 @@ export async function execEditItemTool(
         },
       };
     },
-    validate: validateOperation,
+    validate: (draft, operation) => {
+      const { bucket, entry } = operation;
+      if (args.createTrackIfMissing === true && bucket === 'adds' && GENERIC_ITEM_KINDS.has(String(entry.type))) {
+        const state = draft.engine.getState();
+        const kind = entry.type === 'audio' ? 'audio' : 'video';
+        const prefix = kind === 'audio' ? 'A' : 'V';
+        const ref = entry.track ?? entry.trackId ?? prefix + '1';
+        if (!resolveTrackId(state, ref, kind)) {
+          const count = timelineTrackIds(state).filter((id) => trackKind(state, id) === kind).length;
+          if (String(ref).trim().toUpperCase() !== prefix + (count + 1)) return { error: `expected an existing ${kind} track or ${prefix}${count + 1}` };
+          draft.engine.commands.createTrack(kind);
+        }
+      }
+      return validateOperation(draft, operation);
+    },
     apply: (draft, plan) => commitPlan(draft.context, plan, ripple),
     publish: (draft) => ctx.commands.applyDoc(draft.engine.getDoc()),
   });

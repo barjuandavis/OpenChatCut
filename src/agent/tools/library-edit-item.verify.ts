@@ -8,7 +8,7 @@ import { execLibraryTool } from './library-tools';
 import { execEditItemTool } from './edit-item-tools';
 import { execEffectTool } from './effect-tools';
 import { FX_IDS, LUT_IDS } from '../../gl/fx/effects';
-import { TRANSITION_ORDER, ZOOM_SHAPE_ORDER } from '../../editor/types';
+import { resolveTrackId, TRANSITION_ORDER, ZOOM_SHAPE_ORDER } from '../../editor/types';
 import { TEMPLATES } from '../../editor/initial';
 import { SOUND_EFFECTS } from '../../audio/soundLibrary';
 import { CURRENT_PROJECT_VERSION } from '../../../shared/project-version';
@@ -58,6 +58,34 @@ function ctxOf(draft: ReturnType<typeof makeDraft>): AgentContext {
     templates: TEMPLATES.slice(0, 20),
     audio: [],
   };
+}
+
+// Track creation shares the private draft with every placement.
+{
+  const ctx = ctxOf(makeDraft({ ...base, timelines: [{
+    ...tl, items: [], tracks: { V1: { kind: 'video' } }, trackOrder: ['V1'],
+  }] }));
+  const before = structuredClone(ctx.getDoc());
+  const audio = { type: 'audio', assetId: `library:sound:${SOUND_EFFECTS[0]!.id}` };
+  const solid = { type: 'solid', track: 'V1' };
+  const adds = [solid, audio];
+  const run = async (args: Record<string, unknown>) =>
+    await execEditItemTool('edit_item', { adds, ...args }, ctx) as { ok: boolean; error: string };
+  for (const options of [{}, { createTrackIfMissing: false }]) {
+    assert.equal((await run(options)).error, 'adds[1]: no audio track exists; create one with edit_track action=create json={"trackType":"audio"}');
+    assert.deepStrictEqual(ctx.getDoc(), before);
+  }
+  assert.match((await run({ createTrackIfMissing: 'true' })).error, /must be a boolean/);
+  assert.ok((await run({ createTrackIfMissing: true, validateOnly: true })).ok);
+  assert.match((await run({ createTrackIfMissing: true, adds: [...adds, { type: 'invalid' }] })).error, /adds\[2\]/);
+  assert.deepStrictEqual(ctx.getDoc(), before);
+  assert.ok((await run({ createTrackIfMissing: true, adds: [solid, { ...audio, track: 'A1' }] })).ok);
+  const state = ctx.getState();
+  assert.equal(state.items.length, 2);
+  assert.equal(state.items.find(i => i.kind === 'solid')?.track, 'V1');
+  assert.equal(state.items.find(i => i.kind === 'audio')?.track, resolveTrackId(state, 'A1'));
+  assert.ok((await run({ createTrackIfMissing: true, adds: [{ type: 'solid', trackId: 'V2' }] })).ok);
+  assert.ok(resolveTrackId(ctx.getState(), 'V2'));
 }
 
 // ── 1. catalog sizes ───────────────────────────────────────────────────────

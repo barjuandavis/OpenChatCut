@@ -38,6 +38,10 @@ export const EDIT_ITEM_TOOL_SCHEMAS: AgentToolSchema[] = [
             'Generic clip: {type,itemId|id,ripple?} (ripple closes the gap). effect: {type:"effect",id|effectId,targetItemId?} or clear with targetItemId only. transition: {type:"transition",id}. zoom: {type:"effect",targetItemId,assetId:"builtin:zoom"}.',
           items: { type: 'object' },
         },
+        createTrackIfMissing: {
+          type: 'boolean',
+          description: 'Defaults to false. For adds, create a missing default track or the next audio/video alias (e.g. A1 or V2) in the same atomic batch. Add tracks in order without gaps.',
+        },
         ripple: {
           type: 'boolean',
           description:
