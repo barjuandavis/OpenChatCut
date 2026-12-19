@@ -303,10 +303,14 @@ export function validateGenericUpdate(
   return plan;
 }
 
-export function validateSlipUpdate(state: TimelineState, entry: Record<string, unknown>): OpResult {
+export function validateSlipUpdate(
+  state: TimelineState,
+  entry: Record<string, unknown>,
+  assets?: readonly MediaAsset[],
+): OpResult {
   if (entry.operation !== undefined && entry.operation !== 'slip') {
     if (entry.operation === 'replace_media' || entry.operation === 'relink_media') {
-      return validateMediaSourceUpdate(state, entry);
+      return validateMediaSourceUpdate(state, entry, assets);
     }
     return {
       ok: false,

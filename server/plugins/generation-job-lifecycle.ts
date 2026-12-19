@@ -47,7 +47,12 @@ function applyProgress(job: GenerationJob, next: GenerationJobProgress): void {
   if (next.totalFrames !== undefined && Number.isFinite(next.totalFrames)) job.totalFrames = Math.max(0, Math.floor(next.totalFrames));
   if (next.processedFrames !== undefined && Number.isFinite(next.processedFrames)) {
     const processed = Math.max(0, Math.floor(next.processedFrames));
-    job.processedFrames = job.totalFrames === undefined ? processed : Math.min(job.totalFrames, processed);
+    const clamped = job.totalFrames === undefined ? processed : Math.min(job.totalFrames, processed);
+    if (clamped > 0 && job.timestamps.firstFrameAt === undefined) {
+      job.timestamps.firstFrameAt = Date.now();
+      job.params.firstFrameCount = clamped;
+    }
+    job.processedFrames = clamped;
   }
   job.updatedAt = Date.now();
   job.timestamps.updatedAt = job.updatedAt;

@@ -20,6 +20,8 @@ export interface OfflineExportDependencies {
   getGenerationJobSnapshot: (renderId: string) => GenerationJobSnapshot | null | undefined;
   /** Export jobs the server still remembers, any project. */
   listExportJobs: () => GenerationJobSnapshot[];
+  /** Rename a remembered export job's label without re-rendering. */
+  renameExportJob?: (renderId: string, name: string) => Promise<GenerationJobSnapshot | null>;
   promoteExportResult: <T extends { assetId: string; path: string; sizeBytes?: number }>(
     result: T,
     directory: string,
@@ -48,6 +50,17 @@ async function serverDependencies(): Promise<OfflineExportDependencies> {
     listExportJobs: () => [...store.jobs.values()]
       .filter((job) => job.params.kind === 'export')
       .map(types.snapshotOf),
+    renameExportJob: async (renderId, name) => {
+      const job = store.jobs.get(renderId);
+      if (!job || job.params.kind !== 'export') return null;
+      job.params.name = name;
+      if (job.result) job.result.name = name;
+      if (job.results?.[0]) job.results[0].name = name;
+      job.updatedAt = Date.now();
+      job.timestamps.updatedAt = job.updatedAt;
+      await store.persistJobs();
+      return types.snapshotOf(job);
+    },
     promoteExportResult: runtime.promoteExportResult,
     uploadDir: mediaDir.uploadDir,
     sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
@@ -68,32 +81,93 @@ function renderIdOf(args: Args): string | undefined {
     : undefined;
 }
 
-function renderProgress(snapshot: GenerationJobSnapshot, now: number) {
+const ETA_MIN_RENDER_SECONDS = 5;
+
+function queuePositionOf(snapshot: GenerationJobSnapshot, allExports: readonly GenerationJobSnapshot[]): number {
+  const ahead = allExports.filter((other) => other.status === 'queued'
+    && (other.createdAt < snapshot.createdAt
+      || (other.createdAt === snapshot.createdAt && other.id <= snapshot.id)));
+  return Math.max(1, ahead.length);
+}
+
+function estimateRemainingSeconds(
+  snapshot: GenerationJobSnapshot,
+  now: number,
+  elapsedSeconds: number,
+  processedFrames: number,
+  totalFrames: number | undefined,
+): number | undefined {
+  if (processedFrames <= 0 || totalFrames === undefined || totalFrames <= processedFrames) return undefined;
+  const remainingFrames = totalFrames - processedFrames;
+  const firstFrameAt = snapshot.timestamps.firstFrameAt;
+  if (firstFrameAt !== undefined) {
+    const firstFrameCount = typeof snapshot.params.firstFrameCount === 'number' && Number.isFinite(snapshot.params.firstFrameCount)
+      ? Math.max(0, Math.floor(snapshot.params.firstFrameCount))
+      : 0;
+    const measuredFrames = processedFrames - firstFrameCount;
+    const renderSeconds = Math.max(0, (now - firstFrameAt) / 1000);
+    if (measuredFrames <= 0 || renderSeconds <= 0) return undefined;
+    if (renderSeconds < ETA_MIN_RENDER_SECONDS && processedFrames / totalFrames < 0.1) return undefined;
+    return Math.round(renderSeconds * remainingFrames / measuredFrames * 10) / 10;
+  }
+  if (elapsedSeconds <= 0) return undefined;
+  return Math.round(elapsedSeconds * remainingFrames / processedFrames * 10) / 10;
+}
+
+function renderProgress(
+  snapshot: GenerationJobSnapshot,
+  now: number,
+  allExports: readonly GenerationJobSnapshot[] = [],
+) {
+  const totalFrames = snapshot.totalFrames ?? (typeof snapshot.params.totalFrames === 'number' ? snapshot.params.totalFrames : undefined);
+  const project = typeof snapshot.params.projectId === 'string' ? { projectId: snapshot.params.projectId } : {};
+  if (snapshot.status === 'queued') {
+    const queuedSeconds = Math.max(0, Math.round((now - snapshot.createdAt) / 100) / 10);
+    return {
+      progress: snapshot.progress,
+      elapsedSeconds: 0,
+      queuedSeconds,
+      queuePosition: queuePositionOf(snapshot, allExports),
+      ...project,
+      ...(snapshot.phase ? { phase: snapshot.phase } : {}),
+      ...(totalFrames !== undefined ? { totalFrames } : {}),
+    };
+  }
   const elapsedSeconds = Math.max(0, Math.round((now - (snapshot.timestamps.startedAt ?? snapshot.createdAt)) / 100) / 10);
   const processedFrames = snapshot.processedFrames ?? 0;
-  const totalFrames = snapshot.totalFrames ?? (typeof snapshot.params.totalFrames === 'number' ? snapshot.params.totalFrames : undefined);
+  const estimatedRemainingSeconds = estimateRemainingSeconds(
+    snapshot,
+    now,
+    elapsedSeconds,
+    processedFrames,
+    totalFrames,
+  );
   return {
     progress: snapshot.progress,
     elapsedSeconds,
-    ...(typeof snapshot.params.projectId === 'string' ? { projectId: snapshot.params.projectId } : {}),
-    ...(processedFrames > 0 && totalFrames !== undefined && totalFrames > processedFrames && elapsedSeconds > 0
-      ? { estimatedRemainingSeconds: Math.round(elapsedSeconds * (totalFrames - processedFrames) / processedFrames * 10) / 10 }
-      : {}),
+    ...project,
+    ...(estimatedRemainingSeconds !== undefined ? { estimatedRemainingSeconds } : {}),
     ...(snapshot.phase ? { phase: snapshot.phase } : {}),
     ...(snapshot.processedFrames !== undefined ? { processedFrames: snapshot.processedFrames } : {}),
     ...(totalFrames !== undefined ? { totalFrames } : {}),
   };
 }
 
-function waitingResult(snapshot: GenerationJobSnapshot, now: number): Record<string, unknown> {
+function waitingResult(
+  snapshot: GenerationJobSnapshot,
+  now: number,
+  allExports: readonly GenerationJobSnapshot[],
+): Record<string, unknown> {
   return {
     ok: true,
     renderId: snapshot.id,
     status: snapshot.status,
-    ...renderProgress(snapshot, now),
+    ...renderProgress(snapshot, now, allExports),
     waitExpired: true,
     background: true,
-    next: 'The render continues in the background. Call export_video again with this renderId to wait for the output; do not start another render for the same timeline.',
+    next: snapshot.status === 'queued'
+      ? 'The export is queued behind an active render. Call export_video again with this renderId to wait for it.'
+      : 'The render continues in the background. Call export_video again with this renderId to wait for the output; do not start another render for the same timeline.',
   };
 }
 
@@ -144,7 +218,7 @@ async function waitForExport(
       };
     }
     const now = deps.now();
-    if (now >= deadline) return waitingResult(snapshot, now);
+    if (now >= deadline) return waitingResult(snapshot, now, deps.listExportJobs());
     await deps.sleep(POLL_INTERVAL_MS);
   }
 }
@@ -164,7 +238,7 @@ async function listExports(deps: OfflineExportDependencies): Promise<Record<stri
       createdAt: new Date(snapshot.createdAt).toISOString(),
     };
     if (snapshot.status === 'failed') return { ...entry, error: snapshot.error ?? 'export failed' };
-    if (snapshot.status !== 'succeeded') return { ...entry, ...renderProgress(snapshot, now) };
+    if (snapshot.status !== 'succeeded') return { ...entry, ...renderProgress(snapshot, now, snapshots) };
     try {
       const { filePath, path, sizeBytes } = await completedResult(snapshot, deps);
       return { ...entry, filePath, path, sizeBytes };
@@ -190,12 +264,13 @@ function mergedDependencies(
   injected: Partial<OfflineExportDependencies> | undefined,
 ): OfflineExportDependencies | Promise<OfflineExportDependencies> {
   if (!injected) return serverDependencies();
-  const { startExportJob, getGenerationJobSnapshot, listExportJobs, promoteExportResult, uploadDir, sleep, now } = injected;
+  const { startExportJob, getGenerationJobSnapshot, listExportJobs, renameExportJob, promoteExportResult, uploadDir, sleep, now } = injected;
   if (startExportJob && getGenerationJobSnapshot && promoteExportResult && uploadDir) {
     return {
       startExportJob,
       getGenerationJobSnapshot,
       listExportJobs: listExportJobs ?? (() => []),
+      renameExportJob,
       promoteExportResult,
       uploadDir,
       sleep: sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))),
@@ -217,6 +292,27 @@ export async function executeOfflineExportVideo(
     const deps = await mergedDependencies(injected);
     if (args.list === true) return listExports(deps);
     const requested = renderIdOf(args);
+    const requestedName = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : undefined;
+    if (requested && requestedName) {
+      if (!deps.renameExportJob) return { error: 'export rename is not available' };
+      const renamed = await deps.renameExportJob(requested, requestedName);
+      if (!renamed) return { error: `export job ${requested} not found` };
+      if (args.timeoutSeconds === undefined) {
+        if (renamed.status === 'succeeded') {
+          return { ...(await completedResult(renamed, deps)), renamed: true };
+        }
+        return {
+          ok: true,
+          renderId: renamed.id,
+          name: requestedName,
+          renamed: true,
+          status: renamed.status,
+          ...(renamed.status === 'failed'
+            ? { error: renamed.error ?? 'export failed' }
+            : renderProgress(renamed, deps.now(), deps.listExportJobs())),
+        };
+      }
+    }
     let renderId: string;
     if (requested) {
       renderId = requested;
