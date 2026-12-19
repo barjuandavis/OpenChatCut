@@ -43,6 +43,7 @@ export interface AgentPathImportResult {
   readonly errors: readonly AgentPathImportError[];
   readonly unsupportedFiles: readonly string[];
   readonly duplicateCount: number;
+  readonly duplicates?: readonly { path: string; contentHash: string }[];
 }
 
 export interface DirectoryWatchStartResult {

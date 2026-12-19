@@ -37,7 +37,7 @@ export const AGENT_PATH_IMPORT_SCHEMAS: AgentToolSchema[] = [
   },
   {
     name: 'import_assets',
-    description: 'Import selected local media paths into the media pool in one batch. Desktop access is enabled by default; a browser session requires an explicit AGENT_IMPORT_ROOTS allowlist. Reuses normal media probing and skips duplicate content. Use browse_local_media to find paths first.',
+    description: 'Import selected local media paths into the media pool in one batch. Desktop access is enabled by default; a browser session requires an explicit AGENT_IMPORT_ROOTS allowlist. Reuses normal media probing and returns existing pool IDs in duplicates for skipped content. To swap one clip in place, use edit_item updates with operation relink_media, itemId and the replacement src. Use browse_local_media to find paths first.',
     input_schema: {
       type: 'object',
       properties: {
@@ -51,7 +51,7 @@ export const AGENT_PATH_IMPORT_SCHEMAS: AgentToolSchema[] = [
     description: [
       'Import ONE local media file (video/audio/image) by its absolute disk path into the media pool.',
       'Desktop access is enabled by default; a browser session requires an explicit AGENT_IMPORT_ROOTS allowlist.',
-      'Returns the imported pool asset(s); duplicates already in the pool are skipped.',
+      'Returns the imported pool asset(s); duplicates include existing pool asset IDs.',
     ].join(' '),
     input_schema: {
       type: 'object',
@@ -205,14 +205,6 @@ async function importPathsIntoProject(
   } catch (error) {
     return toolError(error);
   }
-  if (!result.imported.length && result.errors.length) {
-    const first = result.errors[0]!;
-    return {
-      error: first.error,
-      ...(first.code ? { code: first.code } : {}),
-      errors: result.errors.slice(0, 20),
-    };
-  }
   const assets = await Promise.all(result.imported.map((file) => directoryFileToAsset(
     { ...file, importId: crypto.randomUUID() },
     state.fps,
@@ -220,10 +212,25 @@ async function importPathsIntoProject(
   if (ctx.getProjectId?.() !== projectId) {
     return { error: 'active project changed during local import; retry in the intended project' };
   }
+  const byHash = new Map([...assets, ...ctx.getDoc().assets].map((asset) => [asset.sourceContentHash, asset]));
+  const duplicates = (result.duplicates ?? []).flatMap(({ path, contentHash }) => {
+    const asset = byHash.get(contentHash);
+    return asset ? [{ id: asset.id, name: asset.name, kind: asset.kind, src: asset.src, path }] : [];
+  });
+  if (!result.imported.length && result.errors.length) {
+    const first = result.errors[0]!;
+    return {
+      error: first.error,
+      ...(duplicates.length ? { duplicates, duplicateCount: result.duplicateCount } : {}),
+      ...(first.code ? { code: first.code } : {}),
+      errors: result.errors.slice(0, 20),
+    };
+  }
   for (const asset of assets) ctx.commands.addAsset(asset);
   return {
     ok: true,
     imported: assets.map((asset) => ({ id: asset.id, name: asset.name, kind: asset.kind, src: asset.src })),
+    duplicates,
     duplicateCount: result.duplicateCount,
     skippedDuplicates: result.duplicateCount > 0
       && !assets.length && !result.errors.length && !result.unsupportedFiles.length,

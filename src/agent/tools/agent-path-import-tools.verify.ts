@@ -207,7 +207,8 @@ globalThis.fetch = async (input, init) => {
     });
   }
   if ((body as { knownHashes?: readonly string[] }).knownHashes?.length) {
-    return Response.json({ imported: [], errors: [], unsupportedFiles: [], duplicateCount: 1 });
+    return Response.json({ imported: [], errors: [], unsupportedFiles: [], duplicateCount: 1,
+      duplicates: [{ path: '/media/take.mp4', contentHash: 'b'.repeat(64) }] });
   }
   return Response.json({ imported: [importedFile], errors: [], unsupportedFiles: [], duplicateCount: 0 });
 };
@@ -224,9 +225,10 @@ try {
   assert.deepEqual(httpCalls[1]?.body, { paths: ['/media/take.mp4'], projectId: 'project-84', knownHashes: [] });
   assert.equal(addedAssets.length, before + 1, 'the server import lands in the pool');
 
+  const existing = { id: 'pool-id', name: 'original.mp4', kind: 'video', src: '/media/uploads/original.mp4' };
   const dedupeCtx = {
     ...projectCtx,
-    getDoc: () => ({ assets: [{ sourceContentHash: 'b'.repeat(64) }] }),
+    getDoc: () => ({ assets: [{ ...existing, sourceContentHash: 'b'.repeat(64) }] }),
   } as unknown as AgentContext;
   const skipped = await execAgentPathImportTool('import_asset', { path: '/media/take.mp4' }, dedupeCtx);
   assert.deepEqual(
@@ -234,6 +236,9 @@ try {
     { paths: ['/media/take.mp4'], projectId: 'project-84', knownHashes: ['b'.repeat(64)] },
     'the pool content hashes ride along for server-side dedupe',
   );
+  const batch = await execAgentPathImportTool('import_assets', { paths: ['/media/take.mp4'] }, dedupeCtx);
+  assert.deepEqual(batch.duplicates, [{ ...existing, path: '/media/take.mp4' }]);
+  assert.deepEqual(skipped.duplicates, batch.duplicates);
   assert.equal(skipped.ok, true);
   assert.equal(skipped.duplicateCount, 1, 'the server duplicate count is surfaced');
   assert.equal(skipped.skippedDuplicates, true, 'an all-duplicate batch is labelled');

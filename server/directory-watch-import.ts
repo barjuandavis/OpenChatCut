@@ -46,7 +46,7 @@ export interface PreparedDirectoryImport {
 export type DirectoryCandidateResult =
   | { readonly status: 'unchanged'; readonly fingerprint: DirectoryFileFingerprint }
   | { readonly status: 'unsupported'; readonly fingerprint: DirectoryFileFingerprint }
-  | { readonly status: 'duplicate'; readonly fingerprint: DirectoryFileFingerprint }
+  | { readonly status: 'duplicate'; readonly contentHash: string; readonly fingerprint: DirectoryFileFingerprint }
   | { readonly status: 'retry'; readonly retryImmediately: boolean }
   | { readonly status: 'imported'; readonly prepared: PreparedDirectoryImport };
 
@@ -403,7 +403,7 @@ async function completeCopiedCandidate(
   const hash = normalizedHash ?? '';
   if (hash && request.knownHashes.has(hash)) {
     await removeDirectoryImportFiles(createdPaths, dependencies);
-    return { status: 'duplicate', fingerprint: stable.fingerprint };
+    return { status: 'duplicate', contentHash: hash, fingerprint: stable.fingerprint };
   }
   const publication = await resolveDirectoryPublication(request, dependencies, kind, imported);
   const finalPath = await checked(dependencies.realpath(request.sourcePath), request.cancelled);

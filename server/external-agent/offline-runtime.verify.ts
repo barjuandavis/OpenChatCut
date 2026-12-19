@@ -160,7 +160,29 @@ const imported = await importRuntime.execute('import_timeline', {
 assert(imported && typeof imported === 'object' && 'timelineId' in imported);
 await importRuntime.execute('review_edit_session', { editSessionId: importSessionId });
 assert.equal(importStore.current.timelines.length, 2, 'offline MCP commits the imported editable timeline');
-assert.equal(importStore.current.timelines[1]!.items[0]!.sourceAssetId, 'clip-asset');
+const clip = importStore.current.timelines[1]!.items[0]!;
+assert.equal(clip.sourceAssetId, 'clip-asset');
+const relinkStore = new MemoryPersistence(importStore.current);
+const relinkRuntime = await OfflineExternalEditRuntime.create(projectId, editorUrl, {
+  persistence: relinkStore,
+  isBrowserConnected: () => false,
+});
+const relinkSession = editSessionId(await relinkRuntime.execute('begin_edit_session', { approvalMode: 'auto' }));
+const src = '/media/uploads/fixed.mp4';
+await relinkRuntime.execute('edit_item', {
+  editSessionId: relinkSession,
+  updates: [{ operation: 'relink_media', itemId: clip.id, src }],
+});
+await relinkRuntime.execute('review_edit_session', { editSessionId: relinkSession });
+const relinked = relinkStore.current.timelines[1]!.items[0]!;
+assert.equal(relinked.src, src);
+assert.equal(relinked.sourceAssetId, undefined);
+assert.equal(relinked.id, clip.id);
+assert.equal(relinked.track, clip.track);
+assert.equal(relinked.startFrame, clip.startFrame);
+assert.equal(relinked.durationInFrames, clip.durationInFrames);
+assert.equal(relinkStore.current.assets[0]!.src, '/media/uploads/clip.mp4');
+await relinkRuntime.dispose();
 
 const resumeStore = new MemoryPersistence(projectDoc());
 const interruptedRuntime = await OfflineExternalEditRuntime.create(projectId, editorUrl, {

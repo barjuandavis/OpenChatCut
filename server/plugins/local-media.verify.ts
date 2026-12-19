@@ -154,6 +154,7 @@ try {
     { paths: [sourcePath], projectId: 'project-185', knownHashes: [files[0]!.contentHash] },
   ));
   assert.equal((duplicate.imported as unknown[]).length, 0, 'duplicate content is not re-imported');
+  assert.deepEqual(duplicate.duplicates, [{ path: sourcePath, contentHash: files[0]!.contentHash }]);
   assert.equal(duplicate.duplicateCount, 1, 'repeated content is reported as a duplicate');
 
   const outside = await json(await post(

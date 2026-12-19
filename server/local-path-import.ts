@@ -138,7 +138,7 @@ export async function importAgentPaths(
   const { candidates, errors } = await planCandidates(request.paths);
   const imported: Array<Omit<DirectoryImportedFile, 'importId'>> = [];
   const unsupportedFiles: string[] = [];
-  let duplicateCount = 0;
+  const duplicates: { path: string; contentHash: string }[] = [];
   const knownHashes = new Set(request.knownHashes);
   const pinnedUploadDirectory = await canonicalCurrentUploadDirectory();
   for (const candidate of candidates) {
@@ -174,14 +174,14 @@ export async function importAgentPaths(
         });
       } else if (result.status === 'unsupported') {
         unsupportedFiles.push(candidate.name);
-      } else {
-        duplicateCount += 1;
+      } else if (result.status === 'duplicate') {
+        duplicates.push({ path: candidate.path, contentHash: result.contentHash });
       }
     } catch (error) {
       errors.push({ path: candidate.path, error: error instanceof Error ? error.message : String(error) });
     }
   }
-  return { imported, errors, unsupportedFiles, duplicateCount };
+  return { imported, errors, unsupportedFiles, duplicateCount: duplicates.length, duplicates };
 }
 
 interface AgentPathImportGrantDependencies {
