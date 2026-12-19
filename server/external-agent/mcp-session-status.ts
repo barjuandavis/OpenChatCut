@@ -1,3 +1,4 @@
+import type { SpeechProviderReadiness } from '../key-probes.ts';
 import type { ProjectEditLockStatus } from './project-edit-ownership.ts';
 
 export interface McpSessionStatusInput {
@@ -8,6 +9,11 @@ export interface McpSessionStatusInput {
   projectLock?: ProjectEditLockStatus | null;
   toolCount: number;
   exposure: Record<string, unknown>;
+  build?: { version: string; uptimeSeconds: number };
+  speechCapabilities?: {
+    localVoiceToolAvailable: boolean;
+    providers: SpeechProviderReadiness[];
+  };
 }
 
 export function mcpSessionStatus(input: McpSessionStatusInput): Record<string, unknown> {
@@ -19,6 +25,8 @@ export function mcpSessionStatus(input: McpSessionStatusInput): Record<string, u
     sessionBinding: input.binding,
     bindingMode: input.bindingMode,
     ...(input.projectLock ? { projectLock: input.projectLock } : {}),
+    ...(input.build ? { build: input.build } : {}),
+    ...(input.speechCapabilities ? { speechCapabilities: input.speechCapabilities } : {}),
     availableToolTier: serverDirect ? 'server-direct' : 'browser',
     offlineFallback: 'Target an existing stored project with no browser owner, then begin with approvalMode="auto".',
     browserRequiredFor: [

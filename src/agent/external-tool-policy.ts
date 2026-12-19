@@ -9,7 +9,7 @@ const READ_ONLY_TOOL_NAMES = new Set([
   'read_captions', 'read_project', 'read_transcript', 'find_transcript',
   'search_media', 'search_stock_media', 'search_fonts', 'analyze_music', 'inspect_music', 'music_edit_plan', 'music_image_plan',
   'read_agent_artifact', 'browse_local_media', 'read_local_text_file',
-  'get_audio_waveform', 'measure_loudness', 'detect_silence', 'get_safe_zone',
+  'get_audio_waveform', 'measure_loudness', 'detect_silence', 'inspect_speech_take', 'get_safe_zone',
 ]);
 
 const DRAFT_EDIT_TOOL_NAMES = new Set([
@@ -54,6 +54,7 @@ const SERVER_DIRECT_READ_TOOL_NAMES: Record<string, true> = {
   get_audio_waveform: true,
   measure_loudness: true,
   detect_silence: true,
+  inspect_speech_take: true,
   // Pure-data font catalog search and platform safe-zone bounds.
   search_fonts: true,
   get_safe_zone: true,
