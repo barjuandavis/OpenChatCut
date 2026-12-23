@@ -350,10 +350,10 @@ function legacyDeletePending(record: PersistedServerExportJob): boolean {
   return (record as PersistedServerExportJob & { pendingRemoteDelete?: true }).pendingRemoteDelete === true;
 }
 
-async function readRemoteRecoverySnapshot(): Promise<RemoteRecoverySnapshot> {
+async function readRemoteRecoverySnapshot(projectId: string): Promise<RemoteRecoverySnapshot> {
   if (!projectStoreRemoteAvailable()) return { active: new Map(), known: new Set(), reachable: false };
   try {
-    const response = await requestProjectStore({ operation: 'snapshot', prefix: REMOTE_PREFIX });
+    const response = await requestProjectStore({ operation: 'snapshot', prefix: REMOTE_PREFIX, projectId });
     const snapshot = response as { version: 1; entries: Record<string, unknown> };
     const active = new Map<string, PersistedServerExportJob>();
     const known = new Set<string>();
@@ -427,7 +427,7 @@ async function reconciledLocalRecords(
 }
 
 export async function listServerExportJobs(projectId: string): Promise<PersistedServerExportJob[]> {
-  const snapshot = await readRemoteRecoverySnapshot();
+  const snapshot = await readRemoteRecoverySnapshot(projectId);
   const localRecords = await readLocalRecords();
   const localByRenderId = new Map(localRecords.map((record) => [record.renderId, record]));
   const records = [

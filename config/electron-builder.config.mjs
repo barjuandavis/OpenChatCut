@@ -90,6 +90,16 @@ export default {
     ...onnxRuntimeFilters,
     // sqlite-vec (semantic vectors): ship only the target platform's vec0 extension.
     ...sqliteVecFilters,
+    // Exclude browser-only and studio-only packages already bundled into resources/dist.
+    // Keep react-dom (required by @remotion/bundler -> remotion) and @babel/standalone (used by offline template-host).
+    '!node_modules/onnxruntime-web/**',
+    '!node_modules/@remotion/google-fonts/**',
+    '!node_modules/@mediapipe/tasks-vision/**',
+    '!node_modules/pdfjs-dist/**',
+    '!node_modules/heic-to/**',
+    '!node_modules/@remotion/studio/**',
+    '!node_modules/@remotion/codemods/**',
+    '!node_modules/mediabunny/**',
   ],
   asar: true,
   // Real files next to the archive (app.asar.unpacked): executables and shared libraries

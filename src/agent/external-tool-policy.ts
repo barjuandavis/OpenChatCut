@@ -17,6 +17,7 @@ const DRAFT_EDIT_TOOL_NAMES = new Set([
   'duplicate_item', 'remove_item', 'split_item', 'add_audio', 'clear_timeline',
   'set_aspect_ratio', 'manage_timelines', 'edit_track', 'apply_script',
   'edit_item', 'manage_effects', 'edit_captions', 'update_watermark',
+  'create_motion_graphic_from_code', 'edit_asset',
   'manage_markers', 'apply_layout', 'apply_caption_avoidance', 'place_graphics_in_safe_zone', 'auto_reframe', 'track_subject',
   'manage_design_style',
   'import_timeline',
@@ -84,10 +85,12 @@ const SERVER_DIRECT_EDIT_TOOL_NAMES: Record<string, true> = {
   // for these two lives in the commit that added them.
   edit_item: true,
   manage_effects: true,
-  // Catalog-driven adds: a bundled template or a built-in audio asset placed on a
-  // track through the draft's commands. Plugin-pack templates are not part of the
-  // headless catalog, so those adds fail explicitly.
+  // Catalog-driven and code-backed graphics: bundled templates, installed
+  // plugin-pack templates (loaded by offline-catalogs.ts), inline sandboxed MG
+  // creation, and media-pool asset updates all run against the draft's commands.
   add_motion_graphic: true,
+  create_motion_graphic_from_code: true,
+  edit_asset: true,
   add_audio: true,
   // Local-path media import (desktop agent tools until now). Reviewed for
   // headless execution: the importer is the same core the desktop main process

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { open as openAsync, readdir as readdirAsync, stat as statAsync } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir, platform } from 'node:os';
 import { projectStoreReadAuthorized, projectStoreHttpAuthorized } from '../project-store-http-auth';
@@ -13,7 +14,9 @@ interface FontScanResult {
   timestamp: number;
 }
 
+const FONT_CACHE_TTL_MS = 10 * 60_000;
 let cachedResult: FontScanResult | null = null;
+let inflightScan: Promise<FontScanResult> | null = null;
 
 function decodeUtf16BE(buf: Buffer, start: number, len: number): string {
   try {
@@ -206,11 +209,172 @@ function scanDirectories(dirs: string[]): { fonts: Set<string>; mtimes: Record<s
   return { fonts, mtimes };
 }
 
+async function readFontFamiliesFromFileAsync(filePath: string): Promise<string[]> {
+  let fh: Awaited<ReturnType<typeof openAsync>> | null = null;
+  try {
+    fh = await openAsync(filePath, 'r');
+    const header = Buffer.alloc(12);
+    await fh.read(header, 0, 12, 0);
+    const magic = header.readUInt32BE(0);
+
+    let fontOffsets: number[] = [0];
+    if (magic === 0x74746366) {
+      const ttcHeader = Buffer.alloc(12);
+      await fh.read(ttcHeader, 0, 12, 0);
+      const numFonts = ttcHeader.readUInt32BE(8);
+      const offBuf = Buffer.alloc(Math.min(numFonts * 4, 1024));
+      await fh.read(offBuf, 0, offBuf.length, 12);
+      fontOffsets = [];
+      for (let i = 0; i < Math.min(numFonts, 256); i++) {
+        fontOffsets.push(offBuf.readUInt32BE(i * 4));
+      }
+    }
+
+    const families = new Set<string>();
+    const visitedNameTables = new Set<number>();
+    let remainingNameBytes = 256_000;
+
+    for (const baseOffset of new Set(fontOffsets)) {
+      if (remainingNameBytes <= 0) break;
+      const tableHead = Buffer.alloc(12);
+      await fh.read(tableHead, 0, 12, baseOffset);
+      const numTables = tableHead.readUInt16BE(4);
+      if (numTables > 128) continue;
+      const tableDirBuf = Buffer.alloc(numTables * 16);
+      await fh.read(tableDirBuf, 0, numTables * 16, baseOffset + 12);
+
+      let nameOffset = 0;
+      let nameLength = 0;
+      for (let i = 0; i < numTables; i++) {
+        const tag = tableDirBuf.toString('utf8', i * 16, i * 16 + 4);
+        if (tag === 'name') {
+          nameOffset = tableDirBuf.readUInt32BE(i * 16 + 8);
+          nameLength = tableDirBuf.readUInt32BE(i * 16 + 12);
+          break;
+        }
+      }
+      if (!nameOffset || nameLength < 6 || nameLength > 250000 || visitedNameTables.has(nameOffset)) continue;
+      visitedNameTables.add(nameOffset);
+
+      const nameBuf = Buffer.alloc(nameLength);
+      await fh.read(nameBuf, 0, nameLength, nameOffset);
+      const count = nameBuf.readUInt16BE(2);
+      const stringOffset = nameBuf.readUInt16BE(4);
+
+      let bestFamily = '';
+      let bestScore = -1;
+
+      for (let i = 0; i < count; i++) {
+        const rec = 6 + i * 12;
+        if (rec + 12 > nameBuf.length) break;
+        const pid = nameBuf.readUInt16BE(rec);
+        const eid = nameBuf.readUInt16BE(rec + 2);
+        const language = nameBuf.readUInt16BE(rec + 4);
+        const nid = nameBuf.readUInt16BE(rec + 6);
+        if (nid !== 1 && nid !== 16) continue;
+        const slen = nameBuf.readUInt16BE(rec + 8);
+        const soff = nameBuf.readUInt16BE(rec + 10);
+        const strStart = stringOffset + soff;
+        const unicode = pid === 0 || (pid === 3 && (eid === 1 || eid === 10));
+        if (!slen || slen > (unicode ? 320 : 160) || strStart + slen > nameBuf.length) continue;
+        const languageScore = pid === 3 && language === 0x0409 ? 100
+          : pid === 1 && language === 0 ? 90 : pid === 0 ? 80 : 0;
+        const score = languageScore + (nid === 16 ? 2 : 1);
+        if (score <= bestScore) continue;
+        if (slen > remainingNameBytes) { remainingNameBytes = 0; break; }
+        remainingNameBytes -= slen;
+
+        let str = '';
+        try {
+          str = unicode ? decodeUtf16BE(nameBuf, strStart, slen) : nameBuf.toString('latin1', strStart, strStart + slen);
+        } catch {
+          // ignore decoding errors
+        }
+
+        str = Array.from(str).filter((char) => char.charCodeAt(0) >= 32).join('').trim();
+        if (str.length > 1) {
+          bestFamily = str;
+          bestScore = score;
+        }
+      }
+      if (bestFamily && !bestFamily.startsWith('.')) families.add(bestFamily);
+    }
+    return Array.from(families);
+  } catch {
+    return [];
+  } finally {
+    if (fh !== null) {
+      try { await fh.close(); } catch { /* ignore */ }
+    }
+  }
+}
+
+async function scanDirectoriesAsync(dirs: string[]): Promise<{ fonts: Set<string>; mtimes: Record<string, number> }> {
+  const fonts = new Set<string>();
+  const mtimes: Record<string, number> = {};
+
+  const queue = dirs.map((dir) => ({ dir, depth: 0 }));
+  const visited = new Set<string>();
+  for (const { dir, depth } of queue) {
+    if (depth > 8 || visited.has(dir)) continue;
+    visited.add(dir);
+    if (visited.size > 10000) throw new Error('Font directory scan limit exceeded');
+    try {
+      const dirStat = await statAsync(dir);
+      mtimes[dir] = dirStat.mtimeMs;
+      const entries = await readdirAsync(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          queue.push({ dir: join(dir, entry.name), depth: depth + 1 });
+        } else if ((entry.isFile() || entry.isSymbolicLink()) && /\.(ttf|otf|ttc|dfont)$/i.test(entry.name)) {
+          const path = join(dir, entry.name);
+          if (entry.isSymbolicLink()) {
+            try { if (!(await statAsync(path)).isFile()) continue; }
+            catch { continue; }
+          }
+          const families = await readFontFamiliesFromFileAsync(path);
+          for (const fam of families) fonts.add(fam);
+        }
+      }
+    } catch {
+      // ignore unreadable or missing directory
+    }
+  }
+
+  return { fonts, mtimes };
+}
+
+export async function scanSystemFontsAsync(force = false, directories = resolveFontDirectories()): Promise<FontScanResult> {
+  const now = Date.now();
+  if (!force && cachedResult && now - cachedResult.timestamp < FONT_CACHE_TTL_MS) return cachedResult;
+  if (!force && inflightScan) return inflightScan;
+
+  const task = (async () => {
+    const { userDirs, systemDirs } = directories;
+    const [userScan, systemScan] = await Promise.all([
+      scanDirectoriesAsync(userDirs),
+      scanDirectoriesAsync(systemDirs),
+    ]);
+    const userFonts = Array.from(userScan.fonts).sort((a, b) => a.localeCompare(b));
+    const systemFonts = Array.from(systemScan.fonts)
+      .filter((f) => !userScan.fonts.has(f))
+      .sort((a, b) => a.localeCompare(b));
+    const allFonts = Array.from(new Set([...userFonts, ...systemFonts])).sort((a, b) => a.localeCompare(b));
+    cachedResult = { ok: true, userFonts, systemFonts, allFonts, timestamp: Date.now() };
+    return cachedResult;
+  })().finally(() => {
+    if (inflightScan === task) inflightScan = null;
+  });
+
+  inflightScan = task;
+  return task;
+}
+
 export function scanSystemFonts(force = false, directories = resolveFontDirectories()): FontScanResult {
   const { userDirs, systemDirs } = directories;
   const now = Date.now();
 
-  if (!force && cachedResult && now - cachedResult.timestamp < 30_000) return cachedResult;
+  if (!force && cachedResult && now - cachedResult.timestamp < FONT_CACHE_TTL_MS) return cachedResult;
 
   const userScan = scanDirectories(userDirs);
   const systemScan = scanDirectories(systemDirs);
@@ -259,7 +423,7 @@ export function systemFontsPlugin(): Plugin {
         try {
           const url = new URL(req.url ?? '/', 'http://localhost');
           const isRefresh = url.searchParams.get('refresh') === '1' || req.method === 'POST';
-          const result = scanSystemFonts(isRefresh);
+          const result = await scanSystemFontsAsync(isRefresh);
           sendJson(res, 200, result);
         } catch (error) {
           sendJson(res, 500, {

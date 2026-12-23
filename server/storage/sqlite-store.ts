@@ -43,7 +43,7 @@ function openDatabase(): DatabaseSync {
     databaseHadKvTableAtOpen = existingKvTable?.name === 'kv';
     db.exec(`
       PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = FULL;
+      PRAGMA synchronous = NORMAL;
       CREATE TABLE IF NOT EXISTS kv (
         k TEXT PRIMARY KEY,
         v TEXT NOT NULL
@@ -190,13 +190,12 @@ export async function sqliteReadAll(): Promise<Record<string, unknown>> {
 }
 
 /** Prefix-filtered snapshot without reading or parsing unrelated rows. */
-export async function sqliteReadByPrefix(prefix: string): Promise<Record<string, unknown>> {
+export async function sqliteReadByPrefix(prefix: string, projectId?: string): Promise<Record<string, unknown>> {
   const db = requireDatabase();
   const escaped = prefix.replace(/[\\%_]/g, '\\$&');
-  const rows = db.prepare("SELECT k, v FROM kv WHERE k LIKE ? ESCAPE '\\'").all(`${escaped}%`) as Array<{
-    k: string;
-    v: string;
-  }>;
+  const rows = projectId
+    ? db.prepare("SELECT k, v FROM kv WHERE k LIKE ? ESCAPE '\\' AND json_extract(v, '$.projectId') = ?").all(`${escaped}%`, projectId) as Array<{ k: string; v: string }>
+    : db.prepare("SELECT k, v FROM kv WHERE k LIKE ? ESCAPE '\\'").all(`${escaped}%`) as Array<{ k: string; v: string }>;
   const entries: Record<string, unknown> = {};
   for (const row of rows) {
     const value = decode(row.k, row.v);

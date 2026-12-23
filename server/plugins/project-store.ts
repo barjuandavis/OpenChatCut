@@ -88,11 +88,11 @@ export async function listStoredKeys(): Promise<string[]> {
   });
 }
 
-export async function readStore(prefix?: string): Promise<StoreFile> {
+export async function readStore(prefix?: string, projectId?: string): Promise<StoreFile> {
   return serializeProjectStore(async () => {
     await initializeSqliteProjectStore();
     const deletedIds = new Set(Object.keys(await readDeletedProjects()));
-    const raw = prefix ? await sqliteReadByPrefix(prefix) : await sqliteReadAll();
+    const raw = prefix ? await sqliteReadByPrefix(prefix, projectId) : await sqliteReadAll();
     const entries = withoutDeletedProjects(raw, deletedIds);
     if (!isProjectStoreEntries(entries)) throw new Error('invalid project store entries');
     return { version: 1, entries };

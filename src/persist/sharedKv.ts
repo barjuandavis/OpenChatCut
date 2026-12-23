@@ -440,6 +440,14 @@ export async function kvKeys(): Promise<string[]> {
   await ready();
   if (remoteCache) {
     try {
+      const response = await requestProjectStore({ operation: 'keys' }) as { keys?: unknown };
+      if (Array.isArray(response?.keys)) {
+        const all = new Set<string>(response.keys.filter((k): k is string => typeof k === 'string'));
+        for (const key of locallyPendingKeys) all.add(key);
+        remoteKnown.clear();
+        for (const key of all) remoteKnown.add(key);
+        return Array.from(all);
+      }
       const snapshot = await requestSnapshot();
       const pending: Record<string, unknown> = {};
       for (const key of locallyPendingKeys) pending[key] = await localGet(key);

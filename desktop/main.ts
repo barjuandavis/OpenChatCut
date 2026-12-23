@@ -358,28 +358,39 @@ function registerDesktopHandlers(trustedOrigin: string): void {
 
 
 async function boot(): Promise<void> {
+  const t0 = Date.now();
   await app.whenReady();
-  if (app.isPackaged) {
-    const missing = missingRuntimeAssets(packagedRuntimeAssetChecks({
-      resourcesPath: process.resourcesPath,
-      platform: process.platform,
-      ffmpegPath: ffmpegBin(),
-    }));
-    if (missing.length) console.error(`[desktop] ${describeMissingRuntimeAssets(missing)}`);
-    const fatal = runtimeAssetFailure(missing);
-    if (fatal) throw new Error(fatal);
-    await preparePackagedRuntime({
-      resourcesPath: process.resourcesPath,
-      userDataPath: app.getPath('userData'),
-      version: app.getVersion(),
-    });
-  }
+  const tReady = Date.now();
   const devOrigin = resolveDesktopDevOrigin({
     configuredDevUrl: process.env.CC_DESKTOP_DEV_URL,
     packaged: app.isPackaged,
     smoke: SMOKE,
   });
-  const origin = devOrigin ?? (await startEmbeddedServer(DIST_DIR)).origin;
+
+  const runtimePrepPromise = app.isPackaged
+    ? (async () => {
+      const missing = missingRuntimeAssets(packagedRuntimeAssetChecks({
+        resourcesPath: process.resourcesPath,
+        platform: process.platform,
+        ffmpegPath: ffmpegBin(),
+      }));
+      if (missing.length) console.error(`[desktop] ${describeMissingRuntimeAssets(missing)}`);
+      const fatal = runtimeAssetFailure(missing);
+      if (fatal) throw new Error(fatal);
+      await preparePackagedRuntime({
+        resourcesPath: process.resourcesPath,
+        userDataPath: app.getPath('userData'),
+        version: app.getVersion(),
+      });
+    })()
+    : Promise.resolve();
+
+  const [origin, hardware] = await Promise.all([
+    devOrigin ? Promise.resolve(devOrigin) : startEmbeddedServer(DIST_DIR).then((s) => s.origin),
+    detectDesktopHardwareProfile(app),
+    runtimePrepPromise,
+  ]);
+  const tServices = Date.now();
   registerDesktopHandlers(origin);
   installProjectStoreIpc(origin);
   installEditorAuthIpc(origin);
@@ -420,7 +431,6 @@ async function boot(): Promise<void> {
       writeRoots: (roots) => setKeys({ [AGENT_IMPORT_ROOTS_KEY]: roots }),
     });
   }));
-  const hardware = await detectDesktopHardwareProfile(app);
   const desktopInference = installDesktopInferenceIpc(
     origin,
     modelCachePath(app.getPath('home'), runtimeProfile().rootDir),
@@ -438,10 +448,11 @@ async function boot(): Promise<void> {
     console.warn('[desktop] UI scale rebase skipped:', error);
   }
 
+  const shouldShowOnReady = !SMOKE && !TRAY_CONFIG.startHidden;
   const initialBounds = resolveInitialDesktopWindowBounds(screen.getPrimaryDisplay().workArea);
   const win = new BrowserWindow({
     ...initialBounds,
-    show: !SMOKE && !TRAY_CONFIG.startHidden,
+    show: false,
     backgroundColor: '#111111',
     title: 'OpenChatCut',
     ...desktopWindowFrameOptions(),
@@ -454,6 +465,11 @@ async function boot(): Promise<void> {
       backgroundThrottling: false,
     },
   });
+  if (shouldShowOnReady) {
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed() && !win.isVisible()) win.show();
+    });
+  }
   applyDesktopWindowFrame(win);
   installResponsiveWindowScale(win);
   const uninstallRendererRecovery = installWindowsRendererRecovery(win);
@@ -491,6 +507,9 @@ async function boot(): Promise<void> {
     trayMode: TRAY_CONFIG.enabled,
     startHidden: TRAY_CONFIG.startHidden,
     packaged: app.isPackaged,
+    readyMs: tReady - t0,
+    servicesMs: tServices - tReady,
+    windowMs: Date.now() - tServices,
   });
   installDesktopPageGuards(win, origin);
   win.webContents.on('context-menu', (_event, params) => {

@@ -39,6 +39,7 @@ import {
   writeProjectDocument,
   deleteStoredEntry,
   getStoredEntry,
+  listStoredKeys,
   mergeStoredEntries,
   readStore,
   rotateAgentSession as rotateAgentSessionStore,
@@ -58,6 +59,7 @@ const HTTP_OPERATIONS = {
   },
   mergeEntries: mergeStoredEntries,
   readSnapshot: readStore,
+  listKeys: async () => ({ keys: await listStoredKeys() }),
   rotateAgentSession: async (projectId: string) => {
     const result = await rotateAgentSessionStore(projectId);
     const generation = (result.value as { generation?: unknown } | undefined)?.generation;

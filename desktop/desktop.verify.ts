@@ -120,7 +120,7 @@ async function tick(): Promise<void> { await new Promise((r) => setTimeout(r, 0)
   for (const block of prefs) {
     assert.match(block, /backgroundThrottling:\s*false/, 'every editor webPreferences keeps the bridge heartbeat running in the background');
   }
-  assert.match(main, /if \(!hasSingleInstanceLock\)\s*\{\s*app\.quit\(\);\s*\}\s*else\s*\{\s*applyWindowsGpuCrashFallback\(app\);/,
+  assert.match(main, /if \(!hasSingleInstanceLock\)\s*\{[\s\S]*?app\.quit\(\);\s*\}\s*else\s*\{\s*applyWindowsGpuCrashFallback\(app\);/,
     'GPU fallback runs only after profile selection and successful single-instance acquisition');
   assert.match(main, /webContents\.on\('did-finish-load',[\s\S]*?TRANSCRIPT_WINDOW_CHANNELS\.update, transcriptPayload/,
     'every floating-window load receives its latest transcript payload');

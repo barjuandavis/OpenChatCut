@@ -23,7 +23,7 @@ export function staticMime(name: string): string {
   return EXTRA_MIME[ext] ?? mimeFor(name);
 }
 
-async function sendFile(req: IncomingMessage, res: ServerResponse, file: string): Promise<boolean> {
+async function sendFile(req: IncomingMessage, res: ServerResponse, file: string, rel: string): Promise<boolean> {
   let size: number;
   try {
     const info = await stat(file);
@@ -37,7 +37,16 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string)
     await serveDiskFile(req, res, file);
     return true;
   }
-  res.writeHead(200, { 'Content-Type': staticMime(file), 'Content-Length': String(size) });
+  const cacheControl = rel.startsWith('assets/')
+    ? 'public, max-age=31536000, immutable'
+    : rel === 'index.html'
+      ? 'no-cache'
+      : 'public, max-age=3600';
+  res.writeHead(200, {
+    'Content-Type': staticMime(file),
+    'Content-Length': String(size),
+    'Cache-Control': cacheControl,
+  });
   if (req.method === 'HEAD') { res.end(); return true; }
   await pipeline(createReadStream(file), res);
   return true;
@@ -70,9 +79,9 @@ export function distStaticMiddleware(distDir: string): Middleware {
     const rel = rawPath === '/' ? 'index.html' : rawPath.replace(/^\/+/, '');
     const file = normalize(join(root, rel));
     if (file !== root && !file.startsWith(root + sep)) { next(); return; }  // time travel
-    if (await sendFile(req, res, file)) return;
+    if (await sendFile(req, res, file, rel)) return;
     // SPA backs up: the path without extension returns to index.html; the rest is handed over to 404
-    if (!/\.[a-z0-9]+$/i.test(rel) && await sendFile(req, res, join(root, 'index.html'))) return;
+    if (!/\.[a-z0-9]+$/i.test(rel) && await sendFile(req, res, join(root, 'index.html'), 'index.html')) return;
     next();
   };
 }

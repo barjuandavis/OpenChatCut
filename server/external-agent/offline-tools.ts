@@ -9,12 +9,14 @@ import { AGENT_PATH_IMPORT_SCHEMAS } from '../../src/agent/tools/agent-path-impo
 import { LOCAL_TEXT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/local-text-tools.js';
 import { CORE_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/core-tools.js';
 import { CAPTIONS_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/captions-tools.js';
+import { EDIT_ASSET_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/edit-asset-tools.js';
 import { EDIT_ITEM_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/edit-item-tools.js';
 import { EFFECT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/effect-tools.js';
 import { FRAMES_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/frames-tool.js';
 import { LAYOUT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/layout-tools.js';
 import { LIBRARY_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/library-tools.js';
 import { MARKERS_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/markers-tools.js';
+import { MG_CODE_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/mg-code-tools.js';
 import { READ_PROJECT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/read-project-tools.js';
 import { SCRIPT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/script-tools.js';
 import { TIMELINE_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/timeline-tools.js';
@@ -49,6 +51,8 @@ const OFFLINE_SCHEMA_GROUPS = [
   AGENT_PATH_IMPORT_SCHEMAS,
   LOCAL_TEXT_TOOL_SCHEMAS,
   CORE_TOOL_SCHEMAS,
+  MG_CODE_TOOL_SCHEMAS,
+  EDIT_ASSET_TOOL_SCHEMAS,
   EDIT_ITEM_TOOL_SCHEMAS,
   EFFECT_TOOL_SCHEMAS,
   FRAMES_TOOL_SCHEMAS,

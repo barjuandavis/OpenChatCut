@@ -140,6 +140,7 @@ export function resolveDesktopWindowScale({
  * proportions instead of clipping individual regions.
  */
 const windowScaleState = new WeakMap<BrowserWindow, DesktopWindowScaleInput>();
+const lastAppliedZoom = new WeakMap<BrowserWindow, number>();
 
 /** Re-apply the composed scale (user scale × shrink-to-fit). Called on
  *  resize and after the saved UI scale changes (settings / shortcuts). */
@@ -154,6 +155,9 @@ export function applyResponsiveWindowScale(win: BrowserWindow): void {
     contentHeight,
     userScale: currentUserUiScale(),
   });
+  const previous = lastAppliedZoom.get(win);
+  if (previous !== undefined && Math.abs(previous - resolution.zoomFactor) < 1e-4) return;
+  lastAppliedZoom.set(win, resolution.zoomFactor);
   win.webContents.setZoomFactor(resolution.zoomFactor);
 }
 
@@ -171,7 +175,21 @@ export function installResponsiveWindowScale(win: BrowserWindow): void {
     frameHeight,
   });
 
-  const syncScale = () => applyResponsiveWindowScale(win);
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+  const syncScaleImmediate = () => {
+    if (resizeTimer) {
+      clearTimeout(resizeTimer);
+      resizeTimer = undefined;
+    }
+    applyResponsiveWindowScale(win);
+  };
+  const syncScaleDebounced = () => {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeTimer = undefined;
+      applyResponsiveWindowScale(win);
+    }, 32);
+  };
 
   const { minimumWindowSize } = resolveDesktopWindowScale({
     baselineContentWidth,
@@ -182,6 +200,12 @@ export function installResponsiveWindowScale(win: BrowserWindow): void {
     frameHeight,
   });
   win.setMinimumSize(minimumWindowSize.width, minimumWindowSize.height);
-  win.on('resize', syncScale);
-  win.webContents.on('did-finish-load', syncScale);
+  win.on('resize', syncScaleDebounced);
+  win.webContents.on('did-finish-load', syncScaleImmediate);
+  win.once('closed', () => {
+    if (resizeTimer) {
+      clearTimeout(resizeTimer);
+      resizeTimer = undefined;
+    }
+  });
 }

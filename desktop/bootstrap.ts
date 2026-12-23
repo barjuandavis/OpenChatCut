@@ -17,7 +17,7 @@
 import { app, dialog } from 'electron';
 import { RUNTIME_ASSET_ADVICE } from './runtime-preflight.ts';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { resolvePackagedSiblingDataDir } from './runtime-profile.ts';
+import { requestProfileScopedSingleInstanceLock, resolvePackagedSiblingDataDir } from './runtime-profile.ts';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -122,6 +122,13 @@ async function start(): Promise<void> {
       app.setPath('sessionData', userData);
       app.setPath('temp', temp);
       process.env.TEMP = process.env.TMP = process.env.TMPDIR = temp;
+    }
+  }
+  if (process.env.CC_SMOKE !== '1' && !app.hasSingleInstanceLock()) {
+    const { resolveRuntimeProfile } = await import('../server/runtime-profile.ts');
+    if (!requestProfileScopedSingleInstanceLock(app, resolveRuntimeProfile())) {
+      app.quit();
+      return;
     }
   }
   // Relative and marked external on purpose: desktop:build:main emits

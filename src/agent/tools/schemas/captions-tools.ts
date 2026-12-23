@@ -2,7 +2,7 @@ import type { AgentToolSchema } from '../../tool-schema';
 import { CAPTION_EXIT_OPTIONS, CAPTION_MOTION_OPTIONS } from '../../../captions/captionMotion';
 
 const CAPTION_ACTIONS = [
-  'enable', 'disable', 'hide_overlay', 'show_overlay',
+  'enable', 'disable', 'hide_overlay', 'show_overlay', 'import_srt',
   'display_text', 'template', 'style', 'animation', 'layout', 'layout_policy', 'positions',
   'preset_apply', 'preset_delete', 'preset_list', 'preset_rename', 'preset_save',
   'bilingual', 'language_mode', 'source_add', 'source_list', 'source_remove',
@@ -23,6 +23,7 @@ export const CAPTIONS_TOOL_SCHEMAS: AgentToolSchema[] = [
     description:
       "Manage the captions/subtitles overlay via a single `action`. Read text first only for display_text (use read_captions); every other action is one direct call.\n" +
       "- enable / disable: toggle captions data (enable optionally takes a built-in `preset` name).\n" +
+      "- import_srt: import manual timed captions without needing transcribe_track — pass `json` `{srt:\"<SRT text>\", template?, pacing?}` or `{cues:[{text,start,end}], template?, pacing?}` (start/end in milliseconds; enables captions immediately).\n" +
       "- hide_overlay / show_overlay: global captionsHidden flag (toolbar caption visibility) — hides on-screen caption overlay and text clips without wiping caption data; show_overlay re-enables.\n" +
       "- template: no arg → list the 21 built-in presets; `templatePreset:\"netflix\"` → apply one (size/position preserved).\n" +
       "- style: custom look via `json` — {font|fontFamily,sizePx|fontSizeRatio|fontSize,color,weight|fontWeight,fontStyle,textAlign|align,underline,strike,letterSpacing,lineHeight,strokeColor,strokeWidth,highlightColor,highlightBackground,shadow|shadowStrength,background|backgroundColor,backgroundOpacity,borderRadius,boxPadding|boxPaddingX|boxPaddingY,textTransform,displayMode,wordsPerPage,pacing}. Layered over the current template; unmapped fields are reported in `ignored`. sizePx is relative to CANVAS height — on 9:16 vertical (1080×1920) social captions want sizePx ≥ 86 (≈4.5% of height); leave size unset to keep the template default. pacing: 'phrase' (default, readable pages + karaoke highlight) — only use 'word' when the user explicitly wants single-word pop.\n" +

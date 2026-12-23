@@ -13,7 +13,7 @@ import {
   vadSilenceRemovalEnabled,
 } from '../audio/vadPreference';
 
-const INITIAL_WARMUP_DELAY_MS = 4_000;
+const INITIAL_WARMUP_DELAY_MS = 15_000;
 
 function waitForInferenceIdle(): Promise<void> {
   if (typeof window === 'undefined' || typeof window.requestIdleCallback !== 'function') {

@@ -43,6 +43,21 @@ running editor and is loaded on demand with `load_skill`.
 7. Finish with `review_edit_session`. Report success only after
    `get_edit_session` returns `applied`.
 
+## Native-first authoring & binding modes
+
+- **Prefer native OpenChatCut features over pre-rendered MP4s:** author titles
+  and cards with `edit_item` (`type: "text"` / `"solid"` / `"svg"` + keyframes),
+  custom animations with `create_motion_graphic_from_code` / `add_motion_graphic`
+  + `edit_asset`, transitions/effects with `edit_item` / `manage_effects`, and
+  editable subtitles with `edit_captions` (use `action: "import_srt"` when you
+  already have timed cues or an SRT file, without needing `transcribe_track`).
+- **Offline vs browser binding:** when no editor tab is open for the project,
+  MCP binds in `offline` mode (`approvalMode: "auto"` only; supports native
+  timeline edits, `create_motion_graphic_from_code`, `edit_asset`, `edit_captions`
+  incl. `import_srt`, and `export_video`). Open the project in OpenChatCut
+  (`bindingMode: "browser"`) when you need `load_skill`, `transcribe_track`,
+  `manage_design_style`, saved caption presets, or manual approval.
+
 ## Skill version
 
 `2026-09-04.1`

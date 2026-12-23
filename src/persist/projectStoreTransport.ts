@@ -125,7 +125,14 @@ async function requestHttp(request: ProjectStoreRequest): Promise<ProjectStoreRe
   let init: RequestInit = { cache: 'no-store', headers };
   switch (request.operation) {
     case 'snapshot':
-      if (request.prefix) path = `/?prefix=${encodeURIComponent(request.prefix)}`;
+      if (request.prefix) {
+        const params = new URLSearchParams({ prefix: request.prefix });
+        if (request.projectId) params.set('projectId', request.projectId);
+        path = `/?${params.toString()}`;
+      }
+      break;
+    case 'keys':
+      path = '/keys';
       break;
     case 'entry':
       path = `/entry?key=${encodeURIComponent(request.key)}`;

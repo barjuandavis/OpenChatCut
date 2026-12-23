@@ -84,10 +84,7 @@ function getSnapshot(): number { return snapshot; }
 export function useSystemFonts() {
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   useEffect(() => {
-    const refresh = () => { void refreshSystemFonts(); };
-    refresh();
-    window.addEventListener('focus', refresh);
-    return () => { window.removeEventListener('focus', refresh); };
+    void refreshSystemFonts();
   }, []);
   return {
     userFonts, systemFonts, customFonts,

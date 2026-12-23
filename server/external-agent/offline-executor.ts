@@ -80,6 +80,14 @@ export async function executeOfflineTool(
   ctx: AgentContext,
 ): Promise<unknown> {
   if (name === 'edit_item' || name === 'manage_effects') return executeGlBackedTool(name, args, ctx);
+  if (name === 'create_motion_graphic_from_code') {
+    const { execMgCodeTool } = await import('../../src/agent/tools/mg-code-tools.js');
+    return execMgCodeTool(name, args, ctx);
+  }
+  if (name === 'edit_asset') {
+    const { execEditAssetTool } = await import('../../src/agent/tools/edit-asset-tools.js');
+    return execEditAssetTool(name, args, ctx);
+  }
   if (CATALOG_TOOL_NAMES[name] === true) return executeCatalogTool(name, args, ctx);
   if (PATH_IMPORT_TOOL_NAMES[name] === true) {
     const { executeOfflinePathImport } = await import('./offline-path-import.js');

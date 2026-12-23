@@ -63,7 +63,7 @@ const IRREVERSIBLE_EXTERNAL_TOOLS = new Set([
   'convert_motion_graphic_to_video',
   'transcribe_track',
   'submit_image', 'submit_video', 'submit_music', 'submit_sound', 'submit_voice',
-  'submit_motion_graphic', 'create_motion_graphic', 'create_motion_graphic_from_code',
+  'submit_motion_graphic', 'create_motion_graphic',
   'submit_shader', 'rerun_generation',
   'submit_image_generation', 'submit_video_generation', 'submit_music_generation',
   'submit_sound_generation', 'submit_voice_generation',

@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -235,12 +235,18 @@ export function extractSessionModels(
 function killChildTree(child: ChildProcess): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32' && child.pid !== undefined) {
-    const { error, status } = spawnSync(
-      'taskkill',
-      ['/pid', String(child.pid), '/T', '/F'],
-      { windowsHide: true, stdio: 'ignore' },
-    );
-    if (!error && status === 0) return;
+    try {
+      const killer = spawn(
+        'taskkill',
+        ['/pid', String(child.pid), '/T', '/F'],
+        { windowsHide: true, stdio: 'ignore', detached: true },
+      );
+      killer.on('error', () => {
+        try { child.kill(); } catch { /* already exited */ }
+      });
+      killer.unref();
+      return;
+    } catch { /* fall back to child.kill() */ }
   }
   try { child.kill(); } catch { /* already exited */ }
 }

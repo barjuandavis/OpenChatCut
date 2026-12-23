@@ -6,7 +6,8 @@ import { sourceList, sourceSet, sourceAdd, sourceRemove, languageMode, bilingual
 import { execLayoutPolicy, execPositions, execSourceUpdate } from './captions-lanes';
 import { listCaptionPresets, saveCaptionPreset, deleteCaptionPreset, resolveCaptionPreset, type CaptionPreset } from '../../captions/presetStore';
 import { captionsOnTrack, defaultTrackId, resolveTrackId, timelineTrackIds, trackAlias, type TimelineState } from '../../editor/types';
-import { hasOperationalTranscript } from '../../transcript/types';
+import { hasOperationalTranscript, type TranscriptWord } from '../../transcript/types';
+import { parseSrt } from '../../captions/srt';
 import { applyDisplayTextEntries } from './captions-word-overrides';
 import { isCaptionExitPreset, isCaptionMotionPreset } from '../../captions/captionMotion';
 
@@ -122,6 +123,54 @@ export async function editCaptions(args: Args, ctx: AgentContext): Promise<Resul
     if (!c) return { error: 'captions are off; action=enable first' };
     ctx.commands.updateCaptions({ template: pick }); // size/position preserved (styleOverride/layout untouched)
     return { ok: true, template: pick };
+  }
+
+  // ── import_srt: manual timed captions from SRT text or [{text,start,end}] cues ──
+  if (action === 'import_srt') {
+    let words: TranscriptWord[];
+    const srtText = typeof json.srt === 'string' ? json.srt : (typeof args.srt === 'string' ? args.srt : '');
+    if (srtText.trim()) {
+      try {
+        words = parseSrt(srtText);
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : 'failed to parse SRT' };
+      }
+    } else if (Array.isArray(json.cues) && json.cues.length > 0) {
+      words = [];
+      for (const raw of json.cues) {
+        if (!raw || typeof raw !== 'object') continue;
+        const entry = raw as Record<string, unknown>;
+        const text = str(entry.text);
+        const start = num(entry.start);
+        const end = num(entry.end);
+        if (text && start !== undefined && end !== undefined && end > start) {
+          words.push({ text, start, end });
+        }
+      }
+      if (!words.length) return { error: 'import_srt cues must contain {text, start, end} entries with end > start (ms)' };
+      words.sort((a, b) => a.start - b.start || a.end - b.end);
+    } else {
+      return { error: 'import_srt requires json.srt (SRT string) or json.cues ([{text, start, end}])' };
+    }
+    const presetArg = str(args.templatePreset) || str(args.preset) || str(json.template);
+    const template: CaptionTemplate = presetArg && presetArg !== 'auto' && isTemplate(presetArg)
+      ? presetArg
+      : (c?.template ?? 'plain');
+    const pacing: CaptionPacing = json.pacing === 'word' || json.pacing === 'phrase'
+      ? json.pacing
+      : (c?.pacing ?? 'phrase');
+    const next: CaptionsData = {
+      ...(c ?? {}),
+      enabled: true,
+      template,
+      pacing,
+      words,
+      sourceItemId: undefined,
+      sources: undefined,
+      sourceMode: undefined,
+    };
+    if (c) ctx.commands.updateCaptions(next); else ctx.commands.setCaptions(next);
+    return { ok: true, action, cueCount: words.length, template, pacing };
   }
 
   // ── lifecycle ──

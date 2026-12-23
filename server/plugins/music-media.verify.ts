@@ -4,13 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const originalCwd = process.cwd();
+const originalDataDir = process.env.OPENCHATCUT_DATA_DIR;
 const root = await mkdtemp(join(tmpdir(), 'openchatcut-music-media-'));
 
 try {
   process.chdir(root);
-  // Load after chdir so the module-level default media directory is isolated to this test process.
-  const { saveAudioResponse } = await import('./music-media.ts');
-  const uploads = join(root, 'public', 'media', 'uploads');
+  process.env.OPENCHATCUT_DATA_DIR = root;
+  // Load after setting OPENCHATCUT_DATA_DIR so the module-level media directory is isolated to this test process.
+  const [{ saveAudioResponse }, { uploadDir }] = await Promise.all([
+    import('./music-media.ts'),
+    import('../media-dir.ts'),
+  ]);
+  const uploads = uploadDir();
 
   await assert.rejects(
     saveAudioResponse(new Response(Uint8Array.of(1, 2, 3, 4)), 'flac'),
@@ -26,6 +31,8 @@ try {
   assert.deepEqual(await readFile(join(uploads, files[0]!)), Buffer.from([1, 2, 3, 4]));
 } finally {
   process.chdir(originalCwd);
+  if (originalDataDir === undefined) delete process.env.OPENCHATCUT_DATA_DIR;
+  else process.env.OPENCHATCUT_DATA_DIR = originalDataDir;
   await rm(root, { recursive: true, force: true });
 }
 

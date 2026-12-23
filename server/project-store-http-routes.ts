@@ -24,7 +24,8 @@ export interface ProjectStoreHttpOperations {
   getEntry(key: string): Promise<ProjectStoreResponse>;
   mergeEntries(entries: Record<string, unknown>): Promise<{ entries: Record<string, unknown> }>;
   purgeProject(projectId: string): Promise<void>;
-  readSnapshot(prefix?: string): Promise<ProjectStoreResponse>;
+  readSnapshot(prefix?: string, projectId?: string): Promise<ProjectStoreResponse>;
+  listKeys?(): Promise<{ keys: string[] }>;
   setEntry(key: string, value: unknown): Promise<void>;
   rotateAgentSession(projectId: string): Promise<ProjectStoreMutationResponse>;
   updateAgentRunLease(
@@ -81,14 +82,23 @@ async function handleGet(
   operations: ProjectStoreHttpOperations,
 ): Promise<boolean> {
   if (req.method !== 'GET') return false;
-  if (req.url === '/' || req.url === '' || req.url?.startsWith('/?prefix=')) {
-    const prefix = req.url?.startsWith('/?prefix=')
-      ? new URL(req.url, 'http://localhost').searchParams.get('prefix') ?? undefined
+  if (req.url === '/' || req.url === '' || req.url?.startsWith('/?')) {
+    const params = req.url?.startsWith('/?')
+      ? new URL(req.url, 'http://localhost').searchParams
       : undefined;
+    const prefix = params?.get('prefix') ?? undefined;
+    const projectId = params?.get('projectId') ?? undefined;
     if (prefix !== undefined && !/^[a-zA-Z0-9:_-]{1,80}$/.test(prefix)) {
       throw new Error('invalid snapshot prefix');
     }
-    sendProjectStoreJson(res, 200, await operations.readSnapshot(prefix));
+    if (projectId !== undefined && !/^[a-zA-Z0-9_-]{1,160}$/.test(projectId)) {
+      throw new Error('invalid snapshot projectId');
+    }
+    sendProjectStoreJson(res, 200, await operations.readSnapshot(prefix, projectId));
+    return true;
+  }
+  if (req.url === '/keys' && operations.listKeys) {
+    sendProjectStoreJson(res, 200, await operations.listKeys());
     return true;
   }
   if (!req.url?.startsWith('/entry?')) return false;
