@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import type { TimelineItem } from '../../editor/types';
 import { filmstripBackground, peaksPath, useClipPreview } from '../../media/clipPreview';
 import type { TimelineFrameWindow } from './timelineUtil';
@@ -59,8 +60,7 @@ function WaveLayer({ geometry, height, path, strip, video }: {
   );
 }
 
-export function ClipMediaLayers({ item, px, fps, height, clipStartFrame, durationInFrames,
-  srcInFrame, playbackRate, visibleWindow }: {
+interface ClipMediaLayersProps {
   item: TimelineItem;
   px: number;
   /** The height of the fragment content area (px), the amplitude of the sound wave path is calculated based on it */
@@ -71,25 +71,36 @@ export function ClipMediaLayers({ item, px, fps, height, clipStartFrame, duratio
   srcInFrame: number;
   playbackRate: number;
   visibleWindow: TimelineFrameWindow;
-}) {
+}
+
+export const ClipMediaLayers = memo(function ClipMediaLayers({ item, px, fps, height, clipStartFrame, durationInFrames,
+  srcInFrame, playbackRate, visibleWindow }: ClipMediaLayersProps) {
   const preview = useClipPreview(item.src, item.kind, item.sourceRevision);
-  const geometry = clipMediaGeometry({
+  const geometry = useMemo(() => clipMediaGeometry({
     clipStartFrame, durationInFrames, srcInFrame, playbackRate, px, visibleWindow,
-  });
-  if (!preview || !geometry || height <= 0) return null;
+  }), [clipStartFrame, durationInFrames, srcInFrame, playbackRate, px, visibleWindow.startFrame, visibleWindow.endFrame]);
 
   const isVideo = item.kind === 'video';
-  const strip = isVideo ? filmstripBackground(preview, {
-    px, fps, srcInFrame: geometry.srcInFrame, playbackRate,
-  }) : null;
-  const hasWave = preview.peaks.length > 0;
+  const strip = useMemo(() => (
+    preview && geometry && height > 0 && isVideo
+      ? filmstripBackground(preview, {
+          px, fps, srcInFrame: geometry.srcInFrame, playbackRate,
+        })
+      : null
+  ), [preview, geometry, height, isVideo, px, fps, playbackRate]);
+
+  const hasWave = Boolean(preview && preview.peaks.length > 0);
   const waveH = strip && hasWave ? Math.max(6, height * (1 - STRIP_RATIO)) : height;
-  const d = hasWave
-    ? peaksPath(preview, {
-        widthPx: geometry.widthPx, height: waveH, fps,
-        srcInFrame: geometry.srcInFrame, durationInFrames: geometry.durationInFrames, playbackRate,
-      })
-    : '';
+  const d = useMemo(() => (
+    preview && geometry && height > 0 && hasWave
+      ? peaksPath(preview, {
+          widthPx: geometry.widthPx, height: waveH, fps,
+          srcInFrame: geometry.srcInFrame, durationInFrames: geometry.durationInFrames, playbackRate,
+        })
+      : ''
+  ), [preview, geometry, height, hasWave, waveH, fps, playbackRate]);
+
+  if (!preview || !geometry || height <= 0) return null;
 
   return (
     <>
@@ -97,4 +108,17 @@ export function ClipMediaLayers({ item, px, fps, height, clipStartFrame, duratio
       {d && <WaveLayer geometry={geometry} height={waveH} path={d} strip={!!strip} video={isVideo} />}
     </>
   );
-}
+}, (prev, next) => (
+  prev.item.src === next.item.src
+  && prev.item.kind === next.item.kind
+  && prev.item.sourceRevision === next.item.sourceRevision
+  && prev.px === next.px
+  && prev.height === next.height
+  && prev.fps === next.fps
+  && prev.clipStartFrame === next.clipStartFrame
+  && prev.durationInFrames === next.durationInFrames
+  && prev.srcInFrame === next.srcInFrame
+  && prev.playbackRate === next.playbackRate
+  && prev.visibleWindow.startFrame === next.visibleWindow.startFrame
+  && prev.visibleWindow.endFrame === next.visibleWindow.endFrame
+));

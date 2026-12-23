@@ -36,7 +36,58 @@ type Entry = {
 // entries and evict the oldest; anything still rendered (listeners > 0) is
 // never evicted, and an evicted entry simply refetches if it comes back.
 const MAX_IDLE_PREVIEW_ENTRIES = 40;
+const MAX_CONCURRENT_CLIP_PREVIEWS = 3;
 const entries = new Map<string, Entry>();
+let activeClipPreviewLoads = 0;
+const pendingClipPreviewLoads: Array<{
+  start: () => void;
+  cancel: () => void;
+}> = [];
+
+function pumpClipPreviewQueue(): void {
+  while (activeClipPreviewLoads < MAX_CONCURRENT_CLIP_PREVIEWS && pendingClipPreviewLoads.length > 0) {
+    // LIFO: prefer clips most recently scrolled into view.
+    const next = pendingClipPreviewLoads.pop();
+    if (!next) break;
+    activeClipPreviewLoads += 1;
+    next.start();
+  }
+}
+
+function scheduleClipPreviewLoad(task: () => Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    let started = false;
+    const item = {
+      start: () => {
+        started = true;
+        signal.removeEventListener('abort', onAbort);
+        if (signal.aborted) {
+          activeClipPreviewLoads -= 1;
+          pumpClipPreviewQueue();
+          resolve();
+          return;
+        }
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            activeClipPreviewLoads -= 1;
+            pumpClipPreviewQueue();
+          });
+      },
+      cancel: () => {
+        if (started) return;
+        const idx = pendingClipPreviewLoads.indexOf(item);
+        if (idx >= 0) pendingClipPreviewLoads.splice(idx, 1);
+        resolve();
+      },
+    };
+    const onAbort = () => item.cancel();
+    signal.addEventListener('abort', onAbort, { once: true });
+    pendingClipPreviewLoads.push(item);
+    pumpClipPreviewQueue();
+  });
+}
 
 /** Drop the oldest listener-less entries once the idle set exceeds the cap.
  * Map iteration is insertion-ordered, which is a good enough LRU proxy here. */
@@ -155,7 +206,10 @@ export function useClipPreview(
     if (!e.value && !e.promise) {
       const controller = new AbortController();
       e.controller = controller;
-      e.promise = load(src!, sourceRevision, wantStrip, e, controller.signal)
+      e.promise = scheduleClipPreviewLoad(
+        () => load(src!, sourceRevision, wantStrip, e, controller.signal),
+        controller.signal,
+      )
         .catch((error) => {
           if (!controller.signal.aborted) setLoadFailure(e, wantStrip, error);
         })

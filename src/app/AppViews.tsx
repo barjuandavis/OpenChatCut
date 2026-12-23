@@ -10,7 +10,8 @@ import { editorAccess } from './editorAccess';
 import { EditorErrorBoundary, SecureContextRequiredView } from './EditorGuards';
 import { useDashboardActions } from './useDashboardActions';
 
-const Editor = lazy(() => import('../Editor'));
+const loadEditorChunk = () => import('../Editor');
+const Editor = lazy(loadEditorChunk);
 
 export function AppSplash({ text }: { text: string }) {
   return (
@@ -41,6 +42,8 @@ function EditorLoader({ meta, onHome, onRename }: EditorLoaderProps) {
   useEffect(() => {
     let alive = true;
     setLoad({ kind: 'loading' });
+    // Fetch the lazy Editor bundle concurrently with project hydration instead of waiting for a waterfall.
+    void loadEditorChunk();
     void loadProjectForEditing(meta.id).then((result) => {
       if (!alive) return;
       // "missing" opens a legitimately empty project; "unreadable" must block
@@ -133,6 +136,18 @@ export function DashboardRoute({
   projects: ProjectMeta[];
   refresh: () => Promise<void>;
 }) {
+  useEffect(() => {
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (idleWindow.requestIdleCallback) {
+      const id = idleWindow.requestIdleCallback(() => { void loadEditorChunk(); }, { timeout: 2_000 });
+      return () => idleWindow.cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(() => { void loadEditorChunk(); }, 1_200);
+    return () => clearTimeout(timer);
+  }, []);
   const actions = useDashboardActions(refresh);
   return <Dashboard projects={projects} {...actions} />;
 }

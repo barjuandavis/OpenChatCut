@@ -54,7 +54,14 @@ function run(cmd: string, args: string[], signal: AbortSignal, timeoutMs = FFMPE
 
 interface Probe { durationMs: number; width: number; height: number; hasAudio: boolean }
 
-export async function probe(file: string, signal: AbortSignal): Promise<Probe> {
+const MAX_PROBE_CACHE = 256;
+const probeCache = new Map<string, Probe>();
+
+export async function probe(file: string, signal: AbortSignal, cacheKey?: string): Promise<Probe> {
+  if (cacheKey) {
+    const cached = probeCache.get(cacheKey);
+    if (cached) return cached;
+  }
   const { stdout } = await runPreviewProcess(ffprobeBin(), [
     '-v', 'error', '-print_format', 'json',
     '-show_entries', 'format=duration:stream=codec_type,width,height',
@@ -65,12 +72,20 @@ export async function probe(file: string, signal: AbortSignal): Promise<Probe> {
     streams?: Array<{ codec_type?: string; width?: number; height?: number }>;
   };
   const video = parsed.streams?.find((stream) => stream.codec_type === 'video');
-  return {
+  const result: Probe = {
     durationMs: Math.max(0, Math.round(Number(parsed.format?.duration ?? 0) * 1000)),
     width: video?.width ?? 0,
     height: video?.height ?? 0,
     hasAudio: !!parsed.streams?.some((stream) => stream.codec_type === 'audio'),
   };
+  if (cacheKey) {
+    if (probeCache.size >= MAX_PROBE_CACHE) {
+      const oldest = probeCache.keys().next().value;
+      if (oldest !== undefined) probeCache.delete(oldest);
+    }
+    probeCache.set(cacheKey, result);
+  }
+  return result;
 }
 
 interface PeakState {

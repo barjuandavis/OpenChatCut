@@ -79,6 +79,25 @@ function abortError(): Error {
   b.release();
 }
 
+// ── 2b. High-priority derivatives jump ahead of queued low-priority proxies ──
+{
+  const queue = new DerivativeQueue(1);
+  const order: string[] = [];
+  let releaseBlocker!: () => void;
+  const blocker = queue.acquire('blocker', () => new Promise<string>((resolve) => {
+    releaseBlocker = () => resolve('done');
+  }), 'low');
+  const low = queue.acquire('proxy-job', async () => { order.push('low'); return 'low'; }, 'low');
+  const high = queue.acquire('wave-job', async () => { order.push('high'); return 'high'; }, 'high');
+  await tick();
+  releaseBlocker();
+  await Promise.all([blocker.promise, low.promise, high.promise]);
+  assert.deepEqual(order, ['high', 'low'], 'high-priority jobs must run before queued low-priority jobs');
+  blocker.release();
+  low.release();
+  high.release();
+}
+
 // ── 3. AbortError is a retryable "not ready", never a 500 ──
 interface FakeResponse { statusCode: number; body: string; destroyed: boolean; writableEnded: boolean }
 function fakeResponse(): { res: ServerResponse; seen: FakeResponse; headers: Record<string, string> } {

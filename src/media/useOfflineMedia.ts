@@ -16,10 +16,21 @@ export function useOfflineMedia(doc: Pick<ProjectDoc, 'assets' | 'timelines'>) {
   useEffect(() => {
     let alive = true;
     const sources = JSON.parse(sourcesKey) as string[];
+    const uploadSrcs = sources.filter((src) => src.startsWith('/media/uploads/'));
+    const otherSrcs = sources.filter((src) => !src.startsWith('/media/uploads/'));
     void (async () => {
-      await ensureMediaSrcs(sources).catch(() => undefined);
-      const results = await Promise.all(sources.map(async (src) => [src, await isMediaSrcReachable(src)] as const));
-      if (alive) setOfflineSrcs(new Set(results.filter(([, ok]) => !ok).map(([src]) => src)));
+      const ensured = await ensureMediaSrcs(uploadSrcs).catch(() => null);
+      if (!alive) return;
+      const missing = new Set<string>(ensured ? ensured.missing : []);
+      if (!ensured && uploadSrcs.length) {
+        const fallback = await Promise.all(uploadSrcs.map(async (src) => [src, await isMediaSrcReachable(src)] as const));
+        for (const [src, ok] of fallback) if (!ok) missing.add(src);
+      }
+      if (otherSrcs.length) {
+        const otherResults = await Promise.all(otherSrcs.map(async (src) => [src, await isMediaSrcReachable(src)] as const));
+        for (const [src, ok] of otherResults) if (!ok) missing.add(src);
+      }
+      if (alive) setOfflineSrcs(missing);
     })();
     return () => { alive = false; };
   }, [sourcesKey]);

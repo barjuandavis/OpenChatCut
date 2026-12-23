@@ -13,8 +13,11 @@ export interface DerivativeLease<T> {
 // still held and its promise is still going to reject with AbortError.
 type JobState = 'queued' | 'running' | 'cancelled' | 'done';
 
+export type DerivativePriority = 'high' | 'low';
+
 interface Job<T> {
   key: string;
+  priority: DerivativePriority;
   state: JobState;
   consumers: number;
   controller: AbortController;
@@ -39,7 +42,8 @@ function cancellationError(): Error {
 export class DerivativeQueue {
   readonly concurrency: number;
   private readonly jobs = new Map<string, Job<unknown>>();
-  private readonly pending: Job<unknown>[] = [];
+  private readonly highPending: Job<unknown>[] = [];
+  private readonly lowPending: Job<unknown>[] = [];
   private active = 0;
 
   constructor(concurrency = configuredConcurrency()) {
@@ -47,21 +51,30 @@ export class DerivativeQueue {
     this.concurrency = Math.max(1, Math.min(MAX_DERIVATIVE_CONCURRENCY, normalized));
   }
 
-  acquire<T>(key: string, work: DerivativeWork<T>): DerivativeLease<T> {
+  acquire<T>(key: string, work: DerivativeWork<T>, priority: DerivativePriority = 'high'): DerivativeLease<T> {
     const running = this.jobs.get(key) as Job<T> | undefined;
     if (running) {
       running.consumers += 1;
+      if (priority === 'high' && running.priority === 'low' && running.state === 'queued') {
+        const index = this.lowPending.indexOf(running as Job<unknown>);
+        if (index >= 0) {
+          this.lowPending.splice(index, 1);
+          running.priority = 'high';
+          this.highPending.push(running as Job<unknown>);
+        }
+      }
       return this.lease(running);
     }
     let resolve!: (value: T) => void;
     let reject!: (error: unknown) => void;
     const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
     const job: Job<T> = {
-      key, state: 'queued', consumers: 1, controller: new AbortController(),
+      key, priority, state: 'queued', consumers: 1, controller: new AbortController(),
       work, promise, resolve, reject,
     };
     this.jobs.set(key, job as Job<unknown>);
-    this.pending.push(job as Job<unknown>);
+    if (priority === 'low') this.lowPending.push(job as Job<unknown>);
+    else this.highPending.push(job as Job<unknown>);
     this.pump();
     return this.lease(job);
   }
@@ -91,8 +104,9 @@ export class DerivativeQueue {
       job.controller.abort();
       return;
     }
-    const index = this.pending.indexOf(job);
-    if (index >= 0) this.pending.splice(index, 1);
+    const list = job.priority === 'low' ? this.lowPending : this.highPending;
+    const index = list.indexOf(job);
+    if (index >= 0) list.splice(index, 1);
     job.state = 'done';
     if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
     job.reject(cancellationError());
@@ -100,7 +114,7 @@ export class DerivativeQueue {
 
   private pump(): void {
     while (this.active < this.concurrency) {
-      const job = this.pending.shift();
+      const job = this.highPending.shift() ?? this.lowPending.shift();
       if (!job) return;
       if (job.state !== 'queued') continue;
       this.start(job);

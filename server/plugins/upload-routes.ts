@@ -262,6 +262,36 @@ function requireEditorRead(req: IncomingMessage, res: ServerResponse): boolean {
   return false;
 }
 
+async function handleUploadExists(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== 'POST') {
+    sendError(res, 405, 'method not allowed');
+    return;
+  }
+  let body: { srcs?: unknown };
+  try {
+    body = JSON.parse((await readBody(req)).toString('utf8') || '{}') as { srcs?: unknown };
+  } catch {
+    sendError(res, 400, 'invalid JSON body');
+    return;
+  }
+  const srcs = Array.isArray(body?.srcs) ? body.srcs : null;
+  if (!srcs || srcs.length > 2000) {
+    sendError(res, 400, 'srcs must be an array of at most 2000 strings');
+    return;
+  }
+  const present: string[] = [];
+  const missing: string[] = [];
+  for (const src of srcs) {
+    if (typeof src !== 'string') continue;
+    const clean = decodeURIComponent((src.split('?')[0] ?? '').trim());
+    const match = clean.match(/^\/media\/uploads\/([^/]+)$/);
+    const name = match?.[1];
+    if (name && isSafeUploadName(name) && await diskUpload(name)) present.push(src);
+    else missing.push(src);
+  }
+  sendJson(res, 200, { present, missing });
+}
+
 export function registerUploadRoutes(
   server: ViteDevServer,
   dependencies: UploadRouteDependencies = defaultUploadRouteDependencies,
@@ -274,6 +304,9 @@ export function registerUploadRoutes(
   });
   server.middlewares.use('/upload/list', (req, res) => {
     if (requireEditorRead(req, res)) void handleUploadList(req, res);
+  });
+  server.middlewares.use('/upload/exists', (req, res) => {
+    if (requireEditorRead(req, res)) void handleUploadExists(req, res);
   });
   server.middlewares.use('/upload/hydrate', (req, res) => {
     if (requireEditorMutation(req, res)) void handleHydrate(req, res, logger, dependencies);

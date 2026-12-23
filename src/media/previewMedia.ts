@@ -41,6 +41,7 @@ interface ProxyEntry {
   force: boolean;
 }
 
+const MAX_CONCURRENT_AUTO_PROXIES = 2;
 const proxyEntries = new Map<string, ProxyEntry>();
 
 function proxyEntry(src: string): ProxyEntry {
@@ -162,13 +163,27 @@ function useProxySources(sources: readonly string[]) {
   const [revision, setRevision] = useState(0);
   const quality = useQualitySnapshot();
   useEffect(() => {
+    let alive = true;
     const bump = () => setRevision((value) => value + 1);
     const unsubscribe = subscribe(sources, bump);
-    // Only fetch proxies when policy/source mode expects them.
-    if (shouldAutoRequestPreviewProxy(quality.mode, quality.preview)) {
-      for (const src of sources) void requestPreviewProxy(src, quality.preview === 'proxy');
+    // Only fetch proxies when policy/source mode expects them, bounded so they
+    // don't saturate Chromium's 6-connection pool during timeline open.
+    if (shouldAutoRequestPreviewProxy(quality.mode, quality.preview) && sources.length > 0) {
+      const force = quality.preview === 'proxy';
+      let cursor = 0;
+      const runWorker = async () => {
+        while (alive && cursor < sources.length) {
+          const next = sources[cursor++]!;
+          await requestPreviewProxy(next, force);
+        }
+      };
+      const workers = Math.min(MAX_CONCURRENT_AUTO_PROXIES, sources.length);
+      for (let i = 0; i < workers; i += 1) void runWorker();
     }
-    return unsubscribe;
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
   }, [sources, quality.mode, quality.preview]);
   return { revision, mode: quality.mode, preview: quality.preview };
 }

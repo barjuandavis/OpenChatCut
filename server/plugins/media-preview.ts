@@ -14,7 +14,10 @@ import { PEAKS_PER_SECOND, probe, computePeaks, buildFilmstrip, buildFrame } fro
 const PREVIEW_TRANSFORM_VERSION = 'preview-v3';
 const DEFAULT_PREVIEW_MAX_BYTES = 512 * 1024 * 1024;
 const PREVIEW_GC_INTERVAL_MS = 5 * 60_000;
+const PREVIEW_PRUNE_DEBOUNCE_MS = 5_000;
 const activePreviewPaths = new Set<string>();
+let pruneTimer: ReturnType<typeof setTimeout> | null = null;
+let pruneRunning = false;
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
@@ -97,9 +100,24 @@ async function previewEntries(): Promise<PreviewCacheEntry[]> {
 }
 
 async function prunePreviewCache(protectedPaths: ReadonlySet<string> = new Set()): Promise<void> {
-  const protectedAll = new Set([...protectedPaths, ...activePreviewPaths]);
-  const victims = selectPreviewEvictions(await previewEntries(), previewMaxBytes(), protectedAll);
-  await Promise.all(victims.map((path) => unlink(path).catch(() => {})));
+  if (pruneRunning) return;
+  pruneRunning = true;
+  try {
+    const protectedAll = new Set([...protectedPaths, ...activePreviewPaths]);
+    const victims = selectPreviewEvictions(await previewEntries(), previewMaxBytes(), protectedAll);
+    await Promise.all(victims.map((path) => unlink(path).catch(() => {})));
+  } finally {
+    pruneRunning = false;
+  }
+}
+
+function schedulePrunePreviewCache(): void {
+  if (pruneTimer !== null) return;
+  pruneTimer = setTimeout(() => {
+    pruneTimer = null;
+    void prunePreviewCache();
+  }, PREVIEW_PRUNE_DEBOUNCE_MS);
+  pruneTimer.unref?.();
 }
 
 async function atomicPreviewBuild(path: string, build: (tmp: string) => Promise<void>): Promise<void> {
@@ -141,8 +159,7 @@ export async function deleteMediaPreviewDerivatives(name: string): Promise<numbe
 async function readCachedPreview(path: string): Promise<Buffer> {
   const data = await readFile(path);
   const now = new Date();
-  await utimes(path, now, now).catch(() => {});
-  await prunePreviewCache();
+  void utimes(path, now, now).catch(() => {});
   return data;
 }
 
@@ -163,6 +180,7 @@ async function runDerivative<T>(
   key: string,
   work: DerivativeWork<T>,
   protectedPath = key,
+  priority: 'high' | 'low' = 'high',
 ): Promise<T> {
   const lease = derivativeQueue.acquire(key, async (signal) => {
     activePreviewPaths.add(protectedPath);
@@ -170,9 +188,9 @@ async function runDerivative<T>(
       return await work(signal);
     } finally {
       activePreviewPaths.delete(protectedPath);
-      void prunePreviewCache();
+      schedulePrunePreviewCache();
     }
-  });
+  }, priority);
   const release = () => lease.release();
   res.once('close', release);
   try {
@@ -211,14 +229,12 @@ export function handleDerivativeError(
 
 async function serveCachedFile(req: IncomingMessage, res: ServerResponse, cache: string): Promise<void> {
   const now = new Date();
-  await utimes(cache, now, now).catch(() => {});
+  void utimes(cache, now, now).catch(() => {});
   activePreviewPaths.add(cache);
   try {
-    await prunePreviewCache();
     await serveDiskFile(req, res, cache);
   } finally {
     activePreviewPaths.delete(cache);
-    void prunePreviewCache();
   }
 }
 
@@ -230,7 +246,7 @@ async function handleWaveform(req: IncomingMessage, res: ServerResponse, logErro
     if (!existsSync(cache)) {
       await runDerivative(req, res, cache, async (signal) => {
         if (existsSync(cache)) return;
-        const probeResult = await probe(hit.file, signal);
+        const probeResult = await probe(hit.file, signal, `${hit.file}\0${hit.source.size}\0${hit.source.mtimeMs}`);
         const body = !probeResult.hasAudio
           ? { peaks: [], peaksPerSecond: PEAKS_PER_SECOND, durationMs: probeResult.durationMs }
           : {
@@ -258,7 +274,7 @@ async function handleFilmstrip(req: IncomingMessage, res: ServerResponse, logErr
     if (!existsSync(cache)) {
       await runDerivative(req, res, cache, async (signal) => {
         if (existsSync(cache)) return;
-        const probeResult = await probe(hit.file, signal);
+        const probeResult = await probe(hit.file, signal, `${hit.file}\0${hit.source.size}\0${hit.source.mtimeMs}`);
         if (!probeResult.width || !probeResult.height) throw new Error('not a video');
         await atomicPreviewBuild(cache, (tmp) => buildFilmstrip(hit.file, probeResult, tmp, signal));
       });
@@ -287,7 +303,7 @@ async function handleMediaFrame(req: IncomingMessage, res: ServerResponse, logEr
     if (!existsSync(cache)) {
       await runDerivative(req, res, cache, async (signal) => {
         if (existsSync(cache)) return;
-        const probeResult = await probe(hit.file, signal);
+        const probeResult = await probe(hit.file, signal, `${hit.file}\0${hit.source.size}\0${hit.source.mtimeMs}`);
         if (!probeResult.width || !probeResult.height) throw new Error('not a video');
         const time = Math.min(requested, Math.max(0, probeResult.durationMs / 1000 - 0.001));
         await atomicPreviewBuild(cache, (tmp) => buildFrame(hit.file, time, tmp, signal));
@@ -309,7 +325,7 @@ async function handleMediaPoster(req: IncomingMessage, res: ServerResponse, logE
     if (!existsSync(cache)) {
       await runDerivative(req, res, cache, async (signal) => {
         if (existsSync(cache)) return;
-        const probeResult = await probe(hit.file, signal);
+        const probeResult = await probe(hit.file, signal, `${hit.file}\0${hit.source.size}\0${hit.source.mtimeMs}`);
         if (!probeResult.width || !probeResult.height) throw new Error('not a video');
         const time = Math.min(1, Math.max(0, probeResult.durationMs / 2000));
         await atomicPreviewBuild(cache, (tmp) => buildFrame(hit.file, time, tmp, signal));
@@ -362,7 +378,14 @@ export function mediaPreviewPlugin(): Plugin {
       const logError = (message: string) => server.config.logger.error(message);
       const proxyDeps = {
         resolve: resolveReq, cachePath: previewCachePath, atomicBuild: atomicPreviewBuild,
-        runDerivative, serveCached: serveCachedFile, sendJson, logError,
+        runDerivative: <T>(
+          req: IncomingMessage,
+          res: ServerResponse,
+          key: string,
+          work: DerivativeWork<T>,
+          protectedPath?: string,
+        ) => runDerivative(req, res, key, work, protectedPath, 'low'),
+        serveCached: serveCachedFile, sendJson, logError,
         handleError: (res: ServerResponse, label: string, error: unknown) => handleDerivativeError(res, logError, label, error),
       };
       void prunePreviewCache();

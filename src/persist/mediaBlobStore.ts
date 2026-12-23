@@ -4,7 +4,7 @@ import {
   type MediaBlobRecord, type MediaBlobWriteMeta,
 } from './mediaBlobDatabase';
 import {
-  serverPathIsAuthoritative, sha256Blob, mediaExtension, serverMediaHash,
+  batchCheckDiskUploads, serverPathIsAuthoritative, sha256Blob, mediaExtension, serverMediaHash,
   isSpaFallback, uploadPathForRecord, uploadMediaBlob,
 } from './mediaBlobUpload';
 export { resetMediaBlobMemory } from './mediaBlobDatabase';
@@ -458,29 +458,27 @@ export interface EnsureMediaResult {
   missing: string[];
 }
 
-/**
- * For each /media/uploads src: if disk is missing but IDB has the blob, re-upload.
- * Non-upload srcs are skipped. Best-effort; never throws.
- */
 export async function ensureMediaSrcs(srcs: string[]): Promise<EnsureMediaResult> {
   const result: EnsureMediaResult = { ok: [], restored: [], missing: [] };
   const unique = [...new Set(srcs.filter((s) => typeof s === 'string' && s.startsWith('/media/uploads/')))];
-  for (const src of unique) {
-    try {
-      if (await isMediaSrcReachable(src)) {
-        result.ok.push(src);
-        continue;
-      }
-      const rec = await getMediaBlob(src);
-      if (!rec) {
+  if (!unique.length) return result;
+  const batch = await batchCheckDiskUploads(unique);
+  if (batch) result.ok.push(...batch.present);
+  const toVerify = batch ? batch.missing : unique;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < toVerify.length) {
+      const src = toVerify[cursor++]!;
+      try {
+        if (await isMediaSrcReachable(src)) { result.ok.push(src); continue; }
+        const rec = await getMediaBlob(src);
+        if (!rec) { result.missing.push(src); continue; }
+        result.restored.push(await reuploadMediaBlob(rec));
+      } catch {
         result.missing.push(src);
-        continue;
       }
-      const path = await reuploadMediaBlob(rec);
-      result.restored.push(path);
-    } catch {
-      result.missing.push(src);
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, toVerify.length) }, () => worker()));
   return result;
 }

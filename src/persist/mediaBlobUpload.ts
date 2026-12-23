@@ -92,3 +92,26 @@ export async function uploadMediaBlob(
   const result = await res.json() as { path: string; created?: boolean; rollbackToken?: string };
   return { path: result.path, created: result.created !== false, rollbackToken: result.rollbackToken };
 }
+
+export async function batchCheckDiskUploads(
+  srcs: string[],
+): Promise<{ present: string[]; missing: string[] } | null> {
+  if (srcs.length === 0 || typeof fetch !== 'function') return null;
+  try {
+    const res = await fetch('/upload/exists', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ srcs }),
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json() as { present?: unknown; missing?: unknown };
+    if (!Array.isArray(data.present) || !Array.isArray(data.missing)) return null;
+    return {
+      present: data.present.filter((s): s is string => typeof s === 'string'),
+      missing: data.missing.filter((s): s is string => typeof s === 'string'),
+    };
+  } catch {
+    return null;
+  }
+}

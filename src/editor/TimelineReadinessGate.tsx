@@ -11,16 +11,20 @@ interface TimelineReadinessGateProps {
   children: () => ReactNode;
 }
 
-function prepareTimelineTemplates(state: TimelineState): Promise<void> {
+const yieldToMain = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+async function prepareTimelineTemplates(state: TimelineState): Promise<void> {
   const templates = state.items.filter((item) => item.kind === 'motion-graphic' && item.code);
-  return Promise.all(templates.map(async (item) => {
+  for (let i = 0; i < templates.length; i += 1) {
+    const item = templates[i]!;
+    if (i > 0) await yieldToMain();
     try {
       await prepareTemplate(item.code as string);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`${item.name} — compile error:\n${message}`);
     }
-  })).then(() => undefined);
+  }
 }
 
 export function TimelineReadinessGate({ state, dependencies = [], children }: TimelineReadinessGateProps) {
