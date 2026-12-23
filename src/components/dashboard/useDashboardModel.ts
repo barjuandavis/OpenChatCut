@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type RefObject } from 'react';
 import { observePoster } from './posterQueue';
+import { thumbKey } from './thumbKey';
 import { getAgentModelSnapshot, subscribeAgentModels, type AgentModelSnapshot } from '../../agent/model-selection';
 import { useT } from '../../i18n/locale';
-import { loadProject, loadProjectThumb, saveProjectThumb } from '../../persist/projectStore';
+import { loadProjectThumb, saveProjectThumb } from '../../persist/projectStore';
 import type { ProjectMeta } from '../../persist/projectStoreCoordinators';
 
 export interface DashboardProps {
@@ -51,8 +52,7 @@ export interface DashboardModel {
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
-const THUMB_RENDER_VERSION = 1;
-const thumbKey = (project: ProjectMeta) => project.updatedAt + THUMB_RENDER_VERSION;
+const failedPosterKeys = new Set<string>();
 
 export function relativeProjectTime(ms: number, translate: Translate): string {
   const seconds = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -62,48 +62,56 @@ export function relativeProjectTime(ms: number, translate: Translate): string {
   return translate('{n} d ago', { n: Math.floor(seconds / 86400) });
 }
 
-async function renderProjectPoster(id: string): Promise<string | null> {
-  const doc = await loadProject(id);
-  const timeline = doc?.timelines.find((entry) => entry.id === doc.activeTimelineId) ?? doc?.timelines[0];
-  if (!timeline?.items?.length) return null;
-  const posterItem = timeline.items.filter((item) => item.kind !== 'audio')
-    .sort((left, right) => right.durationInFrames - left.durationInFrames)[0];
-  if (!posterItem) return null;
-  const posterFrame = posterItem.startFrame + Math.floor(posterItem.durationInFrames / 2);
-  const response = await fetch('/render-still', {
+async function renderProjectPoster(id: string, signal: AbortSignal): Promise<string | null> {
+  const response = await fetch('/api/project-poster', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ state: timeline, frames: [posterFrame], grid: false }),
+    body: JSON.stringify({ projectId: id }),
+    signal,
   });
   if (!response.ok) return null;
-  const json = (await response.json()) as { frames?: { base64?: string }[] };
-  const base64 = json.frames?.[0]?.base64;
-  return base64 ? `data:image/jpeg;base64,${base64}` : null;
+  const json = (await response.json()) as { dataUrl?: string | null };
+  return typeof json.dataUrl === 'string' && json.dataUrl ? json.dataUrl : null;
 }
 
 export function useProjectPoster(project: ProjectMeta) {
   const card = useRef<HTMLDivElement>(null);
   const [poster, setPoster] = useState<string>();
   const { id, deletedAt } = project;
-  const key = thumbKey(project);
+  const key = thumbKey(project.updatedAt);
   useEffect(() => {
     if (!card.current || deletedAt) return;
     let alive = true;
+    const controller = new AbortController();
     const cancel = observePoster(card.current, async () => {
       try {
         const cached = await loadProjectThumb(id);
-        if (!alive) return;
+        if (!alive || controller.signal.aborted) return;
         if (cached?.key === key) {
           setPoster(cached.dataUrl);
           return;
         }
-        const dataUrl = await renderProjectPoster(id);
-        if (!dataUrl || !alive) return;
+        const failKey = `${id}:${key}`;
+        if (failedPosterKeys.has(failKey)) return;
+        const dataUrl = await renderProjectPoster(id, controller.signal);
+        if (!alive || controller.signal.aborted) return;
+        if (!dataUrl) {
+          failedPosterKeys.add(failKey);
+          return;
+        }
         setPoster(dataUrl);
         await saveProjectThumb(id, key, dataUrl);
-      } catch { /* Keep the previous poster or placeholder. */ }
+      } catch {
+        if (alive && !controller.signal.aborted) {
+          failedPosterKeys.add(`${id}:${key}`);
+        }
+      }
     });
-    return () => { alive = false; cancel(); };
+    return () => {
+      alive = false;
+      controller.abort();
+      cancel();
+    };
   }, [id, key, deletedAt]);
   return { card, poster };
 }

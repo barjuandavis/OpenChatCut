@@ -12,7 +12,7 @@ import {
 import { getStoredEntry } from './project-store.ts';
 import { isUnresolvedExportRecovery } from './project-store-export-recovery.ts';
 import { resolveUploadFile, uploadDir } from '../media-dir.ts';
-import { setUploadsDirProvider } from './export-rendering.ts';
+import { disposeSharedStillBrowser, setUploadsDirProvider } from './export-rendering.ts';
 import {
   registerRenderClipRoute,
   registerRenderStillRoute,
@@ -55,7 +55,10 @@ export function exportPlugin(): Plugin {
       void cleanStaleExports();
       const cleanupTimer = setInterval(() => { void cleanStaleExports(); }, EXPORT_JOB_RETENTION_MS);
       cleanupTimer.unref?.();
-      server.httpServer?.once('close', () => clearInterval(cleanupTimer));
+      server.httpServer?.once('close', () => {
+        clearInterval(cleanupTimer);
+        void disposeSharedStillBrowser();
+      });
 
       registerRenderStillRoute(server);
       registerRenderClipRoute(server);

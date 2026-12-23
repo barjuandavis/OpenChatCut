@@ -23,9 +23,16 @@ import { assertMaterializedRenderSnapshot, normalizeH264Profile } from './render
 import { prepareRenderInputProps } from './render-props.mjs';
 import { resolveRenderTimeout } from './render-timeout.mjs';
 import { getServeUrl } from './serve-bundle.mjs';
+import {
+  abortSharedStillBrowserIfSoleLease,
+  acquireSharedStillBrowser,
+  disposeSharedStillBrowser,
+  releaseSharedStillBrowser,
+} from './still-browser-pool.mjs';
 import { resolveServerVideoDecoder } from './video-decoder.mjs';
 
 export { prebuildServeBundle, setUploadsDirProvider } from './serve-bundle.mjs';
+export { disposeSharedStillBrowser };
 
 export { assertMaterializedRenderSnapshot } from './render-contract.mjs';
 
@@ -403,15 +410,19 @@ export async function renderTimelineStills({
   const serveUrl = await getServeUrl();
   signal?.throwIfAborted();
   const inputProps = serverInputProps({ state, project, timelineId });
-  // Reuse one browser for the batch when caller doesn't pass one — opening Chrome
-  // per frame was the dominant cost of view_*_frames.
-  const ownBrowser = !puppeteerInstance;
-  const browser = puppeteerInstance ?? await openBrowser('chrome', {
+  // Lease the shared still browser (30 s idle timeout) when caller doesn't pass one —
+  // spawning and tearing down Chrome per poster/still request was the dominant cost.
+  const pooledBrowser = !puppeteerInstance;
+  const browser = puppeteerInstance ?? await acquireSharedStillBrowser({
     browserExecutable: browserExecutable(),
-    chromiumOptions: { gl: resolveRenderGlBackend() },
+    gl: resolveRenderGlBackend(),
   });
+  let discardOnRelease = false;
   const closeOnAbort = () => {
-    if (ownBrowser) void browser.close({ silent: true }).catch(() => undefined);
+    if (pooledBrowser) {
+      discardOnRelease = true;
+      abortSharedStillBrowserIfSoleLease(browser);
+    }
   };
   signal?.addEventListener('abort', closeOnAbort, { once: true });
   try {
@@ -450,10 +461,13 @@ export async function renderTimelineStills({
       out.push({ frame: f, base64: buffer.toString('base64') });
     }
     return out;
+  } catch (error) {
+    if (pooledBrowser) discardOnRelease = true;
+    throw error;
   } finally {
     signal?.removeEventListener('abort', closeOnAbort);
-    if (ownBrowser) {
-      try { await browser.close({ silent: true }); } catch { /* ignore */ }
+    if (pooledBrowser) {
+      releaseSharedStillBrowser(browser, { discard: discardOnRelease });
     }
   }
 }

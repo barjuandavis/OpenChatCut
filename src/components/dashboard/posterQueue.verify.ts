@@ -17,7 +17,7 @@ try {
     started.push(id);
   }));
   listeners.forEach((notify, id) => notify(id < 5));
-  assert.deepEqual(started, [0, 1], 'at most two poster jobs start together');
+  assert.deepEqual(started, [0], 'at most one poster job starts at a time');
   listeners[2](false);
   cards[3]();
   await new Promise((resolve) => setTimeout(resolve, 0));

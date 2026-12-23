@@ -2,7 +2,7 @@ const pending = new Set<() => Promise<void>>();
 let running = 0;
 
 function drain() {
-  while (running < 2 && pending.size) {
+  while (running < 1 && pending.size) {
     const task = pending.values().next().value!;
     pending.delete(task);
     running++;

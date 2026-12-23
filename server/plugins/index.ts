@@ -7,6 +7,7 @@ import type { Plugin } from "vite";
 import { crossOriginIsolationPlugin } from "./cross-origin-isolation.ts";
 import { storageLifecyclePlugin } from './storage-lifecycle.ts';
 import { projectStorePlugin } from "./project-store-plugin.ts";
+import { projectPosterPlugin } from "./project-poster.ts";
 import { extensionStorePlugin } from "./extension-store.ts";
 import { exportPlugin } from "./export.ts";
 import { exportQaPlugin } from "./export-qa.ts";
@@ -81,6 +82,7 @@ export function serverPlugins(options: { projectStoreHttp?: boolean } = {}): Plu
       },
     }),
     projectStorePlugin({ http: options.projectStoreHttp }),
+    projectPosterPlugin(),
     extensionStorePlugin(),
     externalAgentPlugin(),
     codexAgentPlugin(),

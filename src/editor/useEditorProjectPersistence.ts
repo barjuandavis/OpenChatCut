@@ -4,11 +4,14 @@ import { enqueueVisualAnalysis } from '../agent/progress/visual-analysis-jobs';
 import { useT } from '../i18n/locale';
 import { pendingAutosaveAfterObservation, recoverFailedAutosave } from '../persist/autosaveRecovery';
 import { acknowledgeIngestedGenerationResults, resumeOpenGenerationJobs } from '../persist/jobRegistryStore';
+import { thumbKey } from '../components/dashboard/thumbKey';
 import {
   flushProjectSaves,
   hasPendingProjectSaves,
   hasProjectSaveFailure,
+  listProjects,
   saveProject,
+  saveProjectThumb,
 } from '../persist/projectStore';
 import type { ProjectSaveResult } from '../persist/projectStoreCoordinators';
 import { showAppToast } from '../ui/appToast';
@@ -77,7 +80,72 @@ function usePendingSaveQueue(): {
   return { unsavedRef, enqueuePendingSave };
 }
 
-function useEditorAutosave(projectId: string, doc: ProjectDoc): () => Promise<boolean> {
+const POSTER_MAX_WIDTH = 640;
+
+function isVisibleElement(el: Element): boolean {
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const style = window.getComputedStyle(el);
+  return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) > 0;
+}
+
+function isFrameBlank(data: Uint8ClampedArray): boolean {
+  const pixelCount = data.length / 4;
+  if (pixelCount === 0) return true;
+  const step = Math.max(1, Math.floor(pixelCount / 64));
+  for (let i = 0; i < pixelCount; i += step) {
+    const offset = i * 4;
+    if (data[offset + 3] > 0 && (data[offset] > 4 || data[offset + 1] > 4 || data[offset + 2] > 4)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function capturePlayerPoster(player: PlayerRef | null): string | null {
+  try {
+    const container = player?.getContainerNode?.();
+    if (!container) return null;
+    let best: { el: HTMLCanvasElement | HTMLVideoElement; srcW: number; srcH: number; area: number; isCanvas: boolean } | null = null;
+    for (const node of container.querySelectorAll('canvas, video')) {
+      if (!isVisibleElement(node)) continue;
+      const rect = node.getBoundingClientRect();
+      const area = rect.width * rect.height;
+      if (node instanceof HTMLVideoElement) {
+        if (node.readyState < 2 || node.videoWidth <= 0 || node.videoHeight <= 0) continue;
+        if (!best || area > best.area) {
+          best = { el: node, srcW: node.videoWidth, srcH: node.videoHeight, area, isCanvas: false };
+        }
+      } else if (node instanceof HTMLCanvasElement) {
+        if (node.width <= 0 || node.height <= 0) continue;
+        if (!best || area > best.area || (area === best.area && !best.isCanvas)) {
+          best = { el: node, srcW: node.width, srcH: node.height, area, isCanvas: true };
+        }
+      }
+    }
+    if (!best) return null;
+    const width = Math.min(POSTER_MAX_WIDTH, best.srcW);
+    const height = Math.max(2, Math.round((best.srcH / best.srcW) * width) & ~1);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(best.el, 0, 0, width, height);
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    if (isFrameBlank(pixels)) return null;
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    return dataUrl.startsWith('data:image/jpeg;base64,') && dataUrl.length > 100 ? dataUrl : null;
+  } catch {
+    return null;
+  }
+}
+
+function useEditorAutosave(
+  projectId: string,
+  doc: ProjectDoc,
+  playerRef: MutableRef<PlayerRef | null>,
+): () => Promise<boolean> {
   const t = useT();
   const { unsavedRef, enqueuePendingSave } = usePendingSaveQueue();
   const previousDocumentRef = useRef<PendingSave | null>(null);
@@ -97,8 +165,16 @@ function useEditorAutosave(projectId: string, doc: ProjectDoc): () => Promise<bo
       showAppToast(t('The project is still unsaved, so navigation was blocked. Keep editing to retry.'), { error: true });
       return false;
     }
+    const posterDataUrl = capturePlayerPoster(playerRef.current);
+    if (posterDataUrl) {
+      void listProjects({ includeDeleted: true }).then((projects) => {
+        const meta = projects.find((entry) => entry.id === projectId);
+        if (meta) return saveProjectThumb(projectId, thumbKey(meta.updatedAt), posterDataUrl);
+        return undefined;
+      }).catch(() => undefined);
+    }
     return true;
-  }, [enqueuePendingSave, projectId, t]);
+  }, [enqueuePendingSave, playerRef, projectId, t]);
   useBrowserSaveGuards(projectId, enqueuePendingSave);
   return flushBeforeLeave;
 }
@@ -172,7 +248,7 @@ export function useEditorProjectPersistence({
   flushBeforeLeaveRef,
   onHome,
 }: EditorProjectPersistenceOptions): { handleHome: () => Promise<void> } {
-  const flushBeforeLeave = useEditorAutosave(projectId, doc);
+  const flushBeforeLeave = useEditorAutosave(projectId, doc, playerRef);
   useEffect(() => registerStorageSaveBarrier(async () => {
     if (!await flushBeforeLeave()) return false;
     await flushChatWritesChecked(projectId);

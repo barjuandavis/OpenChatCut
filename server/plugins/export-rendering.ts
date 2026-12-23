@@ -32,6 +32,7 @@ import * as remotionRender from '../../remotion/render.mjs';
 
 export const {
   currentRenderConcurrency,
+  disposeSharedStillBrowser,
   remotionHardwareFfmpegPath,
   renderTimeline,
   renderTimelineStills,
