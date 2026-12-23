@@ -1,6 +1,7 @@
 import { sampleKeyframes } from './keyframes';
 import type { AspectFit, FlexCrop, TimelineItem } from './types';
 import { compactFlexCrop, flexCropClipPath, hasFlexCrop, sourceCropToFlexCrop } from './flexCrop';
+import { combineClipMotion, evaluateFocusWindows, resolveClipBorderCss, resolveElevationShadow } from './clipMotion';
 
 /** Fade multiplier at a Sequence-relative frame. */
 export function clipFadeFactor(
@@ -39,6 +40,7 @@ export function appearanceAt(
   hiddenByCaptions: boolean,
   canvas: { width: number; height: number } = { width: 0, height: 0 },
   fit: AspectFit = 'contain',
+  fps = 30,
 ): ClipAppearance {
   const keyframeValue = (prop: import('./types').KeyframeProp): number | undefined => {
     const values = item.keyframes?.[prop];
@@ -46,15 +48,29 @@ export function appearanceAt(
   };
   const transform = item.transform;
   const resolvedFit: AspectFit = transform?.fit ?? fit;
+  const motion = combineClipMotion(item.entrance, item.exit, frame, item.durationInFrames, canvas);
+  const focusEv = evaluateFocusWindows(item.focusWindows, frame, fps);
+  const totalDxPx = motion.dxPx;
+  const totalDyPx = motion.dyPx - focusEv.liftPx;
   const scale = keyframeValue('scale');
-  const scaleX = keyframeValue('scaleX') ?? transform?.scaleX ?? scale ?? transform?.scale ?? 1;
-  const scaleY = keyframeValue('scaleY') ?? transform?.scaleY ?? scale ?? transform?.scale ?? 1;
+  const baseScaleX = keyframeValue('scaleX') ?? transform?.scaleX ?? scale ?? transform?.scale ?? 1;
+  const baseScaleY = keyframeValue('scaleY') ?? transform?.scaleY ?? scale ?? transform?.scale ?? 1;
+  const scaleX = baseScaleX * motion.scale;
+  const scaleY = baseScaleY * motion.scale;
+  const xPct = keyframeValue('x') ?? transform?.x ?? 0;
+  const yPct = keyframeValue('y') ?? transform?.y ?? 0;
+  const rotation = (keyframeValue('rotation') ?? transform?.rotation ?? 0) + motion.rotationDeg;
   const hasScale = scale !== undefined || keyframeValue('scaleX') !== undefined || keyframeValue('scaleY') !== undefined
-    || transform?.scale !== undefined || transform?.scaleX !== undefined || transform?.scaleY !== undefined;
-  const hasTransform = transform || keyframeValue('x') !== undefined || keyframeValue('y') !== undefined
-    || keyframeValue('rotation') !== undefined || hasScale;
+    || transform?.scale !== undefined || transform?.scaleX !== undefined || transform?.scaleY !== undefined
+    || Math.abs(motion.scale - 1) > 1e-6;
+  const hasMotionOffset = Math.abs(totalDxPx) > 1e-6 || Math.abs(totalDyPx) > 1e-6 || Math.abs(motion.rotationDeg) > 1e-6;
+  const hasTransform = Boolean(transform) || keyframeValue('x') !== undefined || keyframeValue('y') !== undefined
+    || keyframeValue('rotation') !== undefined || hasScale || hasMotionOffset;
+  const motionTranslate = (Math.abs(totalDxPx) > 1e-6 || Math.abs(totalDyPx) > 1e-6)
+    ? ` translate(${totalDxPx.toFixed(2)}px, ${totalDyPx.toFixed(2)}px)`
+    : '';
   const cssTransform = hasTransform
-    ? `translate(${keyframeValue('x') ?? transform?.x ?? 0}%, ${keyframeValue('y') ?? transform?.y ?? 0}%) rotate(${keyframeValue('rotation') ?? transform?.rotation ?? 0}deg) scale(${scaleX}, ${scaleY})`
+    ? `translate(${xPct}%, ${yPct}%)${motionTranslate} rotate(${rotation}deg) scale(${scaleX}, ${scaleY})`
     : undefined;
   const sourceFlexCrop = transform?.sourceCrop && item.width && item.height
     ? sourceCropToFlexCrop(transform.sourceCrop, { width: item.width, height: item.height }, canvas, resolvedFit)
@@ -73,19 +89,36 @@ export function appearanceAt(
     })
     : baseCrop;
   const clipPath = hasFlexCrop(crop) ? flexCropClipPath(crop, canvas.width, canvas.height) : undefined;
-  const opacity = clipOpacityAt(item, frame, hiddenByCaptions);
+  const opacity = clipOpacityAt(item, frame, hiddenByCaptions) * motion.opacity;
   const filters = item.filters;
+  const kfBlur = keyframeValue('blur');
+  const resolvedBlur = Math.max(0, kfBlur ?? filters?.blur ?? 0);
+  const cssFilter = filters || kfBlur !== undefined
+    ? `brightness(${filters?.brightness ?? 1}) contrast(${filters?.contrast ?? 1}) saturate(${filters?.saturate ?? 1}) blur(${resolvedBlur}px)`
+    : undefined;
+  const baseShadow = resolveElevationShadow(transform?.elevation);
+  const focusShadow = focusEv.focus > 0 ? resolveElevationShadow(focusEv.elevation) : undefined;
+  const boxShadow = focusShadow && baseShadow
+    ? `${baseShadow}, ${focusShadow}`
+    : (focusShadow ?? baseShadow);
+  const border = resolveClipBorderCss(transform?.border);
+  const outline = focusEv.focus > 0.05 && focusEv.outlineColor
+    ? `${(2 * focusEv.focus).toFixed(2)}px solid ${focusEv.outlineColor}`
+    : undefined;
+  const borderRadius = Math.max(0, keyframeValue('borderRadius') ?? transform?.borderRadius ?? 0);
   return {
     opacity,
-    borderRadius: Math.max(0, keyframeValue('borderRadius') ?? transform?.borderRadius ?? 0),
+    borderRadius,
     foregroundStyle: {
       transform: cssTransform,
-      transformOrigin: '50% 50%',
+      transformOrigin: transform?.transformOrigin ?? '50% 50%',
       transformBox: 'border-box',
-      filter: filters
-        ? `brightness(${filters.brightness ?? 1}) contrast(${filters.contrast ?? 1}) saturate(${filters.saturate ?? 1}) blur(${filters.blur ?? 0}px)`
-        : undefined,
+      filter: cssFilter,
       clipPath,
+      ...(boxShadow ? { boxShadow } : {}),
+      ...(border ? { border, boxSizing: 'border-box' as const } : {}),
+      ...(outline ? { outline, outlineOffset: '-2px' } : {}),
+      ...(borderRadius && (boxShadow || border || outline) ? { borderRadius } : {}),
     },
   };
 }

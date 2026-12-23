@@ -11,7 +11,9 @@ import { getKeyframePropertyDefinition, KEYFRAME_PROPS, supportsKeyframeProperty
 import { planSlip } from '../../editor/slip';
 import { rejectUnknownFields } from './edit-item-fields';
 import { flexCropMergePatch } from '../../editor/flexCrop';
-import { clampNum, parseFiltersArg, parseTransformArg } from './edit-item-visual';
+import { clampNum, parseAnchorArg, parseFiltersArg, parseFocusWindowsArg, parseMotionPresetArg, parseTransformArg } from './edit-item-visual';
+import { validateCuesProp } from '../../template-host/occMotion';
+import { AUTHORED_ADD_KINDS, validateAuthoredAdd } from './edit-item-authored';
 import { validateMediaSourceUpdate } from './edit-item-media-ops';
 import { validateSourceFrameUpdate, validateSourceWindow } from './edit-item-source-window';
 import { validatePoolAssetReplacement } from './edit-item-pool-replacement';
@@ -19,6 +21,7 @@ import { slipFailureToOpResult, type OpResult } from './edit-item-generic-result
 export { didYouMean, rejectUnknownFields } from './edit-item-fields';
 export { validateMediaSourceUpdate } from './edit-item-media-ops';
 export { applyGeneric, type GenericCommands } from './edit-item-generic-actions';
+export { AUTHORED_ADD_KINDS, validateAuthoredAdd } from './edit-item-authored';
 
 export const GENERIC_ITEM_KINDS: ReadonlySet<string> = new Set([
   'video', 'image', 'audio', 'gif', 'svg', 'motion-graphic', 'text', 'solid',
@@ -29,9 +32,6 @@ export const GENERIC_ITEM_KINDS: ReadonlySet<string> = new Set([
  *  (library MG still uses library:motion-graphic:* via validateMgAdd).
  *  text/solid are authored via validateAuthoredAdd (no assetId). */
 export const GENERIC_ADD_KINDS: ReadonlySet<string> = new Set(['video', 'image', 'gif', 'svg', 'audio', 'motion-graphic']);
-
-/** Authored non-pool clips agents can create without an assetId. */
-export const AUTHORED_ADD_KINDS: ReadonlySet<string> = new Set(['text', 'solid']);
 
 const finiteNum = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined;
@@ -70,6 +70,10 @@ const GENERIC_UPDATE_KEYS: Record<string, true> = {
   volume: true,
   fadeInSeconds: true,
   fadeOutSeconds: true,
+  entrance: true,
+  exit: true,
+  focusWindows: true,
+  anchor: true,
   keyframes: true,
   filters: true,
   transform: true,
@@ -96,35 +100,6 @@ const GENERIC_ADD_KEYS: Record<string, true> = {
   sourceEndMs: true,
 };
 
-const AUTHORED_ADD_KEYS: Record<string, true> = {
-  type: true,
-  track: true,
-  trackId: true,
-  startFrame: true,
-  fromFrame: true,
-  durationInFrames: true,
-  name: true,
-  // text
-  text: true,
-  fontSize: true,
-  color: true,
-  fontWeight: true,
-  fontFamily: true,
-  fontStyle: true,
-  letterSpacing: true,
-  lineHeight: true,
-  textShadow: true,
-  bgEnabled: true,
-  bgColor: true,
-  bgBorder: true,
-  bgRadius: true,
-  bgPaddingX: true,
-  bgPaddingY: true,
-  bgBlur: true,
-  bgShadow: true,
-  align: true,
-  // solid also uses color + name
-};
 const SLIP_UPDATE_KEYS: Record<string, true> = {
   type: true,
   itemId: true,
@@ -159,7 +134,7 @@ function parseKeyframesArg(raw: unknown): { keyframes?: ItemKeyframes; error?: s
       }
       const easing = normalizeEasing(k.easing);
       if (easing !== undefined && !isValidEasing(easing)) {
-        return { error: `keyframes.${prop}: easing must be linear/easeIn/easeOut/easeInOut or [x1,y1,x2,y2]` };
+        return { error: `keyframes.${prop}: easing must be linear/easeIn/easeOut/easeInOut/editorial/snappy/spring/overshoot/sweep or [x1,y1,x2,y2]` };
       }
       kfs.push({ frame: Math.round(frame), value, ...(easing !== undefined ? { easing } : {}) });
     }
@@ -216,13 +191,43 @@ export function validateGenericUpdate(
   const sourceTiming = validateSourceFrameUpdate(it, entry);
   if (sourceTiming.error) return sourceTiming;
   Object.assign(plan, sourceTiming);
-  if (entry.props && typeof entry.props === 'object') plan.props = entry.props;
+  if (entry.props && typeof entry.props === 'object') {
+    const propsObj = entry.props as Record<string, unknown>;
+    if (propsObj.cues !== undefined) {
+      const parsedCues = validateCuesProp(propsObj.cues);
+      if (parsedCues.error) return { error: parsedCues.error };
+    }
+    plan.props = propsObj;
+  }
   if (finiteNum(entry.volume) !== undefined) plan.volume = Math.max(0, Math.min(2, finiteNum(entry.volume)!));
   const fps = state.fps || 30;
   const toFrames = (v: unknown): number | undefined =>
     finiteNum(v) !== undefined ? Math.max(0, Math.round(finiteNum(v)! * fps)) : undefined;
   if (toFrames(entry.fadeInSeconds) !== undefined) plan.fadeInFrames = toFrames(entry.fadeInSeconds);
   if (toFrames(entry.fadeOutSeconds) !== undefined) plan.fadeOutFrames = toFrames(entry.fadeOutSeconds);
+  if (entry.entrance !== undefined) {
+    if (it.kind === 'audio') return { error: 'entrance motion preset is not supported on audio clips' };
+    const parsed = parseMotionPresetArg(entry.entrance, 'entrance');
+    if (parsed.error) return { error: parsed.error };
+    plan.entrance = parsed.preset;
+  }
+  if (entry.exit !== undefined) {
+    if (it.kind === 'audio') return { error: 'exit motion preset is not supported on audio clips' };
+    const parsed = parseMotionPresetArg(entry.exit, 'exit');
+    if (parsed.error) return { error: parsed.error };
+    plan.exit = parsed.preset;
+  }
+  if (entry.focusWindows !== undefined) {
+    if (it.kind === 'audio') return { error: 'focusWindows is not supported on audio clips' };
+    const parsed = parseFocusWindowsArg(entry.focusWindows);
+    if (parsed.error) return { error: parsed.error };
+    plan.focusWindows = parsed.focusWindows;
+  }
+  if (entry.anchor !== undefined) {
+    const parsed = parseAnchorArg(entry.anchor);
+    if (parsed.error) return { error: parsed.error };
+    plan.anchor = parsed.anchor;
+  }
   if (entry.keyframes !== undefined) {
     // generic keyframes (PRD §4.5), item-local frames — per-prop support by clip
     // kind (visual: x/y/scale/rotation/opacity; audio/video: volume). The reducer
@@ -292,7 +297,7 @@ export function validateGenericUpdate(
 
   const FIELDS = [
     'track', 'startFrame', 'durationInFrames', 'srcInFrame', 'props', 'volume',
-    'fadeInFrames', 'fadeOutFrames', 'keyframes', 'filters', 'transform',
+    'fadeInFrames', 'fadeOutFrames', 'entrance', 'exit', 'focusWindows', 'anchor', 'keyframes', 'filters', 'transform',
     'backgroundFill', 'backgroundFillStrength', 'speed', 'clearKeyframes',
   ];
   if (!FIELDS.some((k) => k in plan)) {
@@ -312,11 +317,17 @@ export function validateSlipUpdate(
     if (entry.operation === 'replace_media' || entry.operation === 'relink_media') {
       return validateMediaSourceUpdate(state, entry, assets);
     }
+    if (entry.operation === 'sync_anchored_motion') {
+      const itemRef = entry.itemId ?? entry.id;
+      const target = itemRef ? findItem(state.items, itemRef) : null;
+      if (itemRef && !target) return { ok: false, error: `item not found: ${String(itemRef)}`, code: 'unknown-item' };
+      return { ok: true, plan: 'syncAnchoredMotion', ...(target ? { itemId: target.id } : {}) };
+    }
     return {
       ok: false,
       error: `update operation not supported: ${String(entry.operation)}`,
       code: 'unknown-operation',
-      supported: ['slip', 'replace_media', 'relink_media'],
+      supported: ['slip', 'replace_media', 'relink_media', 'sync_anchored_motion'],
     };
   }
   const unknown = rejectUnknownFields(entry, SLIP_UPDATE_KEYS);
@@ -350,104 +361,6 @@ export function validateGenericDelete(state: TimelineState, entry: Record<string
   const it = findItem(state.items, itemRef);
   if (!it) return { error: `item not found: ${String(itemRef ?? '')}` };
   return { ok: true, kind: it.kind, plan: 'genericDelete', itemId: it.id, ripple: entry.ripple === true };
-}
-
-const isHexColor = (value: unknown): value is string => (
-  typeof value === 'string' && /^#([\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i.test(value.trim())
-);
-
-/**
- * Authored text / solid adds — no pool assetId. Props land at creation so one
- * edit_item.adds entry can place a titled lower-third or solid fill.
- */
-export function validateAuthoredAdd(
-  state: TimelineState,
-  entry: Record<string, unknown>,
-): OpResult {
-  const type = String(entry.type ?? '');
-  if (!AUTHORED_ADD_KINDS.has(type)) {
-    return { error: `authored add type not supported: ${type}`, supported: [...AUTHORED_ADD_KINDS] };
-  }
-  const unknown = rejectUnknownFields(entry, AUTHORED_ADD_KEYS);
-  if (unknown) return { error: unknown };
-  if (entry.assetId !== undefined) {
-    return { error: `${type} is authored — do not pass assetId; set text/color/name props directly` };
-  }
-  const track = resolveTrackId(state, entry.track ?? entry.trackId ?? 'V1', 'video')
-    ?? defaultTrackId(state, 'video');
-  if (!track) return { error: 'no video track for placement — create one first with edit_track action=create json={"trackType":"video"}' };
-  const startFrame = finiteNum(entry.startFrame) ?? finiteNum(entry.fromFrame);
-  const durationInFrames = finiteNum(entry.durationInFrames);
-  const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : undefined;
-  if (type === 'solid') {
-    const color = isHexColor(entry.color) ? entry.color.trim() : '#1a1a1a';
-    return {
-      ok: true,
-      kind: 'solid',
-      plan: 'addSolid',
-      track,
-      color,
-      ...(name ? { name } : {}),
-      ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
-      ...(durationInFrames !== undefined && durationInFrames > 0
-        ? { durationInFrames: Math.round(durationInFrames) }
-        : {}),
-    };
-  }
-  const text = typeof entry.text === 'string' && entry.text.trim() ? entry.text.trim() : 'Text';
-  const color = isHexColor(entry.color) ? entry.color.trim() : '#ffffff';
-  const fontSize = finiteNum(entry.fontSize);
-  const fontWeight = finiteNum(entry.fontWeight);
-  const fontFamily = typeof entry.fontFamily === 'string' && entry.fontFamily.trim() ? entry.fontFamily.trim() : undefined;
-  const fontStyle = entry.fontStyle === 'italic' || entry.fontStyle === 'normal' ? entry.fontStyle : undefined;
-  const letterSpacing = finiteNum(entry.letterSpacing)
-    ?? (typeof entry.letterSpacing === 'string' && entry.letterSpacing.trim() ? entry.letterSpacing.trim() : undefined);
-  const lineHeight = finiteNum(entry.lineHeight);
-  const textShadow = typeof entry.textShadow === 'string' ? entry.textShadow.trim() : undefined;
-  const bgColor = typeof entry.bgColor === 'string' && entry.bgColor.trim() ? entry.bgColor.trim() : undefined;
-  const bgBorder = typeof entry.bgBorder === 'string' ? entry.bgBorder.trim() : undefined;
-  const bgRadius = finiteNum(entry.bgRadius);
-  const bgPaddingX = finiteNum(entry.bgPaddingX);
-  const bgPaddingY = finiteNum(entry.bgPaddingY);
-  const bgBlur = finiteNum(entry.bgBlur);
-  const bgShadow = typeof entry.bgShadow === 'string' ? entry.bgShadow.trim() : undefined;
-  const hasBgProp = bgColor !== undefined || bgBorder !== undefined || bgRadius !== undefined
-    || bgPaddingX !== undefined || bgPaddingY !== undefined || bgBlur !== undefined || bgShadow !== undefined;
-  const bgEnabled = typeof entry.bgEnabled === 'boolean'
-    ? entry.bgEnabled
-    : (hasBgProp ? true : undefined);
-  const align = entry.align === 'left' || entry.align === 'right' || entry.align === 'center'
-    ? entry.align
-    : 'center';
-  return {
-    ok: true,
-    kind: 'text',
-    plan: 'addText',
-    track,
-    text,
-    color,
-    align,
-    ...(name ? { name } : {}),
-    ...(fontSize !== undefined && fontSize > 0 ? { fontSize } : {}),
-    ...(fontWeight !== undefined && fontWeight > 0 ? { fontWeight } : {}),
-    ...(fontFamily ? { fontFamily } : {}),
-    ...(fontStyle ? { fontStyle } : {}),
-    ...(letterSpacing !== undefined ? { letterSpacing } : {}),
-    ...(lineHeight !== undefined && lineHeight > 0 ? { lineHeight } : {}),
-    ...(textShadow !== undefined ? { textShadow } : {}),
-    ...(bgEnabled !== undefined ? { bgEnabled } : {}),
-    ...(bgColor !== undefined ? { bgColor } : {}),
-    ...(bgBorder !== undefined ? { bgBorder } : {}),
-    ...(bgRadius !== undefined && bgRadius >= 0 ? { bgRadius } : {}),
-    ...(bgPaddingX !== undefined && bgPaddingX >= 0 ? { bgPaddingX } : {}),
-    ...(bgPaddingY !== undefined && bgPaddingY >= 0 ? { bgPaddingY } : {}),
-    ...(bgBlur !== undefined && bgBlur >= 0 ? { bgBlur } : {}),
-    ...(bgShadow !== undefined ? { bgShadow } : {}),
-    ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
-    ...(durationInFrames !== undefined && durationInFrames > 0
-      ? { durationInFrames: Math.round(durationInFrames) }
-      : {}),
-  };
 }
 
 // Validate placement of an existing pool asset. submit/import only registers it;

@@ -3,6 +3,7 @@ import type { AgentToolSchema } from '../tool-schema';
 import { defaultTrackId, resolveTrackId, trackAlias } from '../../editor/types';
 import type { MediaAsset } from '../../editor/types';
 import { prepareTemplate } from '../../template-host';
+import { validateCuesProp } from '../../template-host/occMotion';
 import { generateAgentText } from '../client';
 import { designStyleHint } from '../systemPrompt';
 import { execCoreDataTool } from './core-data-tools';
@@ -64,11 +65,20 @@ function execTemplateCatalog(name: string, args: Args, ctx: AgentContext): unkno
   const matches = ctx.templates.filter((template) => template.name.toLowerCase().includes(query));
   if (!matches.length) return { error: `no template matching "${args.templateName}"`, available: ctx.templates.map((template) => template.name) };
   const template = matches[0];
+  let resolvedTemplate = template;
+  if (args.props && typeof args.props === 'object' && !Array.isArray(args.props)) {
+    const propsObj = args.props as Record<string, unknown>;
+    if (propsObj.cues !== undefined) {
+      const parsed = validateCuesProp(propsObj.cues);
+      if (parsed.error) return { error: parsed.error };
+    }
+    resolvedTemplate = { ...template, props: { ...template.props, ...propsObj } };
+  }
   const state = ctx.getState();
   const track = resolveTrackId(state, args.track ?? 'V1', 'video') ?? defaultTrackId(state, 'video');
   if (!track) return { error: 'no video track; create one with edit_track first' };
   const startFrame = typeof args.startFrame === 'number' ? args.startFrame : undefined;
-  ctx.commands.addMotionGraphic(template, { track, startFrame, ripple: args.ripple === true });
+  ctx.commands.addMotionGraphic(resolvedTemplate, { track, startFrame, ripple: args.ripple === true });
   return { ok: true, added: template.name, trackId: track, track: trackAlias(ctx.getState(), track) };
 }
 

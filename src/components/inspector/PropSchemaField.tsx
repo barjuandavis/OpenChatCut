@@ -5,12 +5,15 @@ import { FONT_CATALOG } from '../../fonts/googleFonts';
 import { useT } from '../../i18n/locale';
 import { importMedia } from '../../media/upload';
 import { resolveInspectorTextAreaRows } from './inspectorTextArea';
+import { TemplateCuesField } from './TemplateCuesField';
 
 interface PropSchemaFieldProps {
   spec: PropSpec;
   mixed?: boolean;
   value: unknown;
   onChange: (value: unknown) => void;
+  localFrame?: number;
+  onSeekLocal?: (frame: number) => void;
 }
 
 const FIELD_STYLE: CSSProperties = {
@@ -33,7 +36,8 @@ export function PropSchemaField(props: PropSchemaFieldProps) {
   );
 }
 
-function PropControl({ spec, value, onChange }: PropSchemaFieldProps): ReactNode {
+function PropControl({ spec, value, onChange, localFrame, onSeekLocal }: PropSchemaFieldProps): ReactNode {
+  if (spec.type === 'cues' || spec.key === 'cues') return <TemplateCuesField value={value} onChange={onChange} localFrame={localFrame} onSeekLocal={onSeekLocal} />;
   if (spec.type === 'boolean') return <input type="checkbox" checked={!!value} onChange={(event) => onChange(event.target.checked)} style={{ accentColor: theme.accent }} />;
   if (spec.type === 'color') return <input type="color" value={String(value ?? '#000000')} onChange={(event) => onChange(event.target.value)} />;
   if (spec.type === 'number') return <NumberField spec={spec} value={value} onChange={onChange} />;

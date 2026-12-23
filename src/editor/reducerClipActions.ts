@@ -186,6 +186,44 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
           return { ...it, fadeInFrames, fadeOutFrames };
         }),
       };
+    case 'setMotion':
+      if (lockedItem(s, a.id)) return s;
+      return {
+        ...s,
+        items: s.items.map((it) => {
+          if (it.id !== a.id) return it;
+          const next = { ...it };
+          if (a.entrance === null) delete next.entrance;
+          else if (a.entrance !== undefined) next.entrance = a.entrance;
+          if (a.exit === null) delete next.exit;
+          else if (a.exit !== undefined) next.exit = a.exit;
+          return next;
+        }),
+      };
+    case 'setFocusWindows':
+      if (lockedItem(s, a.id)) return s;
+      return {
+        ...s,
+        items: s.items.map((it) => {
+          if (it.id !== a.id) return it;
+          const next = { ...it };
+          if (!a.focusWindows || a.focusWindows.length === 0) delete next.focusWindows;
+          else next.focusWindows = a.focusWindows;
+          return next;
+        }),
+      };
+    case 'setAnchor':
+      if (lockedItem(s, a.id)) return s;
+      return {
+        ...s,
+        items: s.items.map((it) => {
+          if (it.id !== a.id) return it;
+          const next = { ...it };
+          if (!a.anchor) delete next.anchor;
+          else next.anchor = a.anchor;
+          return next;
+        }),
+      };
     case 'setTransform':
       if (lockedItem(s, a.id)) return s;
       return {

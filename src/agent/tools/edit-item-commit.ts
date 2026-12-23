@@ -21,7 +21,7 @@ export function commitPlan(ctx: AgentContext, plan: OpResult, ripple = false): O
   if (name === 'addText') return commitTextPlan(ctx, plan, ripple);
   if (name === 'addSolid') return commitSolidPlan(ctx, plan, ripple);
   if (name === 'genericUpdate' || name === 'genericDelete' || name === 'slip'
-    || name === 'replaceMedia' || name === 'relinkMedia') {
+    || name === 'replaceMedia' || name === 'relinkMedia' || name === 'syncAnchoredMotion') {
     return applyGeneric(plan, ctx.commands) ?? { error: `unknown plan ${name}` };
   }
   return { error: `unknown plan ${name}` };
@@ -211,6 +211,16 @@ function commitTextPlan(ctx: AgentContext, plan: OpResult, ripple: boolean): OpR
     bgBlur: plan.bgBlur as number | undefined,
     bgShadow: plan.bgShadow as string | undefined,
     align: plan.align as 'left' | 'center' | 'right' | undefined,
+    reveal: plan.reveal as 'none' | 'words' | 'lines' | 'typewriter' | undefined,
+    revealStaggerMs: plan.revealStaggerMs as number | undefined,
+    revealDurationFrames: plan.revealDurationFrames as number | undefined,
+    revealCaret: plan.revealCaret as boolean | undefined,
+    revealStartFrame: plan.revealStartFrame as number | undefined,
+    highlights: plan.highlights as Array<{ phrase: string; startFrame: number; durationFrames?: number; color?: string }> | undefined,
+    strokeWidth: plan.strokeWidth as number | undefined,
+    strokeColor: plan.strokeColor as string | undefined,
+    fillTransparent: plan.fillTransparent as boolean | undefined,
+    maxWidth: plan.maxWidth as number | undefined,
   });
   return {
     ok: true,
@@ -235,6 +245,11 @@ function commitSolidPlan(ctx: AgentContext, plan: OpResult, ripple: boolean): Op
     startFrame: plan.startFrame as number | undefined,
     durationInFrames: plan.durationInFrames as number | undefined,
     color: plan.color as string | undefined,
+    gradient: plan.gradient as string | undefined,
+    pattern: plan.pattern as 'none' | 'grid' | 'dots' | undefined,
+    patternColor: plan.patternColor as string | undefined,
+    patternSize: plan.patternSize as number | undefined,
+    patternOpacity: plan.patternOpacity as number | undefined,
     name: plan.name as string | undefined,
     ripple,
   });

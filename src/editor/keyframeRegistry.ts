@@ -80,6 +80,12 @@ export const KEYFRAME_PROPERTY_REGISTRY: Record<KeyframeProp, KeyframePropertyDe
     toTransformPatch: (borderRadius) => ({ borderRadius }),
     format: (value) => `${compact(value)}px`,
   },
+  blur: {
+    id: 'blur', label: "Blur", valueRange: [0, 60], editorRange: [0, 30],
+    step: 1, defaultValue: 0, supports: visual,
+    getBaseValue: (item) => item.filters?.blur ?? 0,
+    format: (value) => `${compact(value)}px`,
+  },
   cropLeft: {
     id: 'cropLeft', label: "Crop Left", valueRange: [0, 0.99], editorRange: [0, 0.95],
     step: 0.01, defaultValue: 0, supports: visual,

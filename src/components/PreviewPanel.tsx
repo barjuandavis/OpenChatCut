@@ -36,6 +36,7 @@ import type { SlipPreview } from '../editor/slip';
 import { SlipTwoUpPreview } from './SlipTwoUpPreview';
 import { PREVIEW_SHARED_AUDIO_TAGS } from './previewAudioPool';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
+import { checkLayoutPreflight } from '../editor/captionAnchor';
 import { SAFE_ZONE_PRESETS, type SafeZonePresetId } from '../geometry/safeZones';
 import { PreviewTransformOverlay } from './preview/PreviewTransformOverlay';
 import { fitPreviewCanvasSize, previewPaddedClientSize, previewStageContentSize, type PreviewCanvasSize } from './preview/previewCanvasGeometry';
@@ -450,7 +451,7 @@ export const PreviewPanel = memo(function PreviewPanel({
                     : t('Shader preview unavailable; showing unprocessed source')}
               </div>
             )}
-            {showSafe && <SafeZoneOverlay preset={safePreset} />}
+            {showSafe && <SafeZoneOverlay preset={safePreset} warnings={checkLayoutPreflight(state).warnings} />}
             {pickMode && <RegionPickOverlay state={state} playerRef={playerRef} />}
             {!pickMode && !fullscreen && transformApi && (
               <PreviewTransformOverlay state={state} playerRef={playerRef} {...transformApi} />

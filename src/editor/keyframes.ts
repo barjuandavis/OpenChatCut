@@ -5,16 +5,22 @@
 // de-Casteljau-subdivided, never approximated).
 import type { ItemKeyframes, Keyframe, KeyframeEasing, KeyframeProp } from './types.js';
 
-/** CSS timing-function control points for the named easings. */
-const NAMED_BEZIER: Record<string, readonly [number, number, number, number]> = {
+/** CSS & editorial timing-function control points for the named easings. */
+export const NAMED_BEZIER: Record<string, readonly [number, number, number, number]> = {
   easeIn: [0.42, 0, 1, 1],
   easeOut: [0, 0, 0.58, 1],
   easeInOut: [0.42, 0, 0.58, 1],
+  editorial: [0.2, 0.7, 0.2, 1],
+  snappy: [0.22, 1, 0.36, 1],
+  spring: [0.3, 1.6, 0.5, 1],
+  overshoot: [0.2, 1.2, 0.4, 1],
+  sweep: [0.7, 0, 0.2, 1],
 };
 
 /** boundary validation for LLM/user-supplied easing values. */
 export function isValidEasing(e: unknown): e is KeyframeEasing {
-  if (e === 'linear' || e === 'easeIn' || e === 'easeOut' || e === 'easeInOut') return true;
+  if (e === 'linear') return true;
+  if (typeof e === 'string' && Object.prototype.hasOwnProperty.call(NAMED_BEZIER, e)) return true;
   return Array.isArray(e) && e.length === 4 && e.every((n) => typeof n === 'number' && Number.isFinite(n));
 }
 
@@ -130,9 +136,10 @@ function subdivideEasing(easing: KeyframeEasing | undefined, p: number): {
   const [mx, my] = lerpPt(r1, r2, t);
   if (mx <= 1e-6 || mx >= 1 - 1e-6) return { my }; // cut at a segment end → nothing to subdivide
   // ponytail: a flat half (my≈0 or ≈1) is value-constant, its curve shape is unobservable → linear
-  const left: KeyframeEasing | undefined = my <= 1e-6 ? undefined
+  // Use Math.abs because overshooting easings (spring/overshoot) can have my > 1 or my < 0.
+  const left: KeyframeEasing | undefined = Math.abs(my) <= 1e-6 ? undefined
     : [q1[0] / mx, q1[1] / my, r1[0] / mx, r1[1] / my];
-  const right: KeyframeEasing | undefined = 1 - my <= 1e-6 ? undefined
+  const right: KeyframeEasing | undefined = Math.abs(1 - my) <= 1e-6 ? undefined
     : [(r2[0] - mx) / (1 - mx), (r2[1] - my) / (1 - my), (q3[0] - mx) / (1 - mx), (q3[1] - my) / (1 - my)];
   return { my, left, right };
 }

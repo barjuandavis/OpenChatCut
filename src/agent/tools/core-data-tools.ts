@@ -7,6 +7,7 @@ import {
   trackKind,
   type AspectFit,
 } from '../../editor/types';
+import { checkLayoutPreflight } from '../../editor/captionAnchor';
 import { projectTimelineItem } from './timeline-item-projection';
 
 type Args = Record<string, unknown>;
@@ -57,6 +58,7 @@ function readTimeline(ctx: AgentContext): unknown {
       incomingItemId: transition.incomingItemId,
       trackId: transition.trackId,
     })),
+    layoutWarnings: checkLayoutPreflight(state).warnings,
   };
 }
 

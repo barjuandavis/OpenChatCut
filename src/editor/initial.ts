@@ -1,18 +1,20 @@
 import templatesJson from '../../assets/templates/openchatcut-templates.json';
 import socialShortsJson from '../../assets/templates/social-shorts-templates.json';
 import kouboScenesJson from '../../assets/templates/koubo-scenes-templates.json';
+import { EDITORIAL_TEMPLATES } from './editorialTemplates';
 import type { Tpl } from '../types';
 import type { TimelineState } from './types';
 
 // The template library + the first-run seed project. Shared by the loader shell
 // (fallback when nothing is persisted) and the editor (agent context / library).
 // 211 items (openchatcut-templates.json) + vertical screen self-media social-shorts (9:16)
-// + Oral broadcast scenes koubo-scenes (background + characters through the window, both horizontal and vertical).
-// The old koubo-dual preview is too rough and has been removed from the shelves. Please do not merge it again - koubo-scenes is a replacement.
+// + Oral broadcast scenes koubo-scenes (background + characters through the window, both horizontal and vertical)
+// + Editorial Kit native templates (StackedBoard, CountHero, FlowDiagram, CalloutNote, EndCard).
 export const TEMPLATES = [
   ...(templatesJson as Tpl[]),
   ...(socialShortsJson as Tpl[]),
   ...(kouboScenesJson as Tpl[]),
+  ...EDITORIAL_TEMPLATES,
 ];
 
 const pick = (name: string): Tpl => TEMPLATES.find((t) => t.name.includes(name)) ?? TEMPLATES[0];

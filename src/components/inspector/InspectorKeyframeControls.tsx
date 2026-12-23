@@ -100,7 +100,7 @@ export function SliderRow({
 }
 
 /** per-property keyframe API handed down by InspectorPanel (playhead in item-local frames) */
-interface KfApi {
+export interface KfApi {
   localFrame: number;
   /**
    * Whether the playhead actually falls within this clip. localFrame is sandwiched into [0, dur), so the playhead is in the clip
@@ -113,15 +113,22 @@ interface KfApi {
   seekLocal: (frame: number) => void;
 }
 
-const EASING_OPTIONS: { value: 'linear' | 'easeIn' | 'easeOut' | 'easeInOut'; label: string }[] = [
-  { value: 'linear', label: "Linear" }, { value: 'easeIn', label: "Ease In" },
-  { value: 'easeOut', label: "Ease Out" }, { value: 'easeInOut', label: "Ease In-Out" },
+const EASING_OPTIONS: { value: Exclude<KeyframeEasing, [number, number, number, number]>; label: string }[] = [
+  { value: 'linear', label: "Linear" },
+  { value: 'easeIn', label: "Ease In" },
+  { value: 'easeOut', label: "Ease Out" },
+  { value: 'easeInOut', label: "Ease In-Out" },
+  { value: 'editorial', label: "Editorial" },
+  { value: 'snappy', label: "Snappy" },
+  { value: 'spring', label: "Spring" },
+  { value: 'overshoot', label: "Overshoot" },
+  { value: 'sweep', label: "Sweep" },
 ];
 
 // end-of-row keyframe rail (PRD §4.5; UI imitates reframe keyframe mode, custom layout):
 // ◆ punches/updates at the playhead (filled when one sits there), ‹ › jump
 // between keyframes, × deletes the one under the playhead, plus segment easing.
-function KfCell({ kfs, localFrame, inRange, punchValue, onSet, onRemove, onSeekLocal }: {
+export function KfCell({ kfs, localFrame, inRange, punchValue, onSet, onRemove, onSeekLocal }: {
   kfs: Keyframe[] | undefined;
   localFrame: number;
   inRange: boolean;
@@ -205,8 +212,8 @@ export function TransformControl({
   const crop = normalizedFlexCrop(item.transform?.crop);
   const rows = KEYFRAME_PROPS
     .map(getKeyframePropertyDefinition)
-    // Volume is not part of the transform stack — VolumeControl has its own keyframe track
-    .filter((definition) => definition.id !== 'volume' && definition.supports(item));
+    // Volume and Blur live in their own controls (Audio / Video tabs)
+    .filter((definition) => definition.id !== 'volume' && definition.id !== 'blur' && definition.supports(item));
   return (
     <div className="cc-insp-stack">
       {rows.map((r) => {

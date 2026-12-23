@@ -7,7 +7,7 @@ export const MG_CODE_TOOL_SCHEMAS: AgentToolSchema[] = [
       'Create a new Motion Graphic asset from inline React/JSX code.',
       'Required: code, name, width, height. Duration via durationInFrames or durationInSeconds.',
       'The COMPLETE JSX must be in this single call — no declare-first-fill-later; a call without code is rejected.',
-      'Code must pass the local MG sandbox (same as edit_asset). Does not auto-place on the timeline —',
+      'Code must pass the local MG sandbox (same as edit_asset). Injected sandbox globals include Remotion primitives plus occMotion ({ enter, spring, ease, tweenRect, highlightSweep, typedText, evalCues }) for editorial motion and stateful props.cues ([{ atFrame, label?, state }]). Does not auto-place on the timeline —',
       'use edit_item / add_motion_graphic / manage_media_pool to place after.',
     ].join(' '),
     input_schema: {

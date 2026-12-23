@@ -12,8 +12,8 @@ export function ClipWrapper({ item, frameOffset = 0, hiddenByCaptions = false, f
   children: (borderRadius: number) => ReactNode;
 }) {
   const frame = useCurrentFrame() + frameOffset;
-  const { width, height } = useVideoConfig();
-  const appearance = appearanceAt(item, frame, hiddenByCaptions, { width, height }, fit);
+  const { width, height, fps } = useVideoConfig();
+  const appearance = appearanceAt(item, frame, hiddenByCaptions, { width, height }, fit, fps);
   let foreground = children(appearance.borderRadius);
   if (item.zoom) {
     const zoom = zoomAt(item.zoom, frame, item.durationInFrames);

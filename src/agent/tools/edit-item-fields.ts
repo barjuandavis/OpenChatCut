@@ -79,7 +79,7 @@ export function didYouMean(got: string, allowed: readonly string[]): string | nu
 
 /** Clip-level fields that belong on generic audio/video updates — not effect rows. */
 export const CLIP_LEVEL_UPDATE_KEYS = [
-  'volume', 'fadeInSeconds', 'fadeOutSeconds', 'keyframes', 'clearKeyframes',
+  'volume', 'fadeInSeconds', 'fadeOutSeconds', 'entrance', 'exit', 'focusWindows', 'anchor', 'keyframes', 'clearKeyframes',
   'srcInFrame', 'sourceStartFrame', 'sourceDurationInFrames', 'assetId',
   'fromFrame', 'startFrame', 'durationInFrames', 'props', 'track', 'trackId',
   'filters', 'transform', 'backgroundFill', 'backgroundFillStrength', 'speed', 'playbackRate',
@@ -103,6 +103,10 @@ export function hasEffectOnlyUpdateSignals(entry: Record<string, unknown>): bool
       && entry.keyframes === undefined
       && entry.fadeInSeconds === undefined
       && entry.fadeOutSeconds === undefined
+      && entry.entrance === undefined
+      && entry.exit === undefined
+      && entry.focusWindows === undefined
+      && entry.anchor === undefined
       && entry.filters === undefined
       && entry.transform === undefined
       && entry.backgroundFill === undefined

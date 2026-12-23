@@ -4,8 +4,11 @@ import type { Tpl } from '../../types';
 import type { SelectedPreviewStatus } from '../../gl/previewAdapter';
 import type { SlipPlan, SlipResult } from '../../editor/slip';
 import type {
+  ClipCaptionAnchor,
   ClipEffect,
   ClipFilters,
+  ClipFocusWindow,
+  ClipMotionPreset,
   ClipTransform,
   KeyframeEasing,
   KeyframeProp,
@@ -67,6 +70,11 @@ export interface InspectorPanelProps {
   normalizeAudio?: NormalizeAudioControlProps;
   onItemVolumeChange: (volume: number) => void;
   onItemFadeChange: (fade: FadePatch) => void;
+  onItemMotionChange?: (motion: { entrance?: ClipMotionPreset | null; exit?: ClipMotionPreset | null }) => void;
+  onItemFocusWindowsChange?: (focusWindows: ClipFocusWindow[] | null) => void;
+  captionCues?: ReadonlyArray<{ trackId: string; cueIndex: number; text: string; startFrame: number }>;
+  onItemAnchorChange?: (anchor: ClipCaptionAnchor | null) => void;
+  onSyncAnchoredMotion?: () => void;
   onItemTransformChange: (patch: ClipTransform) => void;
   onItemCropChange: (edge: FlexCropEdge, value: number) => void;
   onItemFiltersChange: (patch: ClipFilters) => void;

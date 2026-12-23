@@ -71,9 +71,12 @@ export interface ZoomEffect {
 }
 
 /** easing of a generic keyframe SEGMENT (this keyframe → the next): named CSS
- * curves or a cubic-bezier control tuple [x1,y1,x2,y2]. Default linear.
+ * or editorial curves, or a cubic-bezier control tuple [x1,y1,x2,y2]. Default linear.
  * (PRD §4.5 "bezier easing"; storage format is customized.) */
-export type KeyframeEasing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | [number, number, number, number];
+export type NamedKeyframeEasing =
+  | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut'
+  | 'editorial' | 'snappy' | 'spring' | 'overshoot' | 'sweep';
+export type KeyframeEasing = NamedKeyframeEasing | [number, number, number, number];
 
 /** one generic transform keyframe. `frame` is the item-LOCAL edited frame
  * (0 = clip start), so keyframes travel with the clip when it moves. */
@@ -83,9 +86,9 @@ export interface Keyframe {
   easing?: KeyframeEasing;
 }
 
-/** keyframable properties (PRD §4.5: Position/scale/transparency/rotation can be K frames; crop edges & volume are also keyframable) */
+/** keyframable properties (PRD §4.5: Position/scale/transparency/rotation can be K frames; crop edges, blur & volume are also keyframable) */
 export type KeyframeProp =
-  | 'x' | 'y' | 'scale' | 'scaleX' | 'scaleY' | 'rotation' | 'opacity' | 'borderRadius'
+  | 'x' | 'y' | 'scale' | 'scaleX' | 'scaleY' | 'rotation' | 'opacity' | 'borderRadius' | 'blur'
   | 'cropLeft' | 'cropTop' | 'cropRight' | 'cropBottom'
   | 'volume';
 /** per-prop sparse keyframe curves on an item (sorted by frame — reducer invariant) */
@@ -111,6 +114,29 @@ export interface SourcePixelCrop {
   height: number;
 }
 
+/** Built-in clip entrance / exit motion presets (film-kit motion score). */
+export type ClipMotionPresetType =
+  | 'fade' | 'rise' | 'land' | 'drop' | 'letter' | 'stage' | 'stamp' | 'result' | 'pop';
+
+export interface ClipMotionPreset {
+  type: ClipMotionPresetType;
+  /** Preset duration in frames (defaults to the preset's editorial duration). */
+  durationFrames?: number;
+  /** Optional displacement distance in px for directional presets. */
+  distancePx?: number;
+  /** Optional overshoot scale multiplier (default 1). */
+  overshoot?: number;
+}
+
+/** Layered soft shadow token or custom CSS box-shadow string. */
+export type ClipElevation = 'none' | 'card' | 'board' | 'lift' | (string & {});
+
+/** Optional solid border rendered around the clip surface. */
+export interface ClipBorder {
+  width: number;
+  color: string;
+}
+
 /** per-clip visual transform (scale/position/rotation) — scale tab */
 export interface ClipTransform {
   /** Uniform scale 1 = 100%. Fallback when scaleX/scaleY are unset. */
@@ -125,10 +151,16 @@ export interface ClipTransform {
   y?: number;
   /** rotation in degrees */
   rotation?: number;
+  /** CSS transform-origin (default '50% 50%'). */
+  transformOrigin?: string;
   /** static layer opacity (0..1); keyframed opacity overrides this value */
   opacity?: number;
   /** clipped layer corner radius in composition pixels */
   borderRadius?: number;
+  /** Surface elevation depth token ('none' | 'card' | 'board' | 'lift') or custom CSS box-shadow. */
+  elevation?: ClipElevation;
+  /** Optional clip border { width, color }. */
+  border?: ClipBorder;
   /** Per-clip aspect fit override; defaults to timeline-wide fit when unset. */
   fit?: 'contain' | 'cover';
   /** Optional source-pixel crop rectangle (mapped to canvas space at render time). */
@@ -146,6 +178,26 @@ export interface ClipEffect {
   id: string;
   assetId: string;
   overrides?: Record<string, ClipEffectValue>;
+}
+
+/** Intra-clip focus window (item-local frames) easing lift, outline, and elevation over 250ms. */
+export interface ClipFocusWindow {
+  startFrame: number;
+  endFrame: number;
+  /** Vertical lift in px when focused (default 8). */
+  liftPx?: number;
+  /** Focus outline color (default '#2F5BEA'). */
+  outlineColor?: string;
+  /** Focus elevation token or custom CSS box-shadow (default 'lift'). */
+  elevation?: ClipElevation;
+}
+
+/** Optional caption-cue anchor so clip timing, focus windows, and cues can re-sync when captions shift. */
+export interface ClipCaptionAnchor {
+  captionTrackId?: string;
+  phrase?: string;
+  cueIndex?: number;
+  offsetFrames?: number;
 }
 
 export interface TimelineItem extends TranscriptCarrier {
@@ -200,6 +252,13 @@ export interface TimelineItem extends TranscriptCarrier {
    * for audio (edit_item fade, stored in seconds → frames). */
   fadeInFrames?: number;
   fadeOutFrames?: number;
+  /** Declarative entrance / exit motion presets evaluated in appearanceAt(). */
+  entrance?: ClipMotionPreset;
+  exit?: ClipMotionPreset;
+  /** Intra-clip focus windows (item-local frames) easing lift, outline, and shadow without splitting. */
+  focusWindows?: ClipFocusWindow[];
+  /** Optional caption-cue anchor for automated re-syncing when captions shift. */
+  anchor?: ClipCaptionAnchor;
   /** static transform for visual clips (scale/transform: scale, position, rotate) */
   transform?: ClipTransform;
   /** generic transform keyframes (PRD §4.5 Pen tool): per-prop curves in item-local

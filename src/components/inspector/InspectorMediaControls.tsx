@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import { FontFamilyPicker } from './FontFamilyPicker';
+import { TextEditorialControls } from './TextEditorialControls';
 import { textBackdropBorder, textBackdropColor, textBackdropRgba } from './textBackdrop';
 import { theme } from '../../theme';
 import type { TimelineItem, TransitionItem, TransitionType, ZoomEffect, ZoomShape } from '../../editor/types';
@@ -184,7 +185,7 @@ export function FadeControl({ item, mixed, fps, onChange }: { item: TimelineItem
 }
 
 // text clip content controls (text/fontSize/color/weight/align) — props-backed.
-export function TextControl({ item, mixed, onPropChange }: { item: TimelineItem; mixed?: (key: string) => boolean; onPropChange: (key: string, value: unknown) => void }) {
+export function TextControl({ item, mixed, onPropChange, getLocalFrame }: { item: TimelineItem; mixed?: (key: string) => boolean; onPropChange: (key: string, value: unknown) => void; getLocalFrame?: () => number }) {
   const t = useT();
   const p = item.props ?? {};
   const selStyle: CSSProperties = { background: theme.bg, color: theme.text, border: `0.5px solid ${theme.borderLight}`, borderRadius: 4, padding: '3px 5px' };
@@ -328,6 +329,9 @@ export function TextControl({ item, mixed, onPropChange }: { item: TimelineItem;
           </div>
         )}
       </div>
+
+      {/* 7. Reveals, Inline Highlights & Outlined Display Type */}
+      <TextEditorialControls item={item} onPropChange={onPropChange} getLocalFrame={getLocalFrame} />
     </div>
   );
 }

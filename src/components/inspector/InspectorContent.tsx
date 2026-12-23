@@ -9,7 +9,10 @@ import { hasFlexCrop, type FlexCropEdge } from '../../editor/flexCrop';
 import { PropSchemaField } from './PropSchemaField';
 import { TransformControl, VolumeControl } from './InspectorKeyframeControls';
 import { FadeControl, IsolateVoiceControl, SpeedControl, TextControl, TransitionControl, ZoomControl } from './InspectorMediaControls';
-import { BackgroundFillControl, EffectsControl, FilterControl, SectionLabel } from './InspectorVisualControls';
+import { BackgroundFillControl, EffectsControl, FilterControl, MotionPresetControl, SectionLabel, TransformSurfaceControl } from './InspectorVisualControls';
+import { SolidLayerControl } from './SolidLayerControl';
+import { FocusWindowsControl } from './FocusWindowsControl';
+import { CaptionAnchorControl } from './CaptionAnchorControl';
 import type { InspectorPanelProps } from './InspectorTypes';
 import { Vst3Control } from './Vst3Control';
 import { NormalizeAudioControl } from './NormalizeAudioControl';
@@ -129,7 +132,7 @@ function InspectorTabContent(props: InspectorContentProps) {
 
 function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps) {
   const t = useT();
-  const transformProps = KEYFRAME_PROPS.filter((prop) => prop !== 'volume' && getKeyframePropertyDefinition(prop).supports(item));
+  const transformProps = KEYFRAME_PROPS.filter((prop) => prop !== 'volume' && prop !== 'blur' && getKeyframePropertyDefinition(prop).supports(item));
   const cropActive = panel.selectedItems.some((entry) => hasFlexCrop(entry.transform?.crop));
   const resetDisabled = !transformProps.some((prop) => {
     const definition = getKeyframePropertyDefinition(prop);
@@ -147,7 +150,7 @@ function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps)
           />
         </>
       )}
-      {item.kind === 'text' && panel.selectedItems.every((entry) => entry.kind === 'text') && <><SectionLabel>{t('Text')}</SectionLabel><TextControl item={item} mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])} onPropChange={panel.onItemPropChange} /></>}
+      {item.kind === 'text' && panel.selectedItems.every((entry) => entry.kind === 'text') && <><SectionLabel>{t('Text')}</SectionLabel><TextControl item={item} mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])} onPropChange={panel.onItemPropChange} getLocalFrame={() => playheadLocal.localFrame} /></>}
       {panel.selectedItems.every((entry) => entry.kind !== 'audio') && <><SectionLabel onReset={() => panel.onResetItemKeyframes(transformProps)} resetDisabled={resetDisabled && !transformProps.some((prop) => isMixed(panel, (entry) => getKeyframePropertyDefinition(prop).getBaseValue(entry))) && !isMixed(panel, (entry) => entry.transform?.crop)}>{t('Transform')}</SectionLabel><TransformControl item={item} mixed={(prop) => {
         const definition = getKeyframePropertyDefinition(prop);
         return isMixed(panel, (entry) => entry.keyframes?.[prop] ?? definition.getBaseValue(entry));
@@ -156,14 +159,14 @@ function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps)
         set: panel.onSetItemKeyframe,
         remove: panel.onRemoveItemKeyframe,
         seekLocal: (frame) => panel.onSeek(item.startFrame + frame),
-      }} /></>}
-      {item.kind === 'solid' && panel.selectedItems.every((entry) => entry.kind === 'solid') && <SolidColorField item={item} mixed={isMixed(panel, (entry) => entry.props?.color ?? '#1a1a1a')} onChange={panel.onItemPropChange} />}
-      {item.kind === 'motion-graphic' && panel.selectedItems.every((entry) => entry.kind === 'motion-graphic' && entry.templateId === item.templateId) && <MotionGraphicFields item={item} schema={schema} mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])} onChange={panel.onItemPropChange} />}
+      }} /><TransformSurfaceControl item={item} mixedOrigin={isMixed(panel, (entry) => entry.transform?.transformOrigin ?? '50% 50%')} mixedElevation={isMixed(panel, (entry) => entry.transform?.elevation ?? 'none')} mixedBorder={isMixed(panel, (entry) => entry.transform?.border ?? null)} onChange={panel.onItemTransformChange} /></>}
+      {item.kind === 'solid' && panel.selectedItems.every((entry) => entry.kind === 'solid') && <><SectionLabel>{t('Solid')}</SectionLabel><SolidLayerControl item={item} mixed={isMixed(panel, (entry) => entry.props?.color ?? '#1a1a1a')} onChange={panel.onItemPropChange} /></>}
+      {item.kind === 'motion-graphic' && panel.selectedItems.every((entry) => entry.kind === 'motion-graphic' && entry.templateId === item.templateId) && <MotionGraphicFields item={item} schema={schema} mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])} onChange={panel.onItemPropChange} localFrame={playheadLocal.localFrame} onSeekLocal={(frame) => panel.onSeek(item.startFrame + frame)} />}
     </>
   );
 }
 
-function VideoTab({ panel, item }: InspectorContentProps) {
+function VideoTab({ panel, item, playheadLocal }: InspectorContentProps) {
   const t = useT();
   const filters = item.filters;
   const resetDisabled = Math.abs((filters?.brightness ?? 1) - 1) < 1e-6
@@ -191,8 +194,13 @@ function VideoTab({ panel, item }: InspectorContentProps) {
         brightness: isMixed(panel, (entry) => entry.filters?.brightness ?? 1),
         contrast: isMixed(panel, (entry) => entry.filters?.contrast ?? 1),
         saturate: isMixed(panel, (entry) => entry.filters?.saturate ?? 1),
-        blur: isMixed(panel, (entry) => entry.filters?.blur ?? 0),
-      }} onChange={panel.onItemFiltersChange} autoGrade={panel.autoGrade} />
+        blur: isMixed(panel, (entry) => entry.keyframes?.blur ?? entry.filters?.blur ?? 0),
+      }} onChange={panel.onItemFiltersChange} autoGrade={panel.autoGrade} onResetBlur={() => panel.onResetItemKeyframes(['blur'])} kf={{
+        ...playheadLocal,
+        set: panel.onSetItemKeyframe,
+        remove: panel.onRemoveItemKeyframe,
+        seekLocal: (frame) => panel.onSeek(item.startFrame + frame),
+      }} />
       {(item.kind === 'video' || item.kind === 'image') && panel.selectedItems.every((entry) => entry.kind === 'video' || entry.kind === 'image') && <><SectionLabel>{t('Effects')}</SectionLabel>{effectsMixed ? <div className="cc-insp-muted">{t('Selected clips have different effect stacks; unify the stacks before batch editing.')}</div> : <EffectsControl item={item} onChange={panel.onItemEffectsChange} previewStatus={panel.selectedPreviewStatuses?.find((status) => status.kind === 'effect' && status.targetId === item.id)} />}</>}
     </>
   );
@@ -221,7 +229,7 @@ function AudioTab({ panel, item, playheadLocal }: InspectorContentProps) {
   );
 }
 
-function AnimationTab({ panel, item }: InspectorContentProps) {
+function AnimationTab({ panel, item, playheadLocal }: InspectorContentProps) {
   const t = useT();
   const visual = panel.selectedItems.every((entry) => entry.kind !== 'audio');
   return (
@@ -237,28 +245,65 @@ function AnimationTab({ panel, item }: InspectorContentProps) {
       {item.kind === 'audio' && panel.selectedItems.length === 1 && <><SectionLabel>{t('Audio Transition')}</SectionLabel><TransitionControl transition={panel.transition} fps={panel.fps} onAdd={panel.onAddTransition} onSet={panel.onSetTransition} onRemove={panel.onRemoveTransition} audioMode /></>}
       <SectionLabel onReset={() => panel.onItemFadeChange({ fadeInFrames: 0, fadeOutFrames: 0 })} resetDisabled={(item.fadeInFrames ?? 0) === 0 && (item.fadeOutFrames ?? 0) === 0 && !isMixed(panel, (entry) => [entry.fadeInFrames ?? 0, entry.fadeOutFrames ?? 0])}>{t('Fade')}</SectionLabel>
       <FadeControl item={item} mixed={{ fadeInFrames: isMixed(panel, (entry) => entry.fadeInFrames ?? 0), fadeOutFrames: isMixed(panel, (entry) => entry.fadeOutFrames ?? 0) }} fps={panel.fps} onChange={panel.onItemFadeChange} />
+      {visual && panel.onItemMotionChange && (
+        <>
+          <SectionLabel
+            onReset={() => panel.onItemMotionChange!({ entrance: null, exit: null })}
+            resetDisabled={!item.entrance && !item.exit && !isMixed(panel, (entry) => [entry.entrance ?? null, entry.exit ?? null])}
+          >
+            {t('Motion')}
+          </SectionLabel>
+          <MotionPresetControl
+            item={item}
+            mixedEntrance={isMixed(panel, (entry) => entry.entrance ?? null)}
+            mixedExit={isMixed(panel, (entry) => entry.exit ?? null)}
+            onChange={panel.onItemMotionChange}
+          />
+        </>
+      )}
+      {visual && panel.onItemFocusWindowsChange && (
+        <>
+          <SectionLabel
+            onReset={() => panel.onItemFocusWindowsChange!(null)}
+            resetDisabled={!item.focusWindows?.length}
+          >
+            {t('Focus Windows')}
+          </SectionLabel>
+          <FocusWindowsControl
+            item={item}
+            localFrame={playheadLocal.localFrame}
+            fps={panel.fps}
+            onChange={panel.onItemFocusWindowsChange}
+          />
+        </>
+      )}
+      {panel.onItemAnchorChange && (
+        <>
+          <SectionLabel
+            onReset={() => panel.onItemAnchorChange!(null)}
+            resetDisabled={!item.anchor}
+          >
+            {t('Caption Anchor')}
+          </SectionLabel>
+          <CaptionAnchorControl
+            item={item}
+            captionCues={panel.captionCues ?? []}
+            onChange={panel.onItemAnchorChange}
+            onResync={panel.onSyncAnchoredMotion}
+          />
+        </>
+      )}
     </>
   );
 }
 
-function SolidColorField({ item, mixed, onChange }: { item: TimelineItem; mixed?: boolean; onChange: (key: string, value: unknown) => void }) {
-  const t = useT();
-  return (
-    <>
-      <SectionLabel>{t('Solid')}</SectionLabel>
-      <label className="cc-insp-mg-field">
-        <span>{t('Fill Color')}{mixed ? ' —' : ''}</span>
-        <input type="color" value={String(item.props?.color ?? '#1a1a1a')} onChange={(event) => onChange('color', event.target.value)} />
-      </label>
-    </>
-  );
-}
-
-function MotionGraphicFields({ item, schema, mixed, onChange }: {
+function MotionGraphicFields({ item, schema, mixed, onChange, localFrame, onSeekLocal }: {
   item: TimelineItem;
   schema: PropSpec[];
   mixed?: (key: string) => boolean;
   onChange: (key: string, value: unknown) => void;
+  localFrame?: number;
+  onSeekLocal?: (frame: number) => void;
 }) {
   const t = useT();
   if (schema.length === 0) return <div className="cc-insp-muted">{t('This template has no editable properties.')}</div>;
@@ -272,6 +317,8 @@ function MotionGraphicFields({ item, schema, mixed, onChange }: {
             mixed={mixed?.(field.key)}
             value={item.props?.[field.key]}
             onChange={(value) => onChange(field.key, value)}
+            localFrame={localFrame}
+            onSeekLocal={onSeekLocal}
           />)}
         </div>
         : group.fields.map((field) => <PropSchemaField
@@ -280,6 +327,8 @@ function MotionGraphicFields({ item, schema, mixed, onChange }: {
           mixed={mixed?.(field.key)}
           value={item.props?.[field.key]}
           onChange={(value) => onChange(field.key, value)}
+          localFrame={localFrame}
+          onSeekLocal={onSeekLocal}
         />))}
     </div>
   );

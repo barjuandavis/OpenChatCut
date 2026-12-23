@@ -1,5 +1,8 @@
 import type {
+  ClipCaptionAnchor,
   ClipFilters,
+  ClipFocusWindow,
+  ClipMotionPreset,
   ClipTransform,
   ItemKeyframes,
   Keyframe,
@@ -18,6 +21,10 @@ export interface GenericCommands {
   updateItemProps: (id: string, patch: Record<string, unknown>) => void;
   setItemVolume: (id: string, volume: number) => void;
   setItemFade: (id: string, fade: { fadeInFrames?: number; fadeOutFrames?: number }) => void;
+  setItemMotion?: (id: string, motion: { entrance?: ClipMotionPreset | null; exit?: ClipMotionPreset | null }) => void;
+  setItemFocusWindows?: (id: string, focusWindows: ClipFocusWindow[] | null) => void;
+  setItemAnchor?: (id: string, anchor: ClipCaptionAnchor | null) => void;
+  syncAnchoredMotion?: (itemId?: string) => { synced: number; skipped: number };
   setItemKeyframe: (id: string, prop: KeyframeProp, frame: number, value: number, easing?: Keyframe['easing']) => void;
   setItemFilters: (id: string, patch: ClipFilters) => void;
   setItemTransform: (id: string, patch: ClipTransform) => void;
@@ -46,6 +53,18 @@ export function applyGeneric(plan: OpResult, commands: GenericCommands): OpResul
     if (plan.volume !== undefined) commands.setItemVolume(id, plan.volume as number);
     if (plan.fadeInFrames !== undefined || plan.fadeOutFrames !== undefined) {
       commands.setItemFade(id, { fadeInFrames: plan.fadeInFrames as number | undefined, fadeOutFrames: plan.fadeOutFrames as number | undefined });
+    }
+    if ((plan.entrance !== undefined || plan.exit !== undefined) && commands.setItemMotion) {
+      commands.setItemMotion(id, {
+        entrance: plan.entrance as ClipMotionPreset | null | undefined,
+        exit: plan.exit as ClipMotionPreset | null | undefined,
+      });
+    }
+    if (plan.focusWindows !== undefined && commands.setItemFocusWindows) {
+      commands.setItemFocusWindows(id, plan.focusWindows as ClipFocusWindow[] | null);
+    }
+    if (plan.anchor !== undefined && commands.setItemAnchor) {
+      commands.setItemAnchor(id, plan.anchor as ClipCaptionAnchor | null);
     }
     if (plan.keyframes !== undefined) {
       // batch: one setKeyframe per point (same-frame overwrites in the reducer)
@@ -109,6 +128,10 @@ export function applyGeneric(plan: OpResult, commands: GenericCommands): OpResul
       src: plan.src,
       note: plan.note,
     };
+  }
+  if (plan.plan === 'syncAnchoredMotion') {
+    const result = commands.syncAnchoredMotion?.(plan.itemId ? String(plan.itemId) : undefined) ?? { synced: 0, skipped: 0 };
+    return { ok: true, plan: 'syncAnchoredMotion', ...result };
   }
   if (plan.plan === 'genericDelete') {
     if (plan.ripple === true) commands.rippleDeleteItem(id);

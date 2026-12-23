@@ -53,5 +53,9 @@ export function projectTimelineItem(
     volume: item.volume ?? null,
     fadeInFrames: item.fadeInFrames ?? null,
     fadeOutFrames: item.fadeOutFrames ?? null,
+    entrance: item.entrance ?? null,
+    exit: item.exit ?? null,
+    focusWindows: item.focusWindows ?? null,
+    anchor: item.anchor ?? null,
   };
 }

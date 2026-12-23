@@ -1,4 +1,7 @@
 import { copyTranscriptIdentity } from '../transcript/identity';
+import { buildSolidProps, buildTextProps } from './authoredProps';
+import { planAnchoredMotionSync } from './captionAnchor';
+import { bindDesignStyleToTemplateProps } from './editorialTemplates';
 import type { AtomicAction, ProjectDispatch } from './reduce';
 import { maxOrder, projectReduce } from './reduce';
 import { sourceRevisionOf } from './mediaSourceRevision';
@@ -184,7 +187,7 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
             name: at?.name ?? "Solid",
             width: 1920,
             height: 1080,
-            props: { color: at?.color ?? '#1a1a1a' },
+            props: buildSolidProps(at),
           },
         }, 'Add solid');
         return id;
@@ -200,7 +203,7 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
           templateId: tpl.id,
           name: tpl.name,
           code: tpl.code,
-          props: { ...tpl.props },
+          props: bindDesignStyleToTemplateProps(tpl, getDoc().designStyle),
           width: tpl.width,
           height: tpl.height,
         };
@@ -238,7 +241,6 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
       },
       addTextClip: (at) => {
         const id = uid('item');
-        const align = at?.align === 'left' || at?.align === 'right' ? at.align : 'center';
         // Text carries no intrinsic raster size, so its layout box must match
         // the canvas it lands on: a hardcoded 16:9 box cover-scales 1.78x (or
         // contain-scales to 56%) on a 9:16 canvas and mis-renders the title.
@@ -255,26 +257,7 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
             name: at?.name?.trim() || "Text",
             width: canvas?.width ?? 1920,
             height: canvas?.height ?? 1080,
-            props: {
-              text: at?.text?.trim() || 'Double-click to edit text',
-              fontSize: typeof at?.fontSize === 'number' && Number.isFinite(at.fontSize) ? at.fontSize : 96,
-              color: at?.color?.trim() || '#ffffff',
-              fontWeight: typeof at?.fontWeight === 'number' && Number.isFinite(at.fontWeight) ? at.fontWeight : 700,
-              align,
-              ...(at?.fontFamily ? { fontFamily: at.fontFamily } : {}),
-              ...(at?.fontStyle ? { fontStyle: at.fontStyle } : {}),
-              ...(at?.letterSpacing !== undefined ? { letterSpacing: at.letterSpacing } : {}),
-              ...(typeof at?.lineHeight === 'number' && Number.isFinite(at.lineHeight) ? { lineHeight: at.lineHeight } : {}),
-              ...(at?.textShadow !== undefined ? { textShadow: at.textShadow } : {}),
-              ...(at?.bgEnabled !== undefined ? { bgEnabled: at.bgEnabled } : {}),
-              ...(at?.bgColor !== undefined ? { bgColor: at.bgColor } : {}),
-              ...(at?.bgBorder !== undefined ? { bgBorder: at.bgBorder } : {}),
-              ...(typeof at?.bgRadius === 'number' && Number.isFinite(at.bgRadius) ? { bgRadius: at.bgRadius } : {}),
-              ...(typeof at?.bgPaddingX === 'number' && Number.isFinite(at.bgPaddingX) ? { bgPaddingX: at.bgPaddingX } : {}),
-              ...(typeof at?.bgPaddingY === 'number' && Number.isFinite(at.bgPaddingY) ? { bgPaddingY: at.bgPaddingY } : {}),
-              ...(typeof at?.bgBlur === 'number' && Number.isFinite(at.bgBlur) ? { bgBlur: at.bgBlur } : {}),
-              ...(at?.bgShadow !== undefined ? { bgShadow: at.bgShadow } : {}),
-            },
+            props: buildTextProps(at),
           },
         }, 'Add title');
         return id;
@@ -379,6 +362,14 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
       },
       setItemVolume: (id, volume) => dispatch({ type: 'setVolume', id, volume }),
       setItemFade: (id, fade) => dispatch({ type: 'setFade', id, ...fade }),
+      setItemMotion: (id, motion) => dispatch({ type: 'setMotion', id, ...motion }),
+      setItemFocusWindows: (id, focusWindows) => dispatch({ type: 'setFocusWindows', id, focusWindows }),
+      setItemAnchor: (id, anchor) => dispatch({ type: 'setAnchor', id, anchor }),
+      syncAnchoredMotion: (itemId) => {
+        const plan = planAnchoredMotionSync(activeTimeline(getDoc()), itemId);
+        if (plan.actions.length) dispatch({ type: 'batch', label: 'Re-sync anchored motion', actions: plan.actions });
+        return { synced: plan.synced.length, skipped: plan.skipped.length };
+      },
       setItemTransform: (id, patch) => dispatch({ type: 'setTransform', id, patch }),
       setItemFilters: (id, patch) => dispatch({ type: 'setFilters', id, patch }),
       setItemBackgroundFill: (id, enabled, strength) => dispatch({ type: 'setBackgroundFill', id, enabled, strength }),

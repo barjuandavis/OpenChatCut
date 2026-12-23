@@ -1,11 +1,13 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import './InspectorVisualControls.css';
 import { theme } from '../../theme';
-import type { ClipEffect, ClipEffectValue, ClipFilters, TimelineItem } from '../../editor/types';
+import type { ClipEffect, ClipEffectValue, ClipElevation, ClipFilters, ClipMotionPreset, ClipMotionPresetType, ClipTransform, TimelineItem } from '../../editor/types';
+import { CLIP_MOTION_PRESET_LABELS, CLIP_MOTION_PRESET_TYPES, DEFAULT_MOTION_DURATION_FRAMES } from '../../editor/clipMotion';
+import { sampleKeyframes } from '../../editor/keyframes';
 import { ALL_FX as FX_EFFECTS, LUT_EFFECTS } from '../../gl/fx/effects';
 import type { SelectedPreviewStatus } from '../../gl/previewAdapter';
 import { useT } from '../../i18n/locale';
-import { ColorParamInput, SliderRow } from './InspectorKeyframeControls';
+import { ColorParamInput, KfCell, SliderRow, type KfApi } from './InspectorKeyframeControls';
 import type { AutoGradeControlProps } from './InspectorTypes';
 import { PreviewFidelityStatus } from './PreviewFidelityStatus';
 export { BackgroundFillControl } from './BackgroundFillControl';
@@ -41,14 +43,18 @@ export function SectionLabel({
 }
 
 // brightness / contrast / saturation / blur implemented with CSS filters.
-export function FilterControl({ item, mixed, onChange, autoGrade }: {
+export function FilterControl({ item, mixed, onChange, autoGrade, kf, onResetBlur }: {
   item: TimelineItem;
   mixed?: Partial<Record<keyof ClipFilters, boolean>>;
   onChange: (p: ClipFilters) => void;
   autoGrade?: AutoGradeControlProps;
+  kf?: KfApi;
+  onResetBlur?: () => void;
 }) {
   const t = useT();
   const fl: ClipFilters = { ...item.filters, ...(autoGrade?.selectedPreview?.filters ?? {}) };
+  const blurKfs = item.keyframes?.blur;
+  const blurVal = blurKfs?.length && kf ? sampleKeyframes(blurKfs, kf.localFrame) : (fl.blur ?? 0);
   return (
     <div className="cc-insp-stack">
       {autoGrade && (
@@ -98,8 +104,235 @@ export function FilterControl({ item, mixed, onChange, autoGrade }: {
         onReset={() => onChange({ contrast: 1 })} resetDisabled={Math.abs((fl.contrast ?? 1) - 1) < 1e-6} onChange={(v) => onChange({ contrast: v })} />
       <SliderRow label={t('Saturation')} val={fl.saturate ?? 1} min={0} max={2} step={0.05} fmt={`${compactNumber((fl.saturate ?? 1) * 100)}%`} inputScale={100} mixed={mixed?.saturate}
         onReset={() => onChange({ saturate: 1 })} resetDisabled={Math.abs((fl.saturate ?? 1) - 1) < 1e-6} onChange={(v) => onChange({ saturate: v })} />
-      <SliderRow label={t('Blur')} val={fl.blur ?? 0} min={0} max={30} step={1} fmt={`${compactNumber(fl.blur ?? 0)}px`} mixed={mixed?.blur}
-        onReset={() => onChange({ blur: 0 })} resetDisabled={(fl.blur ?? 0) === 0} onChange={(v) => onChange({ blur: v })} />
+      <div className="cc-insp-control-line">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <SliderRow
+            label={t('Blur')}
+            val={blurVal}
+            min={0}
+            max={30}
+            step={1}
+            fmt={`${compactNumber(blurVal)}px`}
+            mixed={mixed?.blur}
+            disabled={!!blurKfs?.length && !!kf && !kf.inRange}
+            disabledReason={t('Move the playhead into this clip to edit its keyframes')}
+            onReset={() => (onResetBlur ? onResetBlur() : onChange({ blur: 0 }))}
+            resetDisabled={!mixed?.blur && !blurKfs?.length && (fl.blur ?? 0) === 0}
+            onChange={(v) => {
+              if (!blurKfs?.length || !kf) onChange({ blur: v });
+              else if (kf.inRange) kf.set('blur', kf.localFrame, v);
+            }}
+          />
+        </div>
+        {kf && (
+          <KfCell
+            kfs={blurKfs}
+            localFrame={kf.localFrame}
+            inRange={kf.inRange}
+            punchValue={blurVal}
+            onSet={(frame, next, easing) => kf.set('blur', frame, next, easing)}
+            onRemove={(frame) => kf.remove('blur', frame)}
+            onSeekLocal={kf.seekLocal}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+const ANCHOR_POINTS: ReadonlyArray<readonly [string, string]> = [
+  ['0% 0%', 'TL'], ['50% 0%', 'TC'], ['100% 0%', 'TR'],
+  ['0% 50%', 'ML'], ['50% 50%', 'C'], ['100% 50%', 'MR'],
+  ['0% 100%', 'BL'], ['50% 100%', 'BC'], ['100% 100%', 'BR'],
+];
+
+const ELEVATION_OPTIONS: ReadonlyArray<{ value: ClipElevation; label: string }> = [
+  { value: 'none', label: 'None' },
+  { value: 'card', label: 'Card' },
+  { value: 'board', label: 'Board' },
+  { value: 'lift', label: 'Lift' },
+];
+
+export function TransformSurfaceControl({ item, mixedOrigin, mixedElevation, mixedBorder, onChange }: {
+  item: TimelineItem;
+  mixedOrigin?: boolean;
+  mixedElevation?: boolean;
+  mixedBorder?: boolean;
+  onChange: (patch: ClipTransform) => void;
+}) {
+  const t = useT();
+  const origin = item.transform?.transformOrigin ?? '50% 50%';
+  const elevation = item.transform?.elevation ?? 'none';
+  const border = item.transform?.border;
+  const borderWidth = border?.width ?? 0;
+  const borderColor = border?.color ?? '#DCE3EF';
+  const parts = origin.split(/\s+/);
+  const ox = parts[0] ?? '50%';
+  const oy = parts[1] ?? '50%';
+  const selStyle: CSSProperties = {
+    background: theme.bg,
+    color: theme.text,
+    border: `0.5px solid ${theme.borderLight}`,
+    borderRadius: 4,
+    padding: '3px 6px',
+    fontSize: 11,
+  };
+  return (
+    <div className="cc-insp-stack" style={{ marginTop: 8, paddingTop: 8, borderTop: `0.5px solid ${theme.border}` }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <span className="cc-insp-label">{t('Anchor')}</span>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 18px)', gap: 2 }}>
+          {ANCHOR_POINTS.map(([val, short]) => {
+            const active = !mixedOrigin && origin.trim() === val;
+            return (
+              <button
+                key={val}
+                type="button"
+                title={val}
+                aria-label={`${t('Anchor')} ${short}`}
+                onClick={() => onChange({ transformOrigin: val })}
+                style={{
+                  width: 18, height: 18, padding: 0, borderRadius: 3, cursor: 'pointer',
+                  border: `1px solid ${active ? theme.accent : theme.borderLight}`,
+                  background: active ? theme.accent : theme.bg,
+                  color: active ? '#fff' : theme.textDim,
+                  fontSize: 8,
+                }}
+              >
+                •
+              </button>
+            );
+          })}
+        </div>
+        <div style={{ display: 'flex', gap: 4 }}>
+          <input
+            aria-label={t('Anchor X')}
+            type="text"
+            value={mixedOrigin ? '' : ox}
+            placeholder={mixedOrigin ? '—' : '50%'}
+            onChange={(e) => onChange({ transformOrigin: `${e.target.value || '50%'} ${oy}` })}
+            style={{ ...selStyle, width: 46 }}
+          />
+          <input
+            aria-label={t('Anchor Y')}
+            type="text"
+            value={mixedOrigin ? '' : oy}
+            placeholder={mixedOrigin ? '—' : '50%'}
+            onChange={(e) => onChange({ transformOrigin: `${ox} ${e.target.value || '50%'}` })}
+            style={{ ...selStyle, width: 46 }}
+          />
+        </div>
+      </div>
+
+      <label className="cc-insp-row">
+        <span className="cc-insp-label">{t('Elevation')}</span>
+        <select
+          className="cc-insp-select"
+          value={mixedElevation ? '__mixed' : (['none', 'card', 'board', 'lift'].includes(elevation) ? elevation : 'custom')}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v !== 'custom') onChange({ elevation: v as ClipElevation });
+          }}
+        >
+          {mixedElevation && <option value="__mixed" disabled>—</option>}
+          {ELEVATION_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{t(opt.label)}</option>)}
+          {!['none', 'card', 'board', 'lift'].includes(elevation) && <option value="custom">{t('Custom')}</option>}
+        </select>
+      </label>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <SliderRow
+            label={t('Border')}
+            val={borderWidth}
+            min={0}
+            max={24}
+            step={1}
+            fmt={`${compactNumber(borderWidth)}px`}
+            mixed={mixedBorder}
+            onReset={() => onChange({ border: { width: 0, color: borderColor } })}
+            resetDisabled={!mixedBorder && borderWidth === 0}
+            onChange={(width) => onChange({ border: { width, color: borderColor } })}
+          />
+        </div>
+        <input
+          aria-label={t('Border color')}
+          type="color"
+          value={/^#[\da-f]{6}$/i.test(borderColor) ? borderColor : '#DCE3EF'}
+          onChange={(e) => onChange({ border: { width: Math.max(1, borderWidth), color: e.target.value } })}
+          style={{ width: 22, height: 22, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function MotionPresetControl({ item, mixedEntrance, mixedExit, onChange }: {
+  item: TimelineItem;
+  mixedEntrance?: boolean;
+  mixedExit?: boolean;
+  onChange: (patch: { entrance?: ClipMotionPreset | null; exit?: ClipMotionPreset | null }) => void;
+}) {
+  const t = useT();
+  const renderSlot = (slot: 'entrance' | 'exit', label: string, preset: ClipMotionPreset | undefined, mixed?: boolean) => {
+    const dur = preset ? (preset.durationFrames ?? DEFAULT_MOTION_DURATION_FRAMES[preset.type]) : 15;
+    const dist = preset?.distancePx ?? 24;
+    const hasDist = preset && (preset.type === 'rise' || preset.type === 'land' || preset.type === 'drop' || preset.type === 'result' || preset.type === 'letter');
+    return (
+      <div className="cc-insp-stack" key={slot}>
+        <label className="cc-insp-row">
+          <span className="cc-insp-label">{label}</span>
+          <select
+            className="cc-insp-select"
+            value={mixed ? '__mixed' : (preset?.type ?? '')}
+            onChange={(e) => {
+              const v = e.target.value as ClipMotionPresetType | '';
+              if (!v) onChange({ [slot]: null });
+              else onChange({ [slot]: { type: v, durationFrames: DEFAULT_MOTION_DURATION_FRAMES[v] } });
+            }}
+          >
+            {mixed && <option value="__mixed" disabled>—</option>}
+            <option value="">{t('None@@option')}</option>
+            {CLIP_MOTION_PRESET_TYPES.map((type) => (
+              <option key={type} value={type}>{t(CLIP_MOTION_PRESET_LABELS[type])}</option>
+            ))}
+          </select>
+        </label>
+        {preset && (
+          <>
+            <SliderRow
+              label={t('Duration')}
+              val={dur}
+              min={1}
+              max={Math.max(60, item.durationInFrames)}
+              step={1}
+              fmt={`${dur}f`}
+              onReset={() => onChange({ [slot]: { ...preset, durationFrames: DEFAULT_MOTION_DURATION_FRAMES[preset.type] } })}
+              resetDisabled={dur === DEFAULT_MOTION_DURATION_FRAMES[preset.type]}
+              onChange={(durationFrames) => onChange({ [slot]: { ...preset, durationFrames } })}
+            />
+            {hasDist && (
+              <SliderRow
+                label={t('Distance')}
+                val={dist}
+                min={0}
+                max={200}
+                step={2}
+                fmt={`${dist}px`}
+                onReset={() => onChange({ [slot]: { ...preset, distancePx: undefined } })}
+                resetDisabled={preset.distancePx === undefined}
+                onChange={(distancePx) => onChange({ [slot]: { ...preset, distancePx } })}
+              />
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
+  return (
+    <div className="cc-insp-stack">
+      {renderSlot('entrance', t('Entrance'), item.entrance, mixedEntrance)}
+      {renderSlot('exit', t('Exit'), item.exit, mixedExit)}
     </div>
   );
 }

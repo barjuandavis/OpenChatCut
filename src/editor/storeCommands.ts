@@ -8,8 +8,11 @@ import type { SequenceGraphErrorDetails } from './sequenceGraph';
 import type { SlipResult } from './slip';
 import type {
   AspectFit,
+  ClipCaptionAnchor,
   ClipEffect,
   ClipFilters,
+  ClipFocusWindow,
+  ClipMotionPreset,
   ClipTransform,
   DesignStyle,
   KeyframeEasing,
@@ -81,6 +84,11 @@ export interface EditorCommands {
     startFrame?: number;
     durationInFrames?: number;
     color?: string;
+    gradient?: string;
+    pattern?: 'none' | 'grid' | 'dots';
+    patternColor?: string;
+    patternSize?: number;
+    patternOpacity?: number;
     name?: string;
     ripple?: boolean;
   }) => string;
@@ -109,6 +117,16 @@ export interface EditorCommands {
     bgBlur?: number;
     bgShadow?: string;
     align?: 'left' | 'center' | 'right';
+    reveal?: 'none' | 'words' | 'lines' | 'typewriter';
+    revealStaggerMs?: number;
+    revealDurationFrames?: number;
+    revealCaret?: boolean;
+    revealStartFrame?: number;
+    highlights?: Array<{ phrase: string; startFrame: number; durationFrames?: number; color?: string }>;
+    strokeWidth?: number;
+    strokeColor?: string;
+    fillTransparent?: boolean;
+    maxWidth?: number;
   }) => string;
   updateItemProps: (id: string, patch: Record<string, unknown>) => void;
   moveItem: (id: string, to: { track?: TrackId; startFrame?: number }) => void;
@@ -116,6 +134,10 @@ export interface EditorCommands {
   slipItem: (id: string, deltaInFrames: number) => SlipResult;
   setItemVolume: (id: string, volume: number) => void;
   setItemFade: (id: string, fade: { fadeInFrames?: number; fadeOutFrames?: number }) => void;
+  setItemMotion: (id: string, motion: { entrance?: ClipMotionPreset | null; exit?: ClipMotionPreset | null }) => void;
+  setItemFocusWindows: (id: string, focusWindows: ClipFocusWindow[] | null) => void;
+  setItemAnchor: (id: string, anchor: ClipCaptionAnchor | null) => void;
+  syncAnchoredMotion: (itemId?: string) => { synced: number; skipped: number };
   setItemTransform: (id: string, patch: ClipTransform) => void;
   setItemFilters: (id: string, patch: ClipFilters) => void;
   setItemBackgroundFill: (id: string, enabled: boolean, strength?: number) => void;

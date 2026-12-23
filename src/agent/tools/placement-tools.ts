@@ -21,6 +21,7 @@ import {
   safeZoneBoundsForCanvas,
 } from '../../geometry/safeZones';
 import { GET_SAFE_ZONE_TOOL_SCHEMA } from './schemas/safe-zone-tools';
+import { checkLayoutPreflight } from '../../editor/captionAnchor';
 import { analyzeAssetGeometry, type VisualGeometryAsset } from '../../geometry/visual-geometry';
 
 type Args = Record<string, unknown>;
@@ -137,12 +138,17 @@ export async function execPlaceGraphicsTool(name: string, args: Args, ctx: Agent
       if (!presetId) {
         return { error: `Unknown safe-zone platform "${String(args.platform)}". Use one of: ${SAFE_ZONE_PRESET_IDS.join(', ')}` };
       }
-      return { ok: true, safeZone: safeZoneBoundsForCanvas(presetId, width, height) };
+      return {
+        ok: true,
+        safeZone: safeZoneBoundsForCanvas(presetId, width, height),
+        layoutWarnings: checkLayoutPreflight(state).warnings,
+      };
     }
     return {
       ok: true,
       canvas: { width, height },
       presets: SAFE_ZONE_PRESETS.map((p) => safeZoneBoundsForCanvas(p.id, width, height)),
+      layoutWarnings: checkLayoutPreflight(state).warnings,
     };
   }
   if (name !== 'place_graphics_in_safe_zone') return { error: `unknown tool ${name}` };

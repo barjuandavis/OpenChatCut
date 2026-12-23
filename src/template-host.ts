@@ -21,6 +21,7 @@ import {
   useCurrentFrame, useVideoConfig, interpolate, interpolateColors,
   spring, Easing, random, Img as RemotionImg, Video, Audio, Sequence, AbsoluteFill, staticFile,
 } from 'remotion';
+import { occMotion } from './template-host/occMotion';
 
 export type MgItem = { props: Record<string, unknown>; width: number; height: number };
 export type MgComponent = React.FC<{ item: MgItem }>;
@@ -73,10 +74,10 @@ const HostReact = new Proxy(React, {
   get: (target, prop, recv) => (prop === 'createElement' ? createElementSafe : Reflect.get(target, prop, recv)),
 });
 
-// The only globals a template legitimately needs (verified across all 211).
+// The only globals a template legitimately needs (verified across all 211 + Editorial Kit).
 const WHITELIST: Record<string, unknown> = {
   React: HostReact, useCurrentFrame, useVideoConfig, interpolate, interpolateColors,
-  spring, Easing, random, Img, Video, Audio, Sequence, AbsoluteFill, staticFile,
+  spring, Easing, random, Img, Video, Audio, Sequence, AbsoluteFill, staticFile, occMotion,
 };
 
 // Everything reachable that a template must NOT touch → shadowed to undefined.

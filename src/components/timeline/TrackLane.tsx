@@ -7,7 +7,7 @@ import { theme, themeAlpha } from '../../theme';
 import { Icon } from '../icons';
 import {
   TRANSITION_LABELS, isItemSelected, timelineTrackIds, trackKind,
-  type TimelineItem, type TimelineState, type TrackId, type TransitionItem, type TransitionType,
+  type TimelineItem, type TimelineState, type TrackId, type TransitionType,
 } from '../../editor/types';
 import { upsertKeyframe } from '../../editor/keyframes';
 import { getKeyframePropertyDefinition } from '../../editor/keyframeRegistry';
@@ -16,8 +16,6 @@ import { sourceWindowForTimelineRange } from '../../editor/sourceLimit';
 import { planSlip } from '../../editor/slip';
 import type { EditorCommands } from '../../editor/store';
 import { hasLibraryDrag, parseLibraryDrag, type LibraryDragPayload } from '../../library/drag';
-import { ALL_FX, FX_EFFECTS, LUT_EFFECTS } from '../../gl/fx/effects';
-import { ZOOM_SHAPE_LABELS } from '../../editor/types';
 import { useT } from '../../i18n/locale';
 import { hasOperationalTranscript } from '../../transcript/types';
 import {
@@ -25,6 +23,7 @@ import {
   type EditMode, type TimelineFrameWindow, type TimelineIndexes,
 } from './timelineUtil';
 import { ClipMediaLayers } from './ClipMediaLayers';
+import { ClipEffectBadges, ClipFocusWindowBars } from './ClipFocusWindowBars';
 import { isPreviewable } from '../../media/clipPreview';
 import { canDropMediaAsset, hasCompatibleMediaDrag, parseMediaAssetDrag } from '../../media/drag';
 import type { useTimelinePointer } from './useTimelinePointer';
@@ -35,71 +34,6 @@ import {
   type TimelineSelectionMovePreview,
 } from '../../captions/captionGroupMove';
 import { droppedFiles, hasExternalFiles } from '../../media/externalFileDrop';
-
-/** corner chips so applied fx / lut / zoom / denoise / transition are visible on the clip */
-function ClipEffectBadges({
-  item,
-  inTransition,
-}: {
-  item: TimelineItem;
-  inTransition: TransitionItem | null;
-}) {
-  const t = useT();
-  const chips: { key: string; label: string; title: string; className: string }[] = [];
-  const effects = item.effects ?? [];
-  const fxNames = effects
-    .filter((e) => e.assetId in FX_EFFECTS)
-    .map((e) => t(FX_EFFECTS[e.assetId]?.name ?? e.assetId));
-  const lutNames = effects
-    .filter((e) => e.assetId in LUT_EFFECTS)
-    .map((e) => t(LUT_EFFECTS[e.assetId]?.name ?? e.assetId));
-  // custom / uncategorized shaders
-  const otherFx = effects.filter((e) => !(e.assetId in FX_EFFECTS) && !(e.assetId in LUT_EFFECTS));
-
-  if (fxNames.length || otherFx.length) {
-    const n = fxNames.length + otherFx.length;
-    chips.push({
-      key: 'fx',
-      label: n > 1 ? t('FX ×{n}', { n }) : (fxNames[0] ?? t(ALL_FX[otherFx[0]?.assetId]?.name ?? "Effects")),
-      title: [...fxNames, ...otherFx.map((e) => t(ALL_FX[e.assetId]?.name ?? e.assetId))].join(' · '),
-      className: 'fx',
-    });
-  }
-  if (lutNames.length) {
-    chips.push({
-      key: 'lut',
-      label: lutNames.length > 1 ? `LUT×${lutNames.length}` : lutNames[0],
-      title: lutNames.join(' · '),
-      className: 'lut',
-    });
-  }
-  if (item.zoom?.shape || item.zoom?.envelope || (item.zoom?.reframeCurve?.keyframes.length ?? 0) > 0) {
-    const shape = item.zoom?.shape;
-    // The plugin envelope curve has no shape, use the built-in label (plugin data, not entered into the dictionary)
-    const name = shape ? t(ZOOM_SHAPE_LABELS[shape] ?? shape) : item.zoom?.label;
-    chips.push({
-      key: 'zoom',
-      label: name ?? t('Zoom'),
-      title: name ? t('Zoom · {name}', { name }) : t('Keyframe zoom'),
-      className: 'zoom',
-    });
-  }
-  if (item.denoisedSrc) {
-    chips.push({ key: 'iso', label: t('Voice@@vocals'), title: t('Voice isolation applied@@chip'), className: 'iso' });
-  }
-  if (inTransition) {
-    const trName = t(TRANSITION_LABELS[inTransition.type] ?? inTransition.type);
-    chips.push({ key: 'tr', label: trName, title: t('Incoming transition · {name}', { name: trName }), className: 'tr' });
-  }
-  if (!chips.length) return null;
-  return (
-    <div className="cc-clip-badges" aria-hidden>
-      {chips.map((c) => (
-        <span key={c.key} className={`cc-clip-badge ${c.className}`} title={c.title}>{c.label}</span>
-      ))}
-    </div>
-  );
-}
 
 interface TrackLaneProps {
   trackId: TrackId;
@@ -393,6 +327,7 @@ export function TrackLane({
                 visibleWindow={visibleWindow}
               />
             )}
+            <ClipFocusWindowBars windows={it.focusWindows} px={px} />
             {overlapSpans.map((span) => (
               <span
                 key={`${span.startFrame}:${span.endFrame}`}
