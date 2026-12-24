@@ -398,4 +398,18 @@ assert.match(invalidProvider.error ?? '', /unsupported transcription provider/);
   assert.strictEqual('confidence' in (hit.matches[0]?.words?.[1] ?? {}), false);
 }
 
+// itemId alone is enough in a video-only project; track is only a fallback locator.
+{
+  const videoState: TimelineState = {
+    fps: 30, width: 1920, height: 1080, selectedId: null, trackOrder: ['V1'],
+    items: [{ id: 'screen', track: 'V1', startFrame: 0, durationInFrames: 30, name: 'rec', kind: 'video', src: '/rec.mkv' }],
+  };
+  const d = makeDraft(docFromTimeline(videoState));
+  const c: AgentContext = { commands: d.commands, getState: d.getState, getDoc: d.getDoc, getCreativeMode: () => null, templates: [], audio: [] };
+  const transcribe = (async () => ({ text: 'halo', words: [{ text: 'halo', start: 0, end: 200 }], utterances: [] })) as unknown as typeof transcribePath;
+  const retry = (itemId: string) => execTranscriptToolWithDeps('manage_transcript', { action: 'retry_transcription', itemId }, c, { transcribePath: transcribe });
+  assert.deepStrictEqual(await retry('nope'), { error: 'no item nope' });
+  assert.strictEqual((await retry('screen') as { ok?: boolean }).ok, true, 'a V1-only project needs no track argument');
+}
+
 console.log('transcript-tools.check: ok');

@@ -6,6 +6,7 @@ import { editorCredentialAuthorized } from '../editor-auth.ts';
 import {
   assertTranscriptionProviderConfigured,
   providerErrorStatus,
+  providerFailureMessage,
   TranscriptionConfigurationError,
   TranscriptionResultError,
   transcribeCloudAudio,
@@ -133,9 +134,7 @@ async function handleTranscription(
     if (error instanceof TranscriptionRequestError) sendJson(res, error.status, { error: message });
     else if (error instanceof TranscriptionConfigurationError) sendJson(res, 400, { error: message });
     else if (error instanceof TranscriptionResultError) sendJson(res, 502, { error: message });
-    else if (providerErrorStatus(error) === 429) {
-      sendJson(res, 429, { error: 'transcription provider limit reached — wait and try again, or choose another provider in Settings' });
-    } else sendJson(res, 502, { error: 'transcription provider request failed — check the provider settings and audio format' });
+    else sendJson(res, providerErrorStatus(error) === 429 ? 429 : 502, { error: providerFailureMessage(error) });
   }
 }
 

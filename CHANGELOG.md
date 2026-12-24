@@ -23,6 +23,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - TypeScript 7.0.2 (the native compiler) now drives `tsc -b`; the two i18n AST scans use Babel's parser instead of the removed TypeScript compiler API, and Remotion moves to 4.0.537 so its bundler tolerates TypeScript 7. The WebCodecs pre-flight follows Mediabunny 1.61.6's variable/quantizer rate control.
   构建改用 TypeScript 7.0.2 原生编译器；两个 i18n AST 扫描改用 Babel parser，Remotion 升级到 4.0.537 以兼容 TypeScript 7；WebCodecs 预检同步 Mediabunny 1.61.6 的码率控制。
 
+### Fixed / 修复
+
+- Gemini transcription no longer fails on long recordings while Google answers `503 service_unavailable`: a recording over 2 minutes is then sent in pieces cut at pauses, with word times kept (without speaker labels). External agents can wait up to 10 minutes for a transcription.
+- A failed cloud transcription now says why (refused key, unknown model, rejected request, overloaded provider, no connection) with the HTTP status, instead of always pointing at the settings and audio format.
+- `manage_transcript`, `edit_gap` and `clean_script` accept `itemId` without `track` in projects that have no audio track.
+
 ## [0.2.17] - 2026-10-15
 
 ### Added / 新增

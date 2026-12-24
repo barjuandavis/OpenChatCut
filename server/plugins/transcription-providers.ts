@@ -10,7 +10,7 @@ import { createGoogle } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
 import { createOpenAI } from '@ai-sdk/openai';
 
-import { extractAsrAudio } from './extract-audio.ts';
+import { extractAsrAudio, splitAsrAudio } from './extract-audio.ts';
 import { versionedApiBaseUrl } from './media-provider-config.ts';
 import { probeMediaDurationSeconds } from './sonilo-media.ts';
 
@@ -32,6 +32,30 @@ export class TranscriptionResultError extends Error {}
 export function providerErrorStatus(error: unknown): number | undefined {
   const cause = RetryError.isInstance(error) ? error.lastError : error;
   return APICallError.isInstance(cause) ? cause.statusCode : undefined;
+}
+
+/** Why a provider call failed, in words that are safe to show: the status and a
+ *  category only, never the provider's own text, which can quote the request. */
+export function providerFailureMessage(error: unknown): string {
+  const cause = RetryError.isInstance(error) ? error.lastError : error;
+  const status = providerErrorStatus(error);
+  if (status === undefined) {
+    return APICallError.isInstance(cause) || (cause instanceof Error && /abort|timeout/i.test(cause.name))
+      ? 'Could not reach the transcription provider, or it took too long to answer. Check your connection and the base URL in Settings, then try again.'
+      : 'The transcription failed before the provider gave a usable answer. Try again, or choose another provider in Settings.';
+  }
+  const code = ` (HTTP ${status}).`;
+  // Google answers a bad key with 400, not 401.
+  const badKey = APICallError.isInstance(cause) && /api[ _-]?key/i.test(cause.responseBody ?? '');
+  if (status === 401 || status === 403 || (status === 400 && badKey)) {
+    return `The transcription provider refused the API key${code} Check the key and its permissions in Settings.`;
+  }
+  if (status === 404) return `The transcription provider does not know this model or address${code} Check the model name and base URL in Settings.`;
+  if (status === 413) return `The audio is too large for the transcription provider${code} Split the recording into shorter clips.`;
+  if (status === 429) return 'transcription provider limit reached — wait and try again, or choose another provider in Settings';
+  if (status === 408 || status === 504) return `The transcription provider took too long${code} Try again, or split the recording into shorter clips.`;
+  if (status >= 500) return `The transcription provider is overloaded or unavailable${code} Your settings are not the cause. Try again later, or choose another provider in Settings.`;
+  return `The transcription provider rejected the request${code} Check the model name, the language and the audio format.`;
 }
 
 function requireProviderKey(options: TranscriptionOptions, provider: CloudTranscriptionProvider): string {
@@ -72,67 +96,108 @@ function geminiLanguageCode(language: string): string | undefined {
 
 /** Re-encode to the app's compact ASR format. Uploaded files can carry a type Gemini
  *  does not list (M4A) or no real duration (raw AAC, some VBR MP3); this has both. */
-async function geminiAudio(audio: Uint8Array): Promise<{ audio: Uint8Array; duration: number }> {
-  const dir = await mkdtemp(join(tmpdir(), 'occ-transcription-'));
+async function geminiAudio(audio: Uint8Array, dir: string): Promise<{ file: string; duration: number }> {
   try {
     const source = join(dir, 'source');
     await writeFile(source, audio);
     const { file } = await extractAsrAudio(source, dir, 'gemini');
-    return { audio: await readFile(file), duration: await probeMediaDurationSeconds(file) };
+    return { file, duration: await probeMediaDurationSeconds(file) };
   } catch (cause) {
     throw new TranscriptionResultError('Could not read the audio in this file. Check that it plays, or convert it to MP3 or WAV.', { cause });
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
+interface GeminiTranscript { text: string; words: NormalizedTranscriptWord[] }
+
 /** Gemini can answer "success" with only part of a recording, so check what came back. */
-function assertCompleteGeminiTranscript(result: TranscriptionResult, duration: number): void {
+function completeGeminiTranscript(
+  result: TranscriptionResult,
+  isCutOff: (lastWordEnd: number) => boolean,
+): GeminiTranscript {
   const raw = (result.responses[0] as { body?: unknown } | undefined)?.body;
   const status = at(raw, 'status');
   if (status != null && status !== 'completed') {
     throw new TranscriptionResultError('Gemini did not finish the transcription. Try again, or choose another provider in Settings.');
   }
-  if (!result.text.trim()) return; // no speech
-  const lastWordEnd = (normalizedRawWords('gemini', raw).at(-1)?.end ?? 0) / 1000;
-  // ponytail: a wordless ending (music, credits) past this allowance is refused
-  // too; compare against detected speech instead if that shows up in practice.
-  const allowedTail = Math.min(300, Math.max(120, duration * 0.15));
-  if (lastWordEnd === 0 || duration - lastWordEnd > allowedTail) {
+  const text = result.text.trim();
+  const words = normalizedRawWords('gemini', raw);
+  if (!text) return { text, words }; // no speech
+  const lastWordEnd = (words.at(-1)?.end ?? 0) / 1000;
+  if (lastWordEnd === 0 || isCutOff(lastWordEnd)) {
     throw new TranscriptionResultError('Gemini returned only part of the transcript. Split the recording into shorter clips, or choose another provider in Settings.');
   }
+  return { text, words };
 }
 
 /** Past 15 minutes Gemini drops most of a speaker-labeled transcript without an error. */
 const GEMINI_MAX_DIARIZATION_SECONDS = 15 * 60 + 1; // encoding pads a 15:00 file by a few ms
+/** When busy, gemini-transcribe-1 answers 503 to long audio while it still accepts short audio. */
+const GEMINI_PIECE_SECONDS = 120;
+/** Sound without words allowed at the end of a piece, such as music or typing. */
+const GEMINI_PIECE_WORDLESS_SECONDS = 60;
 
-async function runGemini(options: TranscriptionOptions, request: CloudTranscriptionRequest, apiKey: string) {
-  const { audio, duration } = await geminiAudio(request.audio);
-  const languageCode = geminiLanguageCode(request.language);
-  const run = (diarization: boolean) => transcribe({
-    audio,
-    maxRetries: 1,
-    model: createGoogle({ apiKey, baseURL: versionedApiBaseUrl(options.geminiBaseUrl, 'v1beta') })
-      .transcription(options.geminiModel),
-    providerOptions: { google: {
-      ...(languageCode ? { languageCodes: [languageCode] } : {}), wordTimestamp: true, diarization } },
-  });
-  const diarize = request.diarize && duration <= GEMINI_MAX_DIARIZATION_SECONDS;
-  let result: TranscriptionResult;
+async function runGemini(options: TranscriptionOptions, request: CloudTranscriptionRequest, apiKey: string): Promise<GeminiTranscript> {
+  const dir = await mkdtemp(join(tmpdir(), 'occ-transcription-'));
+  const stop = new AbortController();
   try {
-    result = await run(diarize);
-  } catch (error) {
-    // A transcript without speakers beats none if Gemini refuses the labels.
-    if (!diarize || providerErrorStatus(error) !== 400) throw error;
-    result = await run(false);
+    const { file, duration } = await geminiAudio(request.audio, dir);
+    const languageCode = geminiLanguageCode(request.language);
+    const run = async (source: string, diarization: boolean, maxRetries: number) => transcribe({
+      audio: await readFile(source),
+      maxRetries,
+      abortSignal: stop.signal,
+      model: createGoogle({ apiKey, baseURL: versionedApiBaseUrl(options.geminiBaseUrl, 'v1beta') })
+        .transcription(options.geminiModel),
+      providerOptions: { google: {
+        ...(languageCode ? { languageCodes: [languageCode] } : {}), wordTimestamp: true, diarization } },
+    });
+    const splittable = duration > GEMINI_PIECE_SECONDS;
+    const retries = splittable ? 1 : 4;
+    const diarize = request.diarize && duration <= GEMINI_MAX_DIARIZATION_SECONDS;
+    try {
+      const result = await run(file, diarize, retries).catch((error: unknown) => {
+        // A transcript without speakers beats none if Gemini refuses the labels.
+        if (!diarize || providerErrorStatus(error) !== 400) throw error;
+        return run(file, false, retries);
+      });
+      // ponytail: a wordless ending (music, credits) past this allowance is refused
+      // too; compare against detected sound, as for pieces, if that shows up in practice.
+      const allowedTail = Math.min(300, Math.max(120, duration * 0.15));
+      return completeGeminiTranscript(result, (lastWordEnd) => duration - lastWordEnd > allowedTail);
+    } catch (error) {
+      if (!splittable || (providerErrorStatus(error) ?? 0) < 500) throw error;
+    }
+    // Speaker labels restart in every request, so pieces go without them.
+    const pieces = await splitAsrAudio(file, duration, GEMINI_PIECE_SECONDS);
+    const parts: GeminiTranscript[] = [];
+    let next = 0;
+    let failure: unknown;
+    // ponytail: two at a time suits a quota of 30 requests a minute; raise it for higher tiers.
+    await Promise.all([0, 1].map(async () => {
+      while (next < pieces.length && !stop.signal.aborted) {
+        const index = next++;
+        const piece = pieces[index]!;
+        try {
+          const part = completeGeminiTranscript(await run(piece.file, false, 4),
+            (lastWordEnd) => piece.soundAfter(lastWordEnd) > GEMINI_PIECE_WORDLESS_SECONDS);
+          const offset = Math.round(piece.start * 1000);
+          parts[index] = { text: part.text,
+            words: part.words.map((word) => ({ ...word, start: word.start + offset, end: word.end + offset })) };
+        } catch (error) {
+          if (!stop.signal.aborted) failure = error;
+          stop.abort(); // one lost piece fails the transcript, so stop spending calls
+        }
+      }
+    }));
+    if (stop.signal.aborted) throw failure;
+    return { text: parts.map((part) => part.text).filter(Boolean).join(' '), words: parts.flatMap((part) => part.words) };
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
-  assertCompleteGeminiTranscript(result, duration);
-  return result;
 }
 
 async function runProvider(options: TranscriptionOptions, request: CloudTranscriptionRequest) {
   const key = requireProviderKey(options, request.provider);
-  if (request.provider === 'gemini') return runGemini(options, request, key);
   const common = { audio: request.audio, maxRetries: 1 } as const;
   if (request.provider === 'openai') return transcribe({ ...common,
     model: createOpenAI({ apiKey: key, baseURL: versionedApiBaseUrl(options.openaiBaseUrl, 'v1') }).transcription(options.openaiModel),
@@ -266,6 +331,10 @@ export async function transcribeCloudAudio(
   options: TranscriptionOptions,
   request: CloudTranscriptionRequest,
 ): Promise<NormalizedTranscriptResult> {
+  if (request.provider === 'gemini') {
+    const { text, words } = await runGemini(options, request, requireProviderKey(options, 'gemini'));
+    return { text, words, utterances: groupUtterances(words) };
+  }
   const result = await runProvider(options, request);
   const raw = (result.responses[0] as unknown as { body?: unknown } | undefined)?.body;
   const providerWords = normalizedRawWords(request.provider, raw);

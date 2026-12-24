@@ -50,6 +50,7 @@ const outcomeOf = (error: unknown) => error instanceof ExternalEditorCallError ?
 assert.ok(externalToolTimeoutMs('list_edit_sessions') < externalToolTimeoutMs('read_timeline'));
 assert.ok(externalToolTimeoutMs('get_edit_session') <= 30_000);
 assert.ok(externalToolTimeoutMs('import_folder') >= 300_000);
+for (const name of ['transcribe_track', 'manage_transcript']) assert.ok(externalToolTimeoutMs(name) >= 600_000, `${name} outlasts a split recording`);
 assert.ok(externalToolTimeoutMs('view_timeline_frames') > externalToolTimeoutMs('get_edit_session'));
 
 // 2. A client that gives up releases its call instead of leaving it queued.

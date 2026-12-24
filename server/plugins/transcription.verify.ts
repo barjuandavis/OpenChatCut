@@ -173,6 +173,42 @@ try {
   annotate = true;
   for (status of ['failed', 'incomplete']) await assert.rejects(gemini('id'), /did not finish/);
 
+  // Google refuses long audio with 503 while it still accepts short audio, so the
+  // recording goes in pieces and every word keeps its place in the whole.
+  status = 'completed';
+  before = geminiBodies.length;
+  failures.push(503, 503, 503); // twice for the whole recording, once for a piece
+  const split = await gemini('id', silentWav(300));
+  assert.equal(geminiBodies.length - before, 6, 'two whole attempts, three pieces, one retried piece');
+  assert.equal(lastConfig().mode.diarization_mode, undefined, 'labels do not match between pieces');
+  assert.equal(split.text, 'halo dunia ya halo dunia ya halo dunia ya');
+  const offsets = split.words.filter((item) => item.text === 'halo').map((item) => item.start - 100);
+  assert.equal(offsets.length, 3);
+  offsets.forEach((offset, index) => assert.ok(index === 0 ? offset === 0
+    : offset - offsets[index - 1]! > 0 && offset - offsets[index - 1]! <= 120_000, `piece ${index} starts at ${offset}`));
+  assert.ok(300_000 - offsets[2]! <= 120_000, 'the pieces reach the end');
+  // 40 s of tone and 1 s of quiet, repeated: the cuts belong in the quiet, 0.5 s into it.
+  const tones = execFileSync(ffmpegBin(), ['-v', 'error', '-f', 'lavfi', '-i',
+    "aevalsrc='0.5*sin(2*PI*440*t)*lt(mod(t,41),40)':s=16000:d=250", '-f', 'wav', 'pipe:1'], { maxBuffer: 1 << 26 });
+  lastEnd = '110s';
+  failures.push(503, 503);
+  const paused = (await gemini('id', tones)).words.filter((item) => item.text === 'halo').map((item) => item.start - 100);
+  assert.equal(paused.length, 3);
+  [0, 81_500, 163_500].forEach((at, index) => assert.ok(Math.abs(paused[index]! - at) < 100, `cut ${index} at ${paused[index]} is in the pause at ${at}`));
+  lastEnd = '1.350s';
+  before = geminiBodies.length;
+  failures.push(503, 503);
+  await assert.rejects(gemini('id', tones), /only part of the transcript/, 'a piece that stops early is refused');
+  assert.ok(geminiBodies.length - before <= 4, 'one lost piece stops the rest');
+  failures.push(503, 503);
+  assert.equal((await gemini('id', silentWav(120))).words.length, 3, 'padding past 2:00 is not a piece of its own');
+
+  before = geminiBodies.length;
+  failures.push(403);
+  await assert.rejects(gemini('id', silentWav(300)));
+  assert.equal(geminiBodies.length - before, 1, 'only an unavailable provider triggers splitting');
+  assert.deepEqual(readdirSync(privateTemp), [], 'pieces are removed');
+
   assert.throws(
     () => assertTranscriptionProviderConfigured({ ...options, geminiApiKey: '' }, 'gemini'),
     /Gemini API key is not configured/,

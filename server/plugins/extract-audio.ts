@@ -7,8 +7,8 @@
 import type { Plugin } from 'vite';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync } from 'node:fs';
-import { readdir, rename, stat, unlink } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { basename, dirname, extname, join } from 'node:path';
 import { isSafeUploadName, resolveUploadFile, uploadDir } from '../media-dir.ts';
 import { ffmpegBin, ffprobeBin } from '../media-binaries.ts';
 import { ffmpegThreadArgs, spawnMediaProcess } from '../media-process.ts';
@@ -136,7 +136,7 @@ function probeHasAudio(inputPath: string): Promise<boolean> {
   });
 }
 
-function runFfmpeg(args: string[], timeoutMs: number): Promise<void> {
+function runFfmpeg(args: string[], timeoutMs: number, stderrLimit = 8000): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawnMediaProcess(ffmpegBin(), [...ffmpegThreadArgs(), ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
@@ -146,7 +146,7 @@ function runFfmpeg(args: string[], timeoutMs: number): Promise<void> {
     }, timeoutMs);
     child.stderr?.on('data', (c: Buffer) => {
       stderr += String(c);
-      if (stderr.length > 8000) stderr = stderr.slice(-4000);
+      if (stderr.length > stderrLimit) stderr = stderr.slice(-stderrLimit / 2);
     });
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -154,7 +154,7 @@ function runFfmpeg(args: string[], timeoutMs: number): Promise<void> {
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve();
+      if (code === 0) resolve(stderr);
       else reject(new Error(`ffmpeg exit ${code}: ${stderr.slice(-500)}`));
     });
   });
@@ -213,6 +213,45 @@ export async function extractAsrAudio(inputPath: string, dir: string, stem: stri
       throw opusErr;
     }
   }
+}
+
+export interface AsrPiece {
+  file: string;
+  /** Offset of the piece in the recording, in seconds. */
+  start: number;
+  /** Seconds of the piece after `from` (also in seconds) that are not silent. */
+  soundAfter(from: number): number;
+}
+
+/** Split ASR audio into pieces of about `maxSeconds` at most, cutting in a pause
+ *  where there is one so a word is not halved. */
+export async function splitAsrAudio(file: string, duration: number, maxSeconds: number): Promise<AsrPiece[]> {
+  const log = await runFfmpeg(['-nostdin', '-hide_banner', '-nostats', '-i', file,
+    '-af', 'silencedetect=n=-30dB:d=0.25', '-f', 'null', '-'], FFMPEG_TIMEOUT_MS, Infinity);
+  const pauses = [...log.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)]
+    .map((match) => ({ start: Number(match[1]) - Number(match[2]), end: Number(match[1]) }));
+  const cuts = [0];
+  // A remainder under a second (encoder padding on a 2:00 file) stays with the last piece.
+  while (duration - cuts.at(-1)! > maxSeconds + 1) {
+    const from = cuts.at(-1)!;
+    cuts.push(pauses.map((pause) => (pause.start + pause.end) / 2)
+      .findLast((at) => at > from + maxSeconds / 2 && at <= from + maxSeconds) ?? from + maxSeconds);
+  }
+  const dir = dirname(file);
+  const list = join(dir, 'pieces.csv');
+  await runFfmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', file, '-c', 'copy',
+    '-f', 'segment', '-segment_times', cuts.slice(1).join(',') || String(duration + 1), '-reset_timestamps', '1',
+    '-segment_list', list, '-segment_list_type', 'csv', join(dir, `piece-%d${extname(file)}`)], FFMPEG_TIMEOUT_MS);
+  // ffmpeg's own list, because it cuts between packets and not exactly where asked.
+  return (await readFile(list, 'utf8')).trim().split(/\r?\n/).map((line) => {
+    const [name, startText, endText] = line.split(',');
+    const start = Number(startText);
+    const end = Number(endText);
+    return { file: join(dir, name!), start, soundAfter: (from) => pauses.reduce(
+      (sound, pause) => sound - Math.max(0, Math.min(end, pause.end) - Math.max(start + from, pause.start)),
+      Math.max(0, end - start - from),
+    ) };
+  });
 }
 
 export function extractAudioPlugin(): Plugin {

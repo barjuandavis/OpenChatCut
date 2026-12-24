@@ -29,12 +29,14 @@ function trackClip(ctx: AgentContext, track: TrackId, needTranscript: boolean): 
     (it.kind === 'audio' || it.kind === 'video') && it.track === track && it.src && (!needTranscript || hasOperationalTranscript(it))) ?? null;
 }
 
+function findItem(items: readonly TimelineItem[], itemId: string): TimelineItem | null {
+  const q = itemId.trim();
+  return items.find((x) => x.id === q || x.id.startsWith(q)) ?? null;
+}
+
 function resolveClip(ctx: AgentContext, track: TrackId, itemId: unknown, needTranscript: boolean): TimelineItem | null {
   const items = ctx.getState().items;
-  if (typeof itemId === 'string' && itemId.trim()) {
-    const q = itemId.trim();
-    return items.find((x) => x.id === q || x.id.startsWith(q)) ?? null;
-  }
+  if (typeof itemId === 'string' && itemId.trim()) return findItem(items, itemId);
   return trackClip(ctx, track, needTranscript);
 }
 
@@ -299,8 +301,13 @@ export async function execTranscriptToolWithDeps(
   if (name === 'read_transcript') return execReadTranscript(args, ctx);
   if (name === 'search_media') return execSearchMedia(args, ctx);
   const state = ctx.getState();
-  const track = resolveTrackId(state, args.track ?? 'A1') ?? defaultTrackId(state, 'audio');
-  if (!track) return { error: 'no track available; create one with edit_track first' };
+  // itemId alone names the clip, so its own track counts even without an audio track.
+  const itemId = typeof args.itemId === 'string' && args.itemId.trim() ? args.itemId : null;
+  const track = (args.track == null ? null : resolveTrackId(state, args.track))
+    ?? (itemId ? findItem(state.items, itemId)?.track : null)
+    ?? resolveTrackId(state, 'A1')
+    ?? defaultTrackId(state, 'audio');
+  if (!track) return { error: itemId ? `no item ${itemId}` : 'no track available; create one with edit_track first' };
   const alias = trackAlias(state, track);
   switch (name) {
     case 'transcribe_track': {

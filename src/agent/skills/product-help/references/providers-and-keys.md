@@ -61,7 +61,8 @@ default, and local transcription needs no cloud key. Cloud choices use:
   `ink-whisper` (batch transcription; `ink-2` is streaming-only)
 - Google Gemini: `GEMINI_API_KEY` / optional `GEMINI_BASE_URL`;
   `GEMINI_TRANSCRIPTION_MODEL` defaults to `gemini-transcribe-1` (speaker
-  labels only on recordings up to 15 minutes)
+  labels only on recordings up to 15 minutes). When Gemini is overloaded, a
+  recording over 2 minutes is sent in pieces and comes back without speaker labels
 
 `TRANSCRIPTION_LANGUAGE` defaults to `zh`, and
 `TRANSCRIPTION_DIARIZATION` defaults to `1`. Credentials stay server-side;

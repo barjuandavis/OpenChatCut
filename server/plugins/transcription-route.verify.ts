@@ -156,6 +156,29 @@ try {
   });
   assert.equal(response.status, 429, 'a provider rate limit is reported as such');
 
+  for (const [status, body, reason] of [
+    [400, 'API key not valid. secret-body', /refused the API key \(HTTP 400\)/], // Google's answer to a bad key
+    [401, 'secret-body', /refused the API key \(HTTP 401\)/],
+    [404, 'secret-body', /model name and base URL/],
+    [400, 'secret-body', /rejected the request \(HTTP 400\)/],
+    [503, 'secret-body', /overloaded or unavailable \(HTTP 503\)/],
+    [0, 'secret-body', /Could not reach the transcription provider/],
+  ] as const) {
+    globalThis.fetch = async () => {
+      if (!status) throw new TypeError('fetch failed', { cause: new Error(body) });
+      return Response.json({ error: { message: body } }, { status, headers: { 'retry-after-ms': '1' } });
+    };
+    response = await originalFetch(`${origin}/api/transcribe?provider=mistral&language=en&diarize=0`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', Origin: origin },
+      body: Buffer.from('audio-bytes'),
+    });
+    const { error } = await response.json() as { error: string };
+    assert.equal(response.status, 502);
+    assert.match(error, reason);
+    assert.doesNotMatch(error, /secret-body/, 'the provider body stays on the server');
+  }
+
   response = await originalFetch(`${origin}/api/transcribe?provider=gemini&language=en`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream', Origin: origin },
