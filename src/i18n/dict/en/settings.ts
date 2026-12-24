@@ -138,6 +138,9 @@ export default {
   'Groq（云端）': 'Groq (cloud)',
   'ElevenLabs Scribe（云端）': 'ElevenLabs Scribe (cloud)',
   'Cartesia（云端）': 'Cartesia (cloud)',
+  'Google Gemini（云端）': 'Google Gemini (cloud)',
+  '与 Gemini 语音和图片共用同一密钥。15 分钟以内的录音会标注说话人。使用 Google 免费层级时，你的音频可能会被用于改进 Google 产品。':
+    "Uses the same key as Gemini voice and images. Speakers are labeled on recordings up to 15 minutes. On Google's free tier, your audio may be used to improve Google products.",
   '中文（zh）': 'Chinese (zh)',
   '英语（en）': 'English (en)',
   '意大利语（it）': 'Italian (it)',

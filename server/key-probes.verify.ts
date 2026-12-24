@@ -34,7 +34,7 @@ const EXPECTED_PAGES = [
   'music/mureka', 'music/minimax', 'music/atlas', 'music/sonilo',
   'stock/pexels', 'stock/pixabay', 'stock/unsplash', 'stock/freesound',
   'transcription/assemblyai', 'transcription/openai', 'transcription/mistral',
-  'transcription/deepgram', 'transcription/groq', 'transcription/elevenlabs', 'transcription/cartesia',
+  'transcription/deepgram', 'transcription/groq', 'transcription/elevenlabs', 'transcription/cartesia', 'transcription/gemini',
   'sandbox/e2b',
   'web/firecrawl',
   'web/keenable',

@@ -193,7 +193,7 @@ async function tryEncode(
 }
 
 /** Returns absolute path of written ASR audio. */
-async function extractAsrAudio(inputPath: string, dir: string, stem: string): Promise<{ file: string; bytes: number }> {
+export async function extractAsrAudio(inputPath: string, dir: string, stem: string): Promise<{ file: string; bytes: number }> {
   const oggPath = join(dir, `${stem}.asr.ogg`);
   try {
     const bytes = await tryEncode(inputPath, oggPath, [

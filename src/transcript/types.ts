@@ -75,6 +75,7 @@ export const TRANSCRIPTION_PROVIDER_IDS = [
   'groq',
   'elevenlabs',
   'cartesia',
+  'gemini',
 ] as const;
 
 export type TranscriptionProviderId = (typeof TRANSCRIPTION_PROVIDER_IDS)[number];

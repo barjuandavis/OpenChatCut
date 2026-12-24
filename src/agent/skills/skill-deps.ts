@@ -66,7 +66,7 @@ const RULES: Rule[] = [
     service: 'transcription via the configured provider',
     keywords: [
       'assemblyai', 'whisper', 'openai transcription', 'deepgram', 'groq transcription',
-      'elevenlabs scribe', 'cartesia ink', 'transcription', '转写',
+      'elevenlabs scribe', 'cartesia ink', 'gemini transcription', 'transcription', '转写',
     ],
   },
   {

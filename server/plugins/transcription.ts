@@ -5,10 +5,13 @@ import { editorCredentialAuthorized } from '../editor-auth.ts';
 
 import {
   assertTranscriptionProviderConfigured,
+  providerErrorStatus,
   TranscriptionConfigurationError,
+  TranscriptionResultError,
   transcribeCloudAudio,
 } from './transcription-providers.ts';
 import {
+  CLOUD_TRANSCRIPTION_PROVIDERS,
   isCloudTranscriptionProvider,
   type CloudTranscriptionProvider,
   type TranscriptionOptions,
@@ -74,7 +77,7 @@ async function readAudio(req: IncomingMessage): Promise<Buffer> {
 function requestProvider(url: URL): CloudTranscriptionProvider {
   const provider = (url.searchParams.get('provider') ?? '').trim();
   if (!isCloudTranscriptionProvider(provider)) {
-    throw new TranscriptionRequestError(400, 'provider must be openai, deepgram, groq, elevenlabs, or cartesia');
+    throw new TranscriptionRequestError(400, `provider must be one of: ${CLOUD_TRANSCRIPTION_PROVIDERS.join(', ')}`);
   }
   return provider;
 }
@@ -125,10 +128,14 @@ async function handleTranscription(
     sendJson(res, 200, result);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    logger.error(`[api:transcribe] ${message}`);
+    const cause = error instanceof TranscriptionResultError && error.cause ? ` (${String(error.cause)})` : '';
+    logger.error(`[api:transcribe] ${message}${cause}`);
     if (error instanceof TranscriptionRequestError) sendJson(res, error.status, { error: message });
     else if (error instanceof TranscriptionConfigurationError) sendJson(res, 400, { error: message });
-    else sendJson(res, 502, { error: 'transcription provider request failed — check the provider settings and audio format' });
+    else if (error instanceof TranscriptionResultError) sendJson(res, 502, { error: message });
+    else if (providerErrorStatus(error) === 429) {
+      sendJson(res, 429, { error: 'transcription provider limit reached — wait and try again, or choose another provider in Settings' });
+    } else sendJson(res, 502, { error: 'transcription provider request failed — check the provider settings and audio format' });
   }
 }
 

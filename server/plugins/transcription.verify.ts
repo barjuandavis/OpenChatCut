@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ffmpegBin } from '../media-binaries.ts';
 import {
   assertTranscriptionProviderConfigured,
   transcribeCloudAudio,
@@ -21,11 +26,17 @@ const options: TranscriptionOptions = {
   elevenModel: 'scribe_v2',
   cartesiaApiKey: 'cartesia-test-key',
   cartesiaModel: 'ink-whisper',
+  geminiBaseUrl: 'https://gemini.test',
+  geminiApiKey: 'gemini-test-key',
+  geminiModel: 'gemini-transcribe-1',
   language: 'zh',
   diarization: true,
 };
 
 const originalFetch = globalThis.fetch;
+// A private temp folder, so leftovers can be counted while other verifies run.
+const privateTemp = mkdtempSync(join(tmpdir(), 'occ-stt-verify-'));
+for (const name of ['TMPDIR', 'TEMP', 'TMP']) process.env[name] = privateTemp;
 try {
   let requestSeen = false;
   globalThis.fetch = async (input, init) => {
@@ -60,6 +71,112 @@ try {
   ]);
   assert.deepEqual(result.utterances, []);
 
+  // Real WAV bytes, so the duration is probed the way it is in production.
+  const silentWav = (seconds: number): Uint8Array => {
+    const rate = 1000;
+    const wav = Buffer.alloc(44 + seconds * rate, 128);
+    wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate, 28); wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34);
+    wav.write('data', 36); wav.writeUInt32LE(seconds * rate, 40);
+    return wav;
+  };
+  const geminiBodies: Array<Record<string, any>> = [];
+  const failures: number[] = [];
+  let status = 'completed';
+  let lastEnd = '1.350s';
+  let annotate = true;
+  globalThis.fetch = async (input, init) => {
+    assert.equal(String(input), 'https://gemini.test/v1beta/interactions');
+    assert.equal(new Headers(init?.headers).get('x-goog-api-key'), 'gemini-test-key');
+    const body = JSON.parse(String(init?.body));
+    geminiBodies.push(body);
+    const failure = failures.shift();
+    if (failure) {
+      return Response.json({ error: { code: failure, message: 'refused', status: 'REFUSED' } },
+        { status: failure, headers: { 'retry-after-ms': '1' } });
+    }
+    const diarized = body.generation_config.transcription_config.mode.diarization_mode === 'speaker';
+    const word = (text: string, speaker: string, start_offset: string, end_offset: string) => (
+      { type: 'word_info', text, start_offset, end_offset, ...(diarized ? { speaker } : {}) });
+    return Response.json({ status, steps: [{ type: 'model_output', content: [{
+      type: 'text', text: 'halo dunia ya',
+      annotations: annotate ? [word('halo', 'spk:0', '0.100s', '0.400s'), word('dunia', 'spk:0', '0.5s', '1s'),
+        word('ya', 'spk:1', '1.200s', lastEnd)] : [],
+    }] }] });
+  };
+  const gemini = (language: string, audio = silentWav(2)) => transcribeCloudAudio(options, {
+    provider: 'gemini', audio, language, diarize: true,
+  });
+  const lastConfig = () => geminiBodies.at(-1)!.generation_config.transcription_config;
+  const spoken = await gemini('id');
+  assert.deepEqual(spoken.words, [
+    { text: 'halo', start: 100, end: 400, speaker: 'spk:0' },
+    { text: 'dunia', start: 500, end: 1000, speaker: 'spk:0' },
+    { text: 'ya', start: 1200, end: 1350, speaker: 'spk:1' },
+  ]);
+  assert.equal(geminiBodies[0]!.input[0].mime_type, 'audio/ogg', 'every upload is sent in a documented format');
+  assert.deepEqual(readdirSync(privateTemp), [], 'temp audio is removed');
+  assert.deepEqual(spoken.utterances.map((turn) => turn.text), ['halo dunia', 'ya']);
+  assert.equal(geminiBodies[0]!.model, 'gemini-transcribe-1');
+  assert.deepEqual(lastConfig(), {
+    language_codes: ['id-ID'],
+    mode: { type: 'verbatim', diarization_mode: 'speaker', timestamp_granularities: ['word'] },
+  });
+  for (const [language, codes] of [
+    ['zh', ['cmn-Hans-CN']], ['zh-TW', undefined], ['yue', ['yue-Hant-HK']], ['auto', undefined],
+    ['en', ['en-US']], ['en-GB', ['en-GB']], ['pt', ['pt-BR']],
+  ] as const) {
+    await gemini(language);
+    assert.deepEqual(lastConfig().language_codes, codes, `language hint for ${language}`);
+  }
+
+  // Gemini answers "success" with most of the text missing when speaker labels
+  // are requested past 15 minutes, so the request itself must leave them out.
+  let before = geminiBodies.length;
+  lastEnd = '960s';
+  const long = await gemini('id', silentWav(961));
+  assert.equal(geminiBodies.length - before, 1);
+  assert.equal(lastConfig().mode.diarization_mode, undefined, 'no speaker labels past 15 minutes');
+  assert.deepEqual(long.words.map((item) => item.speaker), [null, null, null]);
+  // Raw AAC has no stored duration: its header estimate reads far below the real
+  // length after a loud start, which would let speaker labels through.
+  const aac = execFileSync(ffmpegBin(), ['-v', 'error',
+    '-f', 'lavfi', '-i', 'anoisesrc=r=16000:d=20', '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono:d=941',
+    '-filter_complex', '[0][1]concat=n=2:v=0:a=1', '-c:a', 'aac', '-b:a', '64k', '-f', 'adts', 'pipe:1'],
+  { maxBuffer: 1 << 26 });
+  await gemini('id', aac);
+  assert.equal(lastConfig().mode.diarization_mode, undefined, 'length comes from the audio, not a header estimate');
+  lastEnd = '899s';
+  await gemini('id', silentWav(900));
+  assert.equal(lastConfig().mode.diarization_mode, 'speaker', 'exactly 15 minutes still gets speaker labels');
+  lastEnd = '1.350s';
+  before = geminiBodies.length;
+  await assert.rejects(gemini('id', new TextEncoder().encode('not audio')), /Could not read the audio/);
+  assert.equal(geminiBodies.length, before, 'unreadable audio is never sent');
+
+  for (const refusals of [[400], [503, 400]]) {
+    before = geminiBodies.length;
+    failures.push(...refusals);
+    const plain = await gemini('id');
+    assert.equal(geminiBodies.length - before, refusals.length + 1, 'refused speaker labels are dropped once');
+    assert.deepEqual(plain.words.map((item) => item.speaker), [null, null, null]);
+  }
+
+  lastEnd = '740s';
+  await assert.rejects(gemini('id', silentWav(961)), /only part of the transcript/, 'a transcript that stops early is refused');
+  lastEnd = '850s';
+  await gemini('id', silentWav(961));
+  lastEnd = '1.350s';
+  annotate = false;
+  await assert.rejects(gemini('id'), /only part of the transcript/, 'text without word timing is refused');
+  annotate = true;
+  for (status of ['failed', 'incomplete']) await assert.rejects(gemini('id'), /did not finish/);
+
+  assert.throws(
+    () => assertTranscriptionProviderConfigured({ ...options, geminiApiKey: '' }, 'gemini'),
+    /Gemini API key is not configured/,
+  );
   assert.throws(
     () => assertTranscriptionProviderConfigured({ ...options, mistralApiKey: '' }, 'mistral'),
     /Mistral API key is not configured/,
@@ -70,6 +187,7 @@ try {
   );
 } finally {
   globalThis.fetch = originalFetch;
+  rmSync(privateTemp, { recursive: true, force: true });
 }
 
-console.log('transcription.verify: ok (Mistral AI SDK compatibility route + provider guards)');
+console.log('transcription.verify: ok (Mistral compatibility route, Gemini word timing/speakers + provider guards)');

@@ -323,6 +323,9 @@ const overrides: Record<string, string> = {
   'Groq (cloud)': 'Groq (cloud)',
   'ElevenLabs Scribe (cloud)': 'ElevenLabs Scribe (cloud)',
   'Cartesia (cloud)': 'Cartesia (cloud)',
+  'Google Gemini (cloud)': 'Google Gemini (cloud)',
+  "Uses the same key as Gemini voice and images. Speakers are labeled on recordings up to 15 minutes. On Google's free tier, your audio may be used to improve Google products.":
+    'Usa la stessa chiave di voce e immagini Gemini. I parlanti vengono identificati nelle registrazioni fino a 15 minuti. Nel piano gratuito di Google, il tuo audio può essere usato per migliorare i prodotti Google.',
   'AssemblyAI (default)': 'AssemblyAI (predefinito)',
   'Local model (default)': 'Modello locale (predefinito)',
   'Transcription model': 'Modello trascrizione',

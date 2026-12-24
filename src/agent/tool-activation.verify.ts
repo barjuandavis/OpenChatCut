@@ -57,6 +57,7 @@ for (const prompt of [
   'Use Groq ASR for this track.',
   'Use ElevenLabs speech-to-text for this track.',
   'Use Cartesia transcription for this track.',
+  'Use Gemini transcription for this track.',
 ]) {
   const activation = new ToolActivation(catalog, [{ role: 'user', content: prompt }]);
   assert.ok(activation.names().includes('transcribe_track'), `${prompt} exposes transcribe_track`);

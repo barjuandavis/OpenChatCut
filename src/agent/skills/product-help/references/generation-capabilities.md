@@ -60,6 +60,7 @@ with word/speaker detail preserved when the provider supplies it.
 | `groq` | `GROQ_API_KEY`; optional `GROQ_BASE_URL`; `GROQ_TRANSCRIPTION_MODEL` defaults to `whisper-large-v3-turbo` |
 | `elevenlabs` | `ELEVENLABS_API_KEY`; `ELEVENLABS_TRANSCRIPTION_MODEL` defaults to `scribe_v2` |
 | `cartesia` | `CARTESIA_API_KEY`; `CARTESIA_TRANSCRIPTION_MODEL` defaults to batch-capable `ink-whisper` |
+| `gemini` | `GEMINI_API_KEY`; optional `GEMINI_BASE_URL`; `GEMINI_TRANSCRIPTION_MODEL` defaults to `gemini-transcribe-1`; speaker labels up to 15 minutes |
 
 ## Music · `submit_music`
 

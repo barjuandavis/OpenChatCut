@@ -1,11 +1,18 @@
-import { transcribe, type TranscriptionResult } from 'ai';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { APICallError, RetryError, transcribe, type TranscriptionResult } from 'ai';
 import { createCartesia } from '@ai-sdk/cartesia';
 import { createDeepgram } from '@ai-sdk/deepgram';
 import { createElevenLabs } from '@ai-sdk/elevenlabs';
+import { createGoogle } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
 import { createOpenAI } from '@ai-sdk/openai';
 
+import { extractAsrAudio } from './extract-audio.ts';
 import { versionedApiBaseUrl } from './media-provider-config.ts';
+import { probeMediaDurationSeconds } from './sonilo-media.ts';
 
 import type {
   CloudTranscriptionProvider,
@@ -18,6 +25,15 @@ import type {
 
 export class TranscriptionConfigurationError extends Error {}
 
+/** The audio or the returned transcript is unusable. The message is safe to show. */
+export class TranscriptionResultError extends Error {}
+
+/** HTTP status behind a provider failure, including one that was already retried. */
+export function providerErrorStatus(error: unknown): number | undefined {
+  const cause = RetryError.isInstance(error) ? error.lastError : error;
+  return APICallError.isInstance(cause) ? cause.statusCode : undefined;
+}
+
 function requireProviderKey(options: TranscriptionOptions, provider: CloudTranscriptionProvider): string {
   if (provider === 'cartesia' && /^ink-2(?:-|$)/i.test(options.cartesiaModel)) {
     throw new TranscriptionConfigurationError(
@@ -29,7 +45,8 @@ function requireProviderKey(options: TranscriptionOptions, provider: CloudTransc
       : provider === 'deepgram' ? options.deepgramApiKey
         : provider === 'groq' ? options.groqApiKey
           : provider === 'elevenlabs' ? options.elevenApiKey
-            : options.cartesiaApiKey;
+            : provider === 'gemini' ? options.geminiApiKey
+              : options.cartesiaApiKey;
   if (key) return key;
   const label = provider === 'elevenlabs' ? 'ElevenLabs' : provider[0]!.toUpperCase() + provider.slice(1);
   throw new TranscriptionConfigurationError(`${label} API key is not configured`);
@@ -42,8 +59,80 @@ export function assertTranscriptionProviderConfigured(
   requireProviderKey(options, provider);
 }
 
+/** Gemini documents full locales only (`id-ID`), while the app stores short codes (`id`).
+ *  Undefined leaves detection to Gemini. */
+function geminiLanguageCode(language: string): string | undefined {
+  if (language === 'auto') return undefined;
+  const locale = new Intl.Locale(language).maximize();
+  // Google lists no Traditional Mandarin locale; a Simplified hint would be wrong.
+  if (locale.language === 'zh') return locale.script === 'Hant' ? undefined : 'cmn-Hans-CN';
+  if (locale.language === 'yue') return 'yue-Hant-HK';
+  return locale.region ? `${locale.language}-${locale.region}` : locale.language;
+}
+
+/** Re-encode to the app's compact ASR format. Uploaded files can carry a type Gemini
+ *  does not list (M4A) or no real duration (raw AAC, some VBR MP3); this has both. */
+async function geminiAudio(audio: Uint8Array): Promise<{ audio: Uint8Array; duration: number }> {
+  const dir = await mkdtemp(join(tmpdir(), 'occ-transcription-'));
+  try {
+    const source = join(dir, 'source');
+    await writeFile(source, audio);
+    const { file } = await extractAsrAudio(source, dir, 'gemini');
+    return { audio: await readFile(file), duration: await probeMediaDurationSeconds(file) };
+  } catch (cause) {
+    throw new TranscriptionResultError('Could not read the audio in this file. Check that it plays, or convert it to MP3 or WAV.', { cause });
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** Gemini can answer "success" with only part of a recording, so check what came back. */
+function assertCompleteGeminiTranscript(result: TranscriptionResult, duration: number): void {
+  const raw = (result.responses[0] as { body?: unknown } | undefined)?.body;
+  const status = at(raw, 'status');
+  if (status != null && status !== 'completed') {
+    throw new TranscriptionResultError('Gemini did not finish the transcription. Try again, or choose another provider in Settings.');
+  }
+  if (!result.text.trim()) return; // no speech
+  const lastWordEnd = (normalizedRawWords('gemini', raw).at(-1)?.end ?? 0) / 1000;
+  // ponytail: a wordless ending (music, credits) past this allowance is refused
+  // too; compare against detected speech instead if that shows up in practice.
+  const allowedTail = Math.min(300, Math.max(120, duration * 0.15));
+  if (lastWordEnd === 0 || duration - lastWordEnd > allowedTail) {
+    throw new TranscriptionResultError('Gemini returned only part of the transcript. Split the recording into shorter clips, or choose another provider in Settings.');
+  }
+}
+
+/** Past 15 minutes Gemini drops most of a speaker-labeled transcript without an error. */
+const GEMINI_MAX_DIARIZATION_SECONDS = 15 * 60 + 1; // encoding pads a 15:00 file by a few ms
+
+async function runGemini(options: TranscriptionOptions, request: CloudTranscriptionRequest, apiKey: string) {
+  const { audio, duration } = await geminiAudio(request.audio);
+  const languageCode = geminiLanguageCode(request.language);
+  const run = (diarization: boolean) => transcribe({
+    audio,
+    maxRetries: 1,
+    model: createGoogle({ apiKey, baseURL: versionedApiBaseUrl(options.geminiBaseUrl, 'v1beta') })
+      .transcription(options.geminiModel),
+    providerOptions: { google: {
+      ...(languageCode ? { languageCodes: [languageCode] } : {}), wordTimestamp: true, diarization } },
+  });
+  const diarize = request.diarize && duration <= GEMINI_MAX_DIARIZATION_SECONDS;
+  let result: TranscriptionResult;
+  try {
+    result = await run(diarize);
+  } catch (error) {
+    // A transcript without speakers beats none if Gemini refuses the labels.
+    if (!diarize || providerErrorStatus(error) !== 400) throw error;
+    result = await run(false);
+  }
+  assertCompleteGeminiTranscript(result, duration);
+  return result;
+}
+
 async function runProvider(options: TranscriptionOptions, request: CloudTranscriptionRequest) {
   const key = requireProviderKey(options, request.provider);
+  if (request.provider === 'gemini') return runGemini(options, request, key);
   const common = { audio: request.audio, maxRetries: 1 } as const;
   if (request.provider === 'openai') return transcribe({ ...common,
     model: createOpenAI({ apiKey: key, baseURL: versionedApiBaseUrl(options.openaiBaseUrl, 'v1') }).transcription(options.openaiModel),
@@ -97,7 +186,22 @@ function array(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+/** Gemini word annotations, with offsets like "1.200s" turned into seconds. */
+function geminiWords(raw: unknown): unknown[] {
+  return array(at(raw, 'steps'))
+    .flatMap((step) => array(at(step, 'content')))
+    .flatMap((content) => array(at(content, 'annotations')))
+    .filter((annotation) => at(annotation, 'type') === 'word_info')
+    .map((annotation) => ({
+      text: at(annotation, 'text'),
+      speaker: at(annotation, 'speaker'),
+      start: Number.parseFloat(String(at(annotation, 'start_offset'))),
+      end: Number.parseFloat(String(at(annotation, 'end_offset'))),
+    }));
+}
+
 function rawWordList(provider: CloudTranscriptionProvider, raw: unknown): unknown[] {
+  if (provider === 'gemini') return geminiWords(raw);
   if (provider === 'deepgram') return array(at(raw, 'results', 'channels', 0, 'alternatives', 0, 'words'));
   if (provider === 'elevenlabs' || provider === 'cartesia') return array(at(raw, 'words'));
   const words = array(at(raw, 'words'));

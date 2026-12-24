@@ -475,7 +475,8 @@
               "deepgram",
               "groq",
               "elevenlabs",
-              "cartesia"
+              "cartesia",
+              "gemini"
             ],
             "description": "Optional configured provider override. Omit to use the provider selected in Settings."
           },
@@ -709,7 +710,8 @@
               "deepgram",
               "groq",
               "elevenlabs",
-              "cartesia"
+              "cartesia",
+              "gemini"
             ],
             "description": "retry_transcription: optional configured provider override, same values as transcribe_track. Omit to use the provider selected in Settings."
           },

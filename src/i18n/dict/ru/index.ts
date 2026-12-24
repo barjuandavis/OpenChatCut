@@ -1753,6 +1753,9 @@ export const RU: Record<string, string> = {
   'Groq (cloud)': 'Groq (облако)',
   'ElevenLabs Scribe (cloud)': 'ElevenLabs Scribe (облако)',
   'Cartesia (cloud)': 'Cartesia (облако)',
+  'Google Gemini (cloud)': 'Google Gemini (облако)',
+  "Uses the same key as Gemini voice and images. Speakers are labeled on recordings up to 15 minutes. On Google's free tier, your audio may be used to improve Google products.":
+    'Используется тот же ключ, что и для голоса и изображений Gemini. Говорящие определяются в записях длиной до 15 минут. На бесплатном тарифе Google ваше аудио может использоваться для улучшения продуктов Google.',
   'Chinese (zh)': 'Китайский (zh)',
   'English (en)': 'Английский (en)',
   'Italian (it)': 'Итальянский (it)',

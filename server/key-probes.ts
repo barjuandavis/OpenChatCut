@@ -426,6 +426,7 @@ export const PROBES: Record<string, ProbeDef> = {
   'transcription/groq': groqProbe,
   'transcription/elevenlabs': elevenLabsProbe,
   'transcription/cartesia': cartesiaProbe,
+  'transcription/gemini': geminiMediaProbe,
   'sandbox/e2b': { needs: [['E2B_API_KEY']], run: (get) => fetch('https://api.e2b.dev/sandboxes', { signal: t(), headers: { 'X-API-KEY': get('E2B_API_KEY') } }) },
   'web/firecrawl': {
     needs: [['FIRECRAWL_API_KEY']],

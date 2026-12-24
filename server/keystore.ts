@@ -189,7 +189,8 @@ export function computeCaps(): Caps {
         || (pref === "deepgram" && has("DEEPGRAM_API_KEY"))
         || (pref === "groq" && has("GROQ_API_KEY"))
         || (pref === "elevenlabs" && has("ELEVENLABS_API_KEY"))
-        || (pref === "cartesia" && has("CARTESIA_API_KEY"));
+        || (pref === "cartesia" && has("CARTESIA_API_KEY"))
+        || (pref === "gemini" && has("GEMINI_API_KEY"));
     })(),
     sandbox: has("E2B_API_KEY"),
     // Basic web research needs a provider, not only a Firecrawl key: Parallel is

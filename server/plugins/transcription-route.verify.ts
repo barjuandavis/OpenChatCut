@@ -20,6 +20,9 @@ const options: TranscriptionOptions = {
   elevenModel: 'scribe_v2',
   cartesiaApiKey: 'cartesia-test-key',
   cartesiaModel: 'ink-whisper',
+  geminiBaseUrl: 'https://gemini.test',
+  geminiApiKey: 'gemini-test-key',
+  geminiModel: 'gemini-transcribe-1',
   language: 'en',
   diarization: false,
 };
@@ -144,6 +147,22 @@ try {
     'a loopback same-origin binary request reaches transcription');
   assert.equal(providerCalls, 1);
   assert.equal((await response.json() as { text: string }).text, 'authorized audio');
+
+  globalThis.fetch = async () => Response.json({ error: { message: 'quota' } }, { status: 429, headers: { 'retry-after-ms': '1' } });
+  response = await originalFetch(`${origin}/api/transcribe?provider=mistral&language=en&diarize=0`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', Origin: origin },
+    body: Buffer.from('audio-bytes'),
+  });
+  assert.equal(response.status, 429, 'a provider rate limit is reported as such');
+
+  response = await originalFetch(`${origin}/api/transcribe?provider=gemini&language=en`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', Origin: origin },
+    body: Buffer.from('not audio'),
+  });
+  assert.equal(response.status, 502);
+  assert.match((await response.json() as { error: string }).error, /Could not read the audio/, 'a usable reason reaches the user');
 } finally {
   globalThis.fetch = originalFetch;
   server.close();

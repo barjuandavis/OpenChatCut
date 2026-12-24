@@ -207,6 +207,7 @@ export const TRANSCRIPTION_SETTINGS_GROUP: SettingsGroup = {
     { value: 'groq', label: "Groq (cloud)" },
     { value: 'elevenlabs', label: "ElevenLabs Scribe (cloud)" },
     { value: 'cartesia', label: "Cartesia (cloud)" },
+    { value: 'gemini', label: "Google Gemini (cloud)" },
   ], "Local model (default)"),
   vendors: [
     transcriptionPage('assemblyai', 'assemblyai', 'AssemblyAI', [secret('ASSEMBLYAI_API_KEY', 'API Key')]),
@@ -238,6 +239,11 @@ export const TRANSCRIPTION_SETTINGS_GROUP: SettingsGroup = {
       secret('CARTESIA_API_KEY', 'API Key'),
       modelText('CARTESIA_TRANSCRIPTION_MODEL', "Transcription model", 'ink-whisper'),
     ]),
+    transcriptionPage('gemini', 'gemini', 'Google Gemini', [
+      secret('GEMINI_API_KEY', 'API Key'),
+      text('GEMINI_BASE_URL', 'Base URL', "Default https://generativelanguage.googleapis.com"),
+      modelText('GEMINI_TRANSCRIPTION_MODEL', "Transcription model", 'gemini-transcribe-1'),
+    ], "Uses the same key as Gemini voice and images. Speakers are labeled on recordings up to 15 minutes. On Google's free tier, your audio may be used to improve Google products."),
   ],
 };
 

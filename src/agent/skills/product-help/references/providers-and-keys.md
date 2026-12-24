@@ -17,7 +17,7 @@ If a capability is off, say so and offer alternatives (upload, library, another 
 | Music | `submit_music` | `MUREKA_API_KEY`, `MINIMAX_API_KEY`, `ATLASCLOUD_API_KEY` |
 | Sound FX gen | `submit_sound` | `ELEVENLABS_API_KEY` |
 | Stock search | `search_stock_media` | `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `UNSPLASH_ACCESS_KEY`, `FREESOUND_API_KEY` |
-| Transcription | `transcribe_track` | The provider selected in Settings (or an explicit configured override): local Whisper (default), AssemblyAI, OpenAI, Mistral, Deepgram, Groq, ElevenLabs, or Cartesia |
+| Transcription | `transcribe_track` | The provider selected in Settings (or an explicit configured override): local Whisper (default), AssemblyAI, OpenAI, Mistral, Deepgram, Groq, ElevenLabs, Cartesia, or Google Gemini |
 | Web | `web_browser` | Firecrawl by default: `FIRECRAWL_API_KEY`. Keyless option: set `WEB_SEARCH_PROVIDER=parallel` (Parallel Search MCP) or `keenable` (Keenable public API, optional `KEENABLE_API_KEY` only raises limits) |
 | Sandbox / ffmpeg helpers | `run_code` | `E2B_API_KEY` (if used) |
 | LLM agent | chat | Configure one or more independent provider triplets: `LLM_<PROVIDER>_BASE_URL`, `LLM_<PROVIDER>_API_KEY`, and `LLM_<PROVIDER>_MODEL`. Supported provider tokens include `OPENAI`, `KIMI`, `QWEN`, `GLM`, `DEEPSEEK`, `MINIMAX`, `MISTRAL`, and `API_ROUTE`. For API Route, select provider ID `api-route` and use `https://global.api-route.com/v1`; default model `gpt-5.5`. `LLM_PROVIDER` controls the initially selected chat provider. |
@@ -59,6 +59,9 @@ default, and local transcription needs no cloud key. Cloud choices use:
   to `scribe_v2`
 - Cartesia: `CARTESIA_API_KEY`; `CARTESIA_TRANSCRIPTION_MODEL` defaults to
   `ink-whisper` (batch transcription; `ink-2` is streaming-only)
+- Google Gemini: `GEMINI_API_KEY` / optional `GEMINI_BASE_URL`;
+  `GEMINI_TRANSCRIPTION_MODEL` defaults to `gemini-transcribe-1` (speaker
+  labels only on recordings up to 15 minutes)
 
 `TRANSCRIPTION_LANGUAGE` defaults to `zh`, and
 `TRANSCRIPTION_DIARIZATION` defaults to `1`. Credentials stay server-side;
