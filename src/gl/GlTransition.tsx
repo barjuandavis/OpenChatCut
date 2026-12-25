@@ -315,7 +315,7 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
         drawMediaFrame(
           outgoingContext,
           outgoingSource,
-          fit,
+          outgoing.transform?.fit ?? fit,
           outgoing,
           outgoingBackgroundFill,
           outgoingOpacity,
@@ -323,7 +323,7 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
         drawMediaFrame(
           incomingContext,
           incomingSource,
-          fit,
+          incoming.transform?.fit ?? fit,
           incoming,
           incomingBackgroundFill,
           incomingOpacity,
@@ -393,10 +393,10 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
     <AbsoluteFill>
       <AbsoluteFill aria-hidden style={{ opacity: 0, pointerEvents: 'none' }}>
         <AbsoluteFill>
-          <MediaSource item={outgoing} trim={trimOut} fit={fit} elRef={outRef} decoder={inputDecoder} onVideoFrame={captureOutgoing} />
+          <MediaSource item={outgoing} trim={trimOut} fit={outgoing.transform?.fit ?? fit} elRef={outRef} decoder={inputDecoder} onVideoFrame={captureOutgoing} />
         </AbsoluteFill>
         <AbsoluteFill>
-          <MediaSource item={incoming} trim={trimIn} fit={fit} elRef={inRef} decoder={inputDecoder} onVideoFrame={captureIncoming} />
+          <MediaSource item={incoming} trim={trimIn} fit={incoming.transform?.fit ?? fit} elRef={inRef} decoder={inputDecoder} onVideoFrame={captureIncoming} />
         </AbsoluteFill>
       </AbsoluteFill>
       <canvas

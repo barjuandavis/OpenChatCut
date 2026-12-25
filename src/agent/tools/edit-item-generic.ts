@@ -261,6 +261,11 @@ export function validateGenericUpdate(
     }
     if (parsed.sourceCropClear) {
       patch.sourceCrop = undefined;
+    } else if (patch.sourceCrop) {
+      if (!it.width || !it.height) return { error: `transform.sourceCrop needs a clip with known source dimensions (${it.kind} ${it.id} has none); use transform.crop` };
+      if (patch.sourceCrop.x >= it.width || patch.sourceCrop.y >= it.height) {
+        return { error: `transform.sourceCrop starts outside the ${it.width}x${it.height} source` };
+      }
     }
     plan.transform = patch;
   }

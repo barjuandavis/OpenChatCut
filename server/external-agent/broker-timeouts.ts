@@ -13,6 +13,8 @@ export function externalToolTimeoutMs(name: string): number {
   if (/^import_|^download_media$|^push_asset$/.test(name)) return 300_000;
   // Cloud transcription of a long recording can go in pieces, with waits between retries.
   if (/^transcribe_track$|^manage_transcript$/.test(name)) return MAX_TIMEOUT_MS;
+  // Up to 151 frame seeks per clip; slow on long-GOP or 4K sources.
+  if (/^track_subject$|^auto_reframe$/.test(name)) return MAX_TIMEOUT_MS;
   // Above the editor's own render-still budget (max 240s) so the editor reports
   // its specific timeout instead of the broker cutting the call first.
   if (/^view_.*_frames$/.test(name)) return 270_000;

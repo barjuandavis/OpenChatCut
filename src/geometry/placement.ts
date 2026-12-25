@@ -7,6 +7,7 @@
  * writes the transform through EditorCommands.
  */
 
+import { clipCropAt } from '../editor/clipFade';
 import { flexCropRect } from '../editor/flexCrop';
 import { resolveClipScaleAxes } from '../editor/clipTransformScale';
 import { sampleKeyframes } from '../editor/keyframes';
@@ -161,10 +162,11 @@ export function projectSourceRectThroughItem(
   localFrame: number,
 ): GeomRect | null {
   if (!(state.width > 0) || !(state.height > 0)) return null;
+  const fit = item.transform?.fit ?? state.fit ?? 'contain';
   const rendered = renderedVisualFrameRect(
     { width: state.width, height: state.height },
     { width: item.width ?? state.width, height: item.height ?? state.height },
-    state.fit ?? 'contain',
+    fit,
   );
   const corners = [
     { x: rendered.x + rect.x * rendered.width, y: rendered.y + rect.y * rendered.height },
@@ -177,7 +179,7 @@ export function projectSourceRectThroughItem(
     x: zoom.focalX * state.width + (point.x - zoom.focalX * state.width) * zoom.magnification,
     y: zoom.focalY * state.height + (point.y - zoom.focalY * state.height) * zoom.magnification,
   })) : corners;
-  const crop = item.transform?.crop;
+  const crop = clipCropAt(item, localFrame, state, fit);
   const snapped = flexCropRect(crop, state.width, state.height);
   const cropRect: GeomRect = {
     x: snapped.x,

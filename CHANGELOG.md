@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Google Gemini is available as a cloud transcription provider (Settings → Transcription / Script Editing), with word-level timing and speaker labels on recordings up to 15 minutes. It reuses `GEMINI_API_KEY`; `GEMINI_TRANSCRIPTION_MODEL` defaults to `gemini-transcribe-1`. Provider rate limits are now reported as such instead of as a generic failure.
 - Doubao TTS supports specifying the Volcengine `speaker` (音色 ID): Settings → 配音 / TTS → 豆包 TTS adds a default 音色 ID, and any user-supplied speaker ID (for example `S_5wulnA7i2`) passes through verbatim as `references[].speaker`; the connection test now verifies that saved ID.
   Doubao 配音支持指定火山 `speaker`（音色 ID）：设置 → 配音 / TTS → 豆包 TTS 新增默认音色 ID；用户提供的音色 ID（如 `S_5wulnA7i2`）会原样作为 `references[].speaker` 发送，连接测试也会校验该 ID。
+- `track_subject` and `auto_reframe` work in offline MCP sessions, on frames decoded by FFmpeg on the server. Offline `auto_reframe` has no face detection and follows the most detailed region (#19).
 
 ### Changed / 调整
 
@@ -25,6 +26,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed / 修复
 
+- A clip's `sourceCrop` now combines with its canvas crop and crop keyframes instead of replacing them; the selection outline, safe-zone placement and shader transitions follow the clip's own `fit` (#19).
+- `auto_reframe` centers the subject, no longer slides letterbox bars into view, and no longer zooms twice on a clip that already covers the canvas.
 - Gemini transcription no longer fails on long recordings while Google answers `503 service_unavailable`: a recording over 2 minutes is then sent in pieces cut at pauses, with word times kept (without speaker labels). External agents can wait up to 10 minutes for a transcription.
 - A failed cloud transcription now says why (refused key, unknown model, rejected request, overloaded provider, no connection) with the HTTP status, instead of always pointing at the settings and audio format.
 - `manage_transcript`, `edit_gap` and `clean_script` accept `itemId` without `track` in projects that have no audio track.

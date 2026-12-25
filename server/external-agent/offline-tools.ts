@@ -18,8 +18,10 @@ import { LIBRARY_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/library-tool
 import { MARKERS_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/markers-tools.js';
 import { MG_CODE_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/mg-code-tools.js';
 import { READ_PROJECT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/read-project-tools.js';
+import { REFRAME_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/reframe-tools.js';
 import { SCRIPT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/script-tools.js';
 import { TIMELINE_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/timeline-tools.js';
+import { TRACKING_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/tracking-tools.js';
 import { TRACK_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/track-tools.js';
 import { TRANSCRIPT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/transcript-tools.js';
 import { WATERMARK_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/watermark-tools.js';
@@ -57,6 +59,8 @@ const OFFLINE_SCHEMA_GROUPS = [
   EFFECT_TOOL_SCHEMAS,
   FRAMES_TOOL_SCHEMAS,
   LAYOUT_TOOL_SCHEMAS,
+  REFRAME_TOOL_SCHEMAS,
+  TRACKING_TOOL_SCHEMAS,
   LIBRARY_TOOL_SCHEMAS,
   TIMELINE_TOOL_SCHEMAS,
   TRACK_TOOL_SCHEMAS,

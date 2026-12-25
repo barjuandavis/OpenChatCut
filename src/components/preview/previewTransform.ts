@@ -1,4 +1,5 @@
 import { isBackgroundFillActive } from '../../editor/backgroundFill';
+import { clipCropAt } from '../../editor/clipFade';
 import {
   flexCropVisibleRect,
   compactFlexCrop,
@@ -127,23 +128,22 @@ export function visiblePreviewCandidates(state: TimelineState, absoluteFrame: nu
   }));
 }
 
-function previewBaseRect(state: TimelineState, item: TimelineItem): PreviewRect {
+function previewBaseRect(state: TimelineState, { item, localFrame }: PreviewCandidate): PreviewRect {
   if (state.width <= 0 || state.height <= 0) return { x: 0, y: 0, width: 0, height: 0 };
   const canvas = { x: 0, y: 0, width: state.width, height: state.height };
   let content = canvas;
+  const fit = isBackgroundFillActive(state, item) ? 'contain' : (item.transform?.fit ?? state.fit ?? 'contain');
   if (item.kind !== 'solid') {
     const sourceWidth = item.width && item.width > 0 ? item.width : state.width;
     const sourceHeight = item.height && item.height > 0 ? item.height : state.height;
     content = visibleVisualFrameRect(
       { width: state.width, height: state.height },
       { width: sourceWidth, height: sourceHeight },
-      isBackgroundFillActive(state, item) ? 'contain' : (state.fit ?? 'contain'),
+      fit,
     );
   }
 
-  const crop = item.transform?.crop;
-  if (!crop) return content;
-  return flexCropVisibleRect(crop, state.width, state.height, content);
+  return flexCropVisibleRect(clipCropAt(item, localFrame, state, fit), state.width, state.height, content);
 }
 
 const rotatePoint = (point: PreviewPoint, center: PreviewPoint, degrees: number): PreviewPoint => {
@@ -174,7 +174,7 @@ const applyTransform = (
 };
 
 export function previewCandidateGeometry(state: TimelineState, candidate: PreviewCandidate): PreviewCandidateGeometry {
-  const baseRect = previewBaseRect(state, candidate.item);
+  const baseRect = previewBaseRect(state, candidate);
   const rawCorners = [
     { x: baseRect.x, y: baseRect.y },
     { x: baseRect.x + baseRect.width, y: baseRect.y },
@@ -207,7 +207,7 @@ const inverseTransform = (
 
 export function hitPreviewCandidates(state: TimelineState, absoluteFrame: number, point: PreviewPoint): PreviewCandidate[] {
   return visiblePreviewCandidates(state, absoluteFrame).filter((candidate) => {
-    const rect = previewBaseRect(state, candidate.item);
+    const rect = previewBaseRect(state, candidate);
     if (!rect.width || !rect.height) return false;
     const local = inverseTransform(state, point, candidate.transform);
     return local.x >= rect.x && local.x <= rect.x + rect.width

@@ -1,4 +1,5 @@
 import type { FlexCrop } from './clipTypes';
+import { renderedVisualFrameRect } from './visualFrameGeometry';
 
 /** Minimum remaining visible span while edge-cropping (canvas fraction). */
 export const PREVIEW_CROP_MIN_SPAN = 0.05;
@@ -188,18 +189,17 @@ export function sourceCropToFlexCrop(
   const sy = Math.max(0, Math.min(media.height, sourceCrop.y));
   const sw = Math.max(1, Math.min(media.width - sx, sourceCrop.width));
   const sh = Math.max(1, Math.min(media.height - sy, sourceCrop.height));
-  const scale = fit === 'cover'
-    ? Math.max(canvas.width / media.width, canvas.height / media.height)
-    : Math.min(canvas.width / media.width, canvas.height / media.height);
-  const offsetX = (canvas.width - media.width * scale) / 2;
-  const offsetY = (canvas.height - media.height * scale) / 2;
+  // Same rounded box the renderer paints, so the cut lands on the picture's pixels.
+  const frame = renderedVisualFrameRect(canvas, media, fit);
+  const scaleX = frame.width / media.width;
+  const scaleY = frame.height / media.height;
 
   const clampCanvasX = (px: number) => Math.max(0, Math.min(canvas.width, px));
   const clampCanvasY = (py: number) => Math.max(0, Math.min(canvas.height, py));
-  const leftPx = clampCanvasX(offsetX + sx * scale);
-  const topPx = clampCanvasY(offsetY + sy * scale);
-  const rightPx = clampCanvasX(canvas.width - (offsetX + (sx + sw) * scale));
-  const bottomPx = clampCanvasY(canvas.height - (offsetY + (sy + sh) * scale));
+  const leftPx = clampCanvasX(frame.x + sx * scaleX);
+  const topPx = clampCanvasY(frame.y + sy * scaleY);
+  const rightPx = clampCanvasX(canvas.width - (frame.x + (sx + sw) * scaleX));
+  const bottomPx = clampCanvasY(canvas.height - (frame.y + (sy + sh) * scaleY));
 
   return compactFlexCrop({
     left: leftPx / canvas.width,

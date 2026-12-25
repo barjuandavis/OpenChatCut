@@ -85,6 +85,9 @@ const SERVER_DIRECT_EDIT_TOOL_NAMES: Record<string, true> = {
   // for these two lives in the commit that added them.
   edit_item: true,
   manage_effects: true,
+  // Pixel analysis runs on FFmpeg-decoded frames (server/video-analysis-frames.ts).
+  auto_reframe: true,
+  track_subject: true,
   // Catalog-driven and code-backed graphics: bundled templates, installed
   // plugin-pack templates (loaded by offline-catalogs.ts), inline sandboxed MG
   // creation, and media-pool asset updates all run against the draft's commands.

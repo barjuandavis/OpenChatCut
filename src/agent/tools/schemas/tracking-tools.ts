@@ -7,6 +7,7 @@ export const TRACKING_TOOL_SCHEMAS: AgentToolSchema[] = [
       'Track a moving subject/region across a video clip using template matching and optionally apply follow or stabilization keyframes (x/y) to a target overlay or the clip itself.',
       'Pass itemId (video clip) and region ({x, y, width, height} in normalized 0..1 source coordinates).',
       'Pass targetItemId to pin an overlay (text/image/motion-graphic/video) to the tracked subject (mode="follow"), or mode="stabilize" to counter-move the clip.',
+      'Works in the editor and in offline sessions (server-side FFmpeg frames).',
       'Omit targetItemId with mode="follow" for read-only trajectory inspection.',
     ].join(' '),
     input_schema: {
@@ -30,7 +31,7 @@ export const TRACKING_TOOL_SCHEMAS: AgentToolSchema[] = [
           enum: ['follow', 'stabilize'],
           description: 'Keyframe direction: "follow" pins an overlay to the subject (default); "stabilize" counter-moves the clip.',
         },
-        minConfidence: { type: 'number', minimum: 0.1, maximum: 0.99, description: 'Minimum match confidence (0.1..0.99, default 0.45).' },
+        minConfidence: { type: 'number', minimum: 0.1, maximum: 0.99, description: 'Minimum match confidence (0.1..0.99, default 0.68).' },
       },
       required: ['itemId', 'region'],
     },

@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { appearanceAt } from './clipFade';
+import { appearanceAt, clipCropAt } from './clipFade';
 import { sourceCropToFlexCrop } from './flexCrop';
 import { KEYFRAME_PROPS } from './keyframeRegistry';
 import { parseTransformArg } from '../agent/tools/edit-item-visual';
 import { execTrackingToolWithDeps } from '../agent/tools/tracking-tools';
 import type { TimelineItem, TimelineState } from './types';
 import type { AgentContext } from '../agent/context';
+import { validateGenericUpdate } from '../agent/tools/edit-item-generic';
+import { previewCandidateGeometry, visiblePreviewCandidates } from '../components/preview/previewTransform';
+import { projectSourceRectThroughItem } from '../geometry/placement';
 
 // 1. Per-clip fit and sourceCrop parsing
 const parsed = parseTransformArg(
@@ -63,6 +66,38 @@ const sourceCroppedClip: TimelineItem = {
 };
 const srcApp = appearanceAt(sourceCroppedClip, 0, false, { width: 1920, height: 1080 }, 'contain');
 assert.equal(srcApp.foregroundStyle.clipPath, 'inset(270px 480px 270px 480px)');
+
+// 3b. sourceCrop intersects with (static or keyframed) FlexCrop instead of replacing it
+const canvas = { width: 1920, height: 1080 };
+const both: TimelineItem = {
+  ...sourceCroppedClip,
+  transform: { ...sourceCroppedClip.transform, crop: { left: 0.4 } },
+  keyframes: { cropTop: [{ frame: 0, value: 0 }, { frame: 100, value: 0.5 }] },
+};
+assert.deepEqual(clipCropAt(both, 0, canvas, 'contain'), { left: 0.4, top: 0.25, right: 0.25, bottom: 0.25 });
+assert.equal(clipCropAt(both, 100, canvas, 'contain')?.top, 0.5);
+assert.equal(clipCropAt({ ...animatedClip, keyframes: undefined, transform: undefined }, 0, canvas, 'contain'), undefined, 'old clips stay uncropped');
+
+// 3c. The selection outline and safe-zone projection use the same per-clip fit and crop as the render
+const portrait = (item: TimelineItem) => ({
+  fps: 30, width: 1080, height: 1920, fit: 'contain', items: [item], trackOrder: ['V1'], tracks: { V1: { kind: 'video' } },
+}) as unknown as TimelineState;
+const outline = (item: TimelineItem, frame: number) => {
+  const preview = portrait(item);
+  return previewCandidateGeometry(preview, visiblePreviewCandidates(preview, frame)[0]!).baseRect;
+};
+assert.deepEqual(outline(animatedClip, 0), { x: 0, y: 0, width: 1080, height: 1920 }, 'per-clip cover fills the canvas');
+assert.deepEqual(outline(animatedClip, 50), { x: 270, y: 0, width: 810, height: 1920 }, 'outline follows crop keyframes');
+assert.deepEqual(projectSourceRectThroughItem({ x: 0, y: 0, w: 1, h: 1 }, portrait(animatedClip), animatedClip, 50), { x: 0.25, y: 0, w: 0.75, h: 1 });
+
+// 3d. edit_item rejects a sourceCrop it cannot map
+const updateError = (item: TimelineItem, x: number) => {
+  const result = validateGenericUpdate(portrait(item), { itemId: item.id, type: item.kind, transform: { sourceCrop: { x, y: 0, width: 100, height: 100 } } });
+  return 'error' in result ? String(result.error) : '';
+};
+assert.equal(updateError(animatedClip, 0), '');
+assert.match(updateError(animatedClip, 1920), /outside the 1920x1080 source/);
+assert.match(updateError({ ...animatedClip, width: undefined }, 0), /known source dimensions/);
 
 // 4. track_subject MCP tool dispatches tracking and writes follow keyframes
 const overlay: TimelineItem = {

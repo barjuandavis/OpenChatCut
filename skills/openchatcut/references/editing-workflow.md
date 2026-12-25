@@ -71,6 +71,15 @@ argument.
   **canvas/composition pixels**, not raw source pixels. On timelines using
   `fit: "cover"` (or scaled clips), crop slices the fitted canvas layer—so
   verify framing with `view_timeline_frames` after layout or crop changes.
+- `transform.fit` (`"contain"` | `"cover"`) overrides the timeline fit for one
+  clip. `transform.sourceCrop` `{x,y,width,height}` crops in **source-media
+  pixels** and combines with `transform.crop`; it does not enlarge the region.
+- Animate a crop with `keyframes` `cropLeft`/`cropTop`/`cropRight`/`cropBottom`
+  (values are 0..0.99 canvas fractions, not pixels).
+- `auto_reframe` follows the subject when the canvas aspect differs from the
+  source; `track_subject` pins an overlay to a region or stabilizes a clip.
+  Both work in browser and offline sessions. Offline, `auto_reframe` has no face
+  detection and follows the most detailed region, so check the framing.
 
 ## Review and finish
 

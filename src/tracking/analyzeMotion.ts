@@ -8,8 +8,8 @@ import {
   type TrackingResult,
 } from './types';
 
-const MAX_ANALYSIS_WIDTH = 360;
-const MAX_ANALYSIS_HEIGHT = 240;
+export const MAX_ANALYSIS_WIDTH = 360;
+export const MAX_ANALYSIS_HEIGHT = 240;
 const MAX_SAMPLES = 150;
 const MAX_LOST_SAMPLES = 2;
 
@@ -100,9 +100,24 @@ function averageConfidence(points: TrackingPoint[]): number {
   return points.reduce((sum, point) => sum + point.confidence, 0) / points.length;
 }
 
+/** One decoded grayscale analysis frame. */
+export interface TrackingFrame {
+  gray: Uint8Array;
+  width: number;
+  height: number;
+}
+
+/** Where frames come from: a <video> in the browser, FFmpeg on the server. */
+export interface TrackingFrameSource {
+  videoWidth: number;
+  videoHeight: number;
+  /** Frame at a source time; null past the end of the media. */
+  grab(timeSec: number): Promise<TrackingFrame | null>;
+}
+
 interface TrackSequenceOptions {
-  video: HTMLVideoElement;
-  canvas: HTMLCanvasElement;
+  source: TrackingFrameSource;
+  first: TrackingFrame;
   template: GrayTemplate;
   frames: number[];
   request: TrackingRequest;
@@ -112,17 +127,9 @@ interface TrackSequenceOptions {
   regionHeight: number;
 }
 
-async function matchFrame(options: TrackSequenceOptions, localFrame: number, x: number, y: number, radius: number) {
-  const { video, canvas, template, request } = options;
-  const sourceTime = sourceFrameAt(request, localFrame) / request.fps;
-  if (sourceTime >= video.duration) return null;
-  await seekVideo(video, sourceTime, request.signal);
-  return findBestMatch(framePixels(video, canvas), canvas.width, canvas.height, template, x, y, radius);
-}
-
 async function trackFrameSequence(options: TrackSequenceOptions): Promise<{ points: TrackingPoint[]; processed: number; lost: boolean }> {
-  const { canvas, frames, initialX, initialY, regionWidth, regionHeight, request } = options;
-  const points: TrackingPoint[] = [{ frame: 0, x: (initialX + regionWidth / 2) / canvas.width, y: (initialY + regionHeight / 2) / canvas.height, confidence: 1 }];
+  const { source, first, template, frames, initialX, initialY, regionWidth, regionHeight, request } = options;
+  const points: TrackingPoint[] = [{ frame: 0, x: (initialX + regionWidth / 2) / first.width, y: (initialY + regionHeight / 2) / first.height, confidence: 1 }];
   const radius = Math.max(14, Math.min(72, Math.round(Math.max(regionWidth, regionHeight) * 0.9)));
   const minConfidence = request.minConfidence ?? 0.68;
   let predictedX = initialX;
@@ -131,37 +138,34 @@ async function trackFrameSequence(options: TrackSequenceOptions): Promise<{ poin
   let processed = 1;
   for (const localFrame of frames.slice(1)) {
     assertActive(request.signal);
-    const match = await matchFrame(options, localFrame, predictedX, predictedY, radius);
-    if (!match) break;
+    const frame = await source.grab(sourceFrameAt(request, localFrame) / request.fps);
+    if (!frame) break;
+    const match = findBestMatch(frame.gray, frame.width, frame.height, template, predictedX, predictedY, radius);
     processed += 1;
     if (match.confidence >= minConfidence) {
       predictedX = match.x;
       predictedY = match.y;
       lostSamples = 0;
-      points.push({ frame: localFrame, x: (match.x + regionWidth / 2) / canvas.width, y: (match.y + regionHeight / 2) / canvas.height, confidence: match.confidence });
+      points.push({ frame: localFrame, x: (match.x + regionWidth / 2) / first.width, y: (match.y + regionHeight / 2) / first.height, confidence: match.confidence });
     } else lostSamples += 1;
     request.onProgress?.({ processedFrames: processed, totalFrames: frames.length, confidence: match.confidence });
     if (lostSamples >= MAX_LOST_SAMPLES) break;
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
   return { points, processed, lost: lostSamples >= MAX_LOST_SAMPLES };
 }
 
-async function analyzeLoadedVideo(video: HTMLVideoElement, request: TrackingRequest): Promise<TrackingResult> {
-  const size = analysisSize(video);
-  const canvas = document.createElement('canvas');
-  canvas.width = size.width;
-  canvas.height = size.height;
-  const region = regionPixels(request.region, size.width, size.height);
+/** Template-match the requested region through a clip; no DOM needed. */
+export async function trackFrames(source: TrackingFrameSource, request: TrackingRequest): Promise<TrackingResult> {
   const frames = sampleFrames(request.durationInFrames);
-  const startSeconds = sourceFrameAt(request, 0) / request.fps;
-  await seekVideo(video, startSeconds, request.signal);
-  const firstFrame = framePixels(video, canvas);
-  const template = createGrayTemplate(firstFrame, size.width, region.x, region.y, region.width, region.height);
+  const first = await source.grab(sourceFrameAt(request, 0) / request.fps);
+  if (!first) throw new TrackingError('load-failed');
+  const region = regionPixels(request.region, first.width, first.height);
+  const template = createGrayTemplate(first.gray, first.width, region.x, region.y, region.width, region.height);
   if (template.norm < 1) throw new TrackingError('flat-target');
 
   const tracked = await trackFrameSequence({
-    video, canvas, template, frames, request,
+    source, first, template, frames, request,
     initialX: region.x, initialY: region.y,
     regionWidth: region.width, regionHeight: region.height,
   });
@@ -171,9 +175,23 @@ async function analyzeLoadedVideo(video: HTMLVideoElement, request: TrackingRequ
     averageConfidence: averageConfidence(tracked.points),
     processedFrames: tracked.processed,
     totalFrames: frames.length,
+    videoWidth: source.videoWidth,
+    videoHeight: source.videoHeight,
+    stoppedBecauseLost: tracked.lost,
+  };
+}
+
+function videoFrameSource(video: HTMLVideoElement, signal?: AbortSignal): TrackingFrameSource {
+  const canvas = document.createElement('canvas');
+  Object.assign(canvas, analysisSize(video));
+  return {
     videoWidth: video.videoWidth,
     videoHeight: video.videoHeight,
-    stoppedBecauseLost: tracked.lost,
+    grab: async (timeSec) => {
+      if (timeSec >= video.duration) return null;
+      await seekVideo(video, timeSec, signal);
+      return { gray: framePixels(video, canvas), width: canvas.width, height: canvas.height };
+    },
   };
 }
 
@@ -185,7 +203,7 @@ function releaseVideo(video: HTMLVideoElement): void {
 export async function analyzeMotion(request: TrackingRequest): Promise<TrackingResult> {
   const video = await loadVideo(request.src, request.signal);
   try {
-    return await analyzeLoadedVideo(video, request);
+    return await trackFrames(videoFrameSource(video, request.signal), request);
   } finally {
     releaseVideo(video);
   }

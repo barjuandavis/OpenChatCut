@@ -4,7 +4,7 @@ export const REFRAME_TOOL_SCHEMAS: AgentToolSchema[] = [
   {
     name: 'auto_reframe',
     description:
-      "Auto-reframe a video clip: sample its frames, detect the subject/focal point per interval, and write reframe keyframes (builtin:zoom __openchatcutReframeCurve) so the crop window follows the subject when the canvas aspect differs (e.g. 16:9→9:16). Clears the clip's existing reframe keyframes first, then re-detects. Browser-only (needs the actual video pixels); returns an error if run headless or if the target isn't a video with a source.",
+      "Auto-reframe a video clip: sample its frames, detect the subject/focal point per interval, and write reframe keyframes (builtin:zoom __openchatcutReframeCurve) so the crop window follows the subject when the canvas aspect differs (e.g. 16:9→9:16). Clears the clip's existing reframe keyframes first, then re-detects, and sets the clip to fit=\"contain\" when it was covered (the reframe zoom does the filling). An open editor uses person/face detection when available; offline sessions sample frames on the server and follow the most detailed region, so check the framing with view_timeline_frames.",
     input_schema: {
       type: 'object',
       properties: {

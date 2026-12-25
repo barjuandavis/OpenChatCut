@@ -1,6 +1,6 @@
 import { sampleKeyframes } from './keyframes';
 import type { AspectFit, FlexCrop, TimelineItem } from './types';
-import { compactFlexCrop, flexCropClipPath, hasFlexCrop, sourceCropToFlexCrop } from './flexCrop';
+import { compactFlexCrop, flexCropClipPath, hasFlexCrop, normalizedFlexCrop, sourceCropToFlexCrop } from './flexCrop';
 import { combineClipMotion, evaluateFocusWindows, resolveClipBorderCss, resolveElevationShadow } from './clipMotion';
 
 /** Fade multiplier at a Sequence-relative frame. */
@@ -26,6 +26,30 @@ export function clipOpacityAt(item: TimelineItem, frame: number, hidden = false)
   return clipFadeFactor(frame, item.durationInFrames, item.fadeInFrames, item.fadeOutFrames) * visibleOpacity;
 }
 
+/** Effective canvas crop at an item-local frame: (keyframed or static) FlexCrop
+ *  intersected with the source-pixel crop. `fit` is the clip's resolved fit. */
+export function clipCropAt(
+  item: TimelineItem,
+  frame: number,
+  canvas: { width: number; height: number },
+  fit: AspectFit,
+): FlexCrop | undefined {
+  const base = normalizedFlexCrop(item.transform?.crop);
+  const source = normalizedFlexCrop(item.width && item.height
+    ? sourceCropToFlexCrop(item.transform?.sourceCrop, { width: item.width, height: item.height }, canvas, fit)
+    : undefined);
+  const edge = (prop: 'cropLeft' | 'cropTop' | 'cropRight' | 'cropBottom', fallback: number): number => {
+    const keyframes = item.keyframes?.[prop];
+    return keyframes?.length ? sampleKeyframes(keyframes, frame) : fallback;
+  };
+  return compactFlexCrop({
+    left: Math.max(edge('cropLeft', base.left), source.left),
+    top: Math.max(edge('cropTop', base.top), source.top),
+    right: Math.max(edge('cropRight', base.right), source.right),
+    bottom: Math.max(edge('cropBottom', base.bottom), source.bottom),
+  });
+}
+
 export interface ClipAppearance {
   opacity: number;
   borderRadius: number;
@@ -47,7 +71,6 @@ export function appearanceAt(
     return values?.length ? sampleKeyframes(values, frame) : undefined;
   };
   const transform = item.transform;
-  const resolvedFit: AspectFit = transform?.fit ?? fit;
   const motion = combineClipMotion(item.entrance, item.exit, frame, item.durationInFrames, canvas);
   const focusEv = evaluateFocusWindows(item.focusWindows, frame, fps);
   const totalDxPx = motion.dxPx;
@@ -72,22 +95,7 @@ export function appearanceAt(
   const cssTransform = hasTransform
     ? `translate(${xPct}%, ${yPct}%)${motionTranslate} rotate(${rotation}deg) scale(${scaleX}, ${scaleY})`
     : undefined;
-  const sourceFlexCrop = transform?.sourceCrop && item.width && item.height
-    ? sourceCropToFlexCrop(transform.sourceCrop, { width: item.width, height: item.height }, canvas, resolvedFit)
-    : undefined;
-  const baseCrop = sourceFlexCrop ?? transform?.crop;
-  const kfLeft = keyframeValue('cropLeft');
-  const kfTop = keyframeValue('cropTop');
-  const kfRight = keyframeValue('cropRight');
-  const kfBottom = keyframeValue('cropBottom');
-  const crop: FlexCrop | undefined = (kfLeft !== undefined || kfTop !== undefined || kfRight !== undefined || kfBottom !== undefined)
-    ? compactFlexCrop({
-      left: kfLeft ?? baseCrop?.left ?? 0,
-      top: kfTop ?? baseCrop?.top ?? 0,
-      right: kfRight ?? baseCrop?.right ?? 0,
-      bottom: kfBottom ?? baseCrop?.bottom ?? 0,
-    })
-    : baseCrop;
+  const crop = clipCropAt(item, frame, canvas, fit);
   const clipPath = hasFlexCrop(crop) ? flexCropClipPath(crop, canvas.width, canvas.height) : undefined;
   const opacity = clipOpacityAt(item, frame, hiddenByCaptions) * motion.opacity;
   const filters = item.filters;

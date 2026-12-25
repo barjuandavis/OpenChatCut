@@ -169,6 +169,20 @@ export async function executeOfflineTool(
     ]);
     return execSpeechQaToolWithDeps(name, args, ctx, { loadWaveform: loadWaveformPeaksForSrc });
   }
+  if (name === 'auto_reframe') {
+    const [{ execReframeToolWithDeps }, { openReframeFrames }] = await Promise.all([
+      import('../../src/agent/tools/reframe-tools.js'),
+      import('../video-analysis-frames.js'),
+    ]);
+    return execReframeToolWithDeps(name, args, ctx, { openFrames: openReframeFrames });
+  }
+  if (name === 'track_subject') {
+    const [{ execTrackingToolWithDeps }, { analyzeMotionOnServer }] = await Promise.all([
+      import('../../src/agent/tools/tracking-tools.js'),
+      import('../video-analysis-frames.js'),
+    ]);
+    return execTrackingToolWithDeps(name, args, ctx, { analyze: analyzeMotionOnServer });
+  }
   if (name === 'search_fonts') {
     const { execFontTool } = await import('../../src/agent/tools/font-tools.js');
     return execFontTool(name, args, ctx);
