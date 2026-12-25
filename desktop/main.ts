@@ -75,6 +75,7 @@ import {
 import { runDesktopSmokeProbe } from './smoke-probe.ts';
 import { exitSmoke, installSmokeWatchdog } from './smoke-lifecycle.ts';
 import { runtimeProfile } from '../server/runtime-profile.ts';
+import { localized } from '../server/ui-locale.ts';
 import { closeSqliteProjectStore } from '../server/storage/sqlite-store.ts';
 import { restartStorage } from './storage-restart-lifecycle.ts';
 import { onAcceptedShutdown } from './storage-restart.ts';
@@ -83,6 +84,7 @@ import {
   installWindowsGpuCrashRecovery,
   installWindowsRendererRecovery,
 } from './window-recovery.ts';
+import { armExitWatchdog, installPromptClose } from './app-shutdown.ts';
 import { createLifecycleLogger, parseTrayModeConfig } from './lifecycle-log.ts';
 import { installDesktopTray, trayIconCandidates, type DesktopTrayHandle } from './tray.ts';
 
@@ -105,6 +107,7 @@ const TRAY_CONFIG = SMOKE
 let mainWindow: BrowserWindow | null = null;
 let desktopTray: DesktopTrayHandle | null = null;
 let directoryWatchForRestart: ReturnType<typeof installDirectoryWatchIpc> | undefined;
+let storageRestarts = 0;
 let quitting = false;
 let quitReason = 'app-quit';
 let lifecycleLog: ReturnType<typeof createLifecycleLogger> | null = null;
@@ -314,7 +317,9 @@ function registerDesktopHandlers(trustedOrigin: string): void {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win || typeof action !== 'string') return;
     if (action === 'restart-storage') {
-      await restartStorage(app, BrowserWindow.getAllWindows(), directoryWatchForRestart);
+      storageRestarts += 1;
+      try { await restartStorage(app, BrowserWindow.getAllWindows(), directoryWatchForRestart); }
+      finally { storageRestarts -= 1; }
     } else if (action === 'close') win.close();
     else if (action === 'minimize') win.minimize();
     else if (action === 'toggle-maximize') {
@@ -485,6 +490,27 @@ async function boot(): Promise<void> {
     win.hide();
     recordLifecycle('window-hidden-to-tray', 'window-close-intercepted');
   });
+  installPromptClose(win, {
+    isRestarting: () => storageRestarts > 0,
+    confirmDiscard: async () => {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        message: localized({ en: 'Your latest changes are not saved yet', zh: '最近的修改尚未保存' }),
+        detail: localized({
+          en: 'OpenChatCut could not finish saving this project. If you close now, those changes are lost.',
+          zh: 'OpenChatCut 未能完成此工程的保存。现在关闭将丢失这些修改。',
+        }),
+        buttons: [
+          localized({ en: 'Keep editing', zh: '继续编辑' }),
+          localized({ en: 'Close without saving', zh: '不保存并关闭' }),
+        ],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return response === 1;
+    },
+  });
   win.once('closed', () => {
     uninstallRendererRecovery();
     mainWindow = null;
@@ -583,6 +609,8 @@ process.on('unhandledRejection', (reason) => {
 });
 
 onAcceptedShutdown(app, closeSqliteProjectStore, (error) => console.error('[desktop] project store shutdown failed:', error));
+// A relaunch happens at the very end of the exit, so a restart must not be cut short.
+if (process.platform === 'win32') app.once('will-quit', () => { if (!storageRestarts) armExitWatchdog(); });
 const hasSingleInstanceLock = app.hasSingleInstanceLock() || requestProfileScopedSingleInstanceLock(app, runtimeProfile());
 if (!hasSingleInstanceLock) {
   recordLifecycle('second-instance-exit', 'lock-held-by-existing-instance');
