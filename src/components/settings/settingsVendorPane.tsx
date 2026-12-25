@@ -1,5 +1,5 @@
 // Provider configuration page, field rendering, and connection tests.
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { theme, themeAlpha } from '../../theme';
 import { t, useT } from '../../i18n/locale';
 import { VendorIcon } from './vendorIcons';
@@ -381,9 +381,15 @@ function ToggleSwitch({ field, shown, onStage }: {
   const t = useT();
   const on = shown !== '0';
   return (
+    <Switch on={on} onToggle={() => onStage(field, on ? '0' : '')}>{on ? t('Enabled') : t('Disabled')}</Switch>
+  );
+}
+
+export function Switch({ on, onToggle, children }: { on: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
     <button
       type="button" role="switch" aria-checked={on}
-      onClick={(e) => { e.preventDefault(); onStage(field, on ? '0' : ''); }}
+      onClick={(e) => { e.preventDefault(); onToggle(); }}
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 8, alignSelf: 'flex-start',
         font: 'inherit', fontSize: 11.5, color: on ? ON : theme.textDim,
@@ -400,7 +406,7 @@ function ToggleSwitch({ field, shown, onStage }: {
           boxShadow: `0 1px 3px ${themeAlpha.shadow(0.4)}`,
         }} />
       </span>
-      {on ? t('Enabled') : t('Disabled')}
+      {children}
     </button>
   );
 }

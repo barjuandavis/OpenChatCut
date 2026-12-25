@@ -463,6 +463,10 @@ const overrides: Record<string, string> = {
   'Use {model} instead': 'Usa {model} invece',
   'Copy': 'Copia',
   'Recheck': 'Ricontrolla',
+  'Diagnosis': 'Diagnosi',
+  'Export failed': 'Esportazione non riuscita',
+  'Failed': 'Non riuscita',
+  'Offset': 'Scostamento',
   ...itSettingsStorage,
 };
 

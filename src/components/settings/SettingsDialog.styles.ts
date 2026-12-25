@@ -55,6 +55,9 @@ export const chevronBox: CSSProperties = {
 export const navLabel: CSSProperties = {
   flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
 };
+export const pinnedRow: CSSProperties = {
+  padding: 8, borderTop: `0.5px solid ${theme.border}`,
+};
 export const sidebarNote: CSSProperties = {
   margin: 0, padding: '10px 12px', fontSize: 10.5, lineHeight: 1.6,
   color: theme.textDim, borderTop: `0.5px solid ${theme.border}`,

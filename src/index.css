@@ -2139,3 +2139,12 @@ button, input, select { font: inherit; }
 .cc-preview-text-edit-draft textarea:focus {
   border-color:color-mix(in srgb, var(--cc-accent) 50%, var(--cc-border));
 }
+
+/* Performance HUD and inspector */
+.cc-perf-hud-btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px; height:22px; padding:0 8px;
+  border:0; border-radius:999px; background:none; color:var(--cc-text-muted); font:inherit; cursor:pointer;
+}
+.cc-perf-hud-btn:hover { background:var(--cc-hover); color:var(--cc-text); }
+.cc-perf-moment { background:none; }
+.cc-perf-moment:hover,.cc-perf-moment[aria-expanded="true"] { background:var(--cc-panel-alt); }

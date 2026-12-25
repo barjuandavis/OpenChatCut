@@ -21,6 +21,7 @@ import { useAntigravitySettings } from './useAntigravitySettings';
 import { useCopilotSettings } from './useCopilotSettings';
 import { stageFieldValue } from './codexReasoning';
 import { SettingsVersionControl } from './SettingsVersionControl';
+import { PerformanceSettingsTab } from './PerformanceSettingsTab';
 import {
   CURRENT_APP_VERSION,
   formatDisplayVersion,
@@ -33,7 +34,7 @@ import {
 } from './settingsSchema';
 import {
   bodyRow, btnGhost, btnPrimary, catRow, chevronBox, code, dot, foot, footMsg,
-  head, iconBtn, licenseLink, navLabel, navRowStyle, overlay, panel, revealLabel,
+  head, iconBtn, licenseLink, navLabel, navRowStyle, overlay, panel, pinnedRow, revealLabel,
   routeBox, sidebar, sidebarNote, treeScroll, vendorCol,
 } from './SettingsDialog.styles';
 
@@ -49,6 +50,8 @@ import {
 // values are shared globally by field name and the switching tree nodes are not cleared (MINIMAX_* instant synchronization across capability pages).
 // The right column (vendor configuration page + field rendering + test connection) is in settingsVendorPane.tsx.
 const CLOSE_CONFIRM_MS = 2000;
+/** The one page with nothing to configure: a tree key and an `initialVendor`, but no schema entry. */
+const PERFORMANCE_PAGE = 'performance';
 
 // ── hooks ─────────────────────────────────────────────────────────────────
 
@@ -289,6 +292,11 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
   const [values, setValues] = useState<Values>({});
   const [removeSourceOnRelocate, setRemoveSourceOnRelocate] = useState(false);
   const { group, page, selectGroup, selectVendor, openPage } = useTreeSelection(initialVendor);
+  const [performanceOpen, setPerformanceOpen] = useState(initialVendor === PERFORMANCE_PAGE);
+  const selectTreeRow = (key: string): void => {
+    setPerformanceOpen(key === PERFORMANCE_PAGE);
+    if (key !== PERFORMANCE_PAGE) selectGroup(key);
+  };
   const [reveal, setReveal] = useState(false);
   const refreshStatus = async (): Promise<void> => {
     try {
@@ -342,9 +350,13 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
           </div>
         </header>
         <div style={bodyRow}>
-          <CapabilityTree ctx={ctx} activeGroup={group.key} onSelect={selectGroup} />
-          <VendorList group={group} activeVendor={page.key} onSelectVendor={selectVendor} ctx={ctx} />
-          <VendorPane page={page} hint={group.hint} ctx={ctx} />
+          <CapabilityTree ctx={ctx} activeGroup={performanceOpen ? PERFORMANCE_PAGE : group.key} onSelect={selectTreeRow} />
+          {performanceOpen ? <PerformanceSettingsTab /> : (
+            <>
+              <VendorList group={group} activeVendor={page.key} onSelectVendor={selectVendor} ctx={ctx} />
+              <VendorPane page={page} hint={group.hint} ctx={ctx} />
+            </>
+          )}
         </div>
         <FooterBar reveal={reveal} onReveal={setReveal} message={message}
           dirty={dirty} saving={saving} onClose={requestClose} onSave={() => { void save(); }} />
@@ -360,6 +372,7 @@ function CapabilityTree({ ctx, activeGroup, onSelect }: {
 }) {
   const t = useT();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [hovered, hoverProps] = useHover();
   const toggle = (key: string): void =>
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -374,6 +387,13 @@ function CapabilityTree({ ctx, activeGroup, onSelect }: {
             open={!collapsed.has(cat.key)} activeGroup={activeGroup}
             onToggle={() => toggle(cat.key)} onSelect={onSelect} />
         ))}
+      </div>
+      <div style={pinnedRow}>
+        <button type="button" onClick={() => onSelect(PERFORMANCE_PAGE)} {...hoverProps}
+          style={navRowStyle(activeGroup === PERFORMANCE_PAGE, hovered)}>
+          <Icon name="clock" size={13} />
+          <span style={navLabel}>{t('Performance')}</span>
+        </button>
       </div>
       <p style={sidebarNote}>
         {t('Keys are stored only in your local')} <code style={code}>.env.local</code>{t(' (gitignored), injected by the server — ')}<b>{t('never sent to the browser.')}</b>
