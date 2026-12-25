@@ -141,4 +141,48 @@ assert.strictEqual(
   hydratedWrapped.proposal.baseDoc.assets[0]!.transcript,
 );
 
+// 9. A transcript superseded on the asset is stored once however many clips embed it
+const superseded = Array.from({ length: 5_000 }, (_, i) => ({
+  id: `old_${i}`, text: `old_${i}`, start: i * 100, end: i * 100 + 80,
+}));
+const recapDoc = {
+  ...doc,
+  timelines: [
+    ...[0, 1].map((t) => ({
+      id: `tl_${t}`,
+      items: Array.from({ length: t ? 79 : 80 }, (_, i) => ({
+        id: `r${t}_${i}`, kind: 'video', sourceAssetId: 'asset_1', transcript: superseded.map((w) => ({ ...w })),
+      })),
+    })),
+  ],
+};
+const transcriptBytes = JSON.stringify(superseded).length;
+const legacyPayload = JSON.stringify(recapDoc); // what earlier builds persisted for this doc
+const pooledPayload = JSON.stringify(compactProjectDocForStorage(recapDoc));
+assert.ok(legacyPayload.length > transcriptBytes * 159);
+assert.ok(pooledPayload.length < transcriptBytes * 1.2, `159 copies stored once (${pooledPayload.length} bytes)`);
+assert.ok(legacyPayload.length / pooledPayload.length > 100, 'dedup ratio');
+const recapHydrated = hydrateProjectDocFromStorage(JSON.parse(pooledPayload)) as typeof recapDoc;
+assert.deepEqual(recapHydrated, recapDoc, 'pooled payload round-trips exactly, leaving no storage fields');
+const clipTranscripts = (value: typeof recapDoc) => value.timelines.flatMap((t) => t.items.map((i) => i.transcript));
+assert.equal(new Set(clipTranscripts(recapHydrated)).size, 1, 'clips share one array in memory');
+
+// 10. Payloads from earlier builds still decode: inline copies and 'asset' refs without a pool
+const legacyDecoded = hydrateProjectDocFromStorage(JSON.parse(legacyPayload)) as typeof recapDoc;
+assert.deepEqual(legacyDecoded, recapDoc);
+assert.equal(new Set(clipTranscripts(legacyDecoded)).size, 1);
+assert.deepEqual(roundTripped, doc);
+
+// 11. Distinct transcripts never merge, and compacting twice keeps earlier refs valid
+const twoPools = { ...doc, timelines: [{ id: 'tl', items: [editedWords, superseded, editedWords, superseded, sharedWords]
+  .map((transcript, i) => ({ id: `m${i}`, sourceAssetId: 'asset_1', transcript })) }] };
+const twice = compactProjectDocForStorage(compactProjectDocForStorage(twoPools));
+assert.deepEqual(hydrateProjectDocFromStorage(JSON.parse(JSON.stringify(twice))), twoPools);
+
+// 12. Per-version rows use the same codec as the legacy versions array
+const versionRow = { id: 'v', name: 'Autosave', createdAt: 1, automatic: true, doc: recapDoc };
+const storedRow = JSON.stringify(compactStoredKvValue('version:p1:1-a-v', versionRow));
+assert.ok(storedRow.length < transcriptBytes * 1.2);
+assert.deepEqual(hydrateStoredKvValue('version:p1:1-a-v', JSON.parse(storedRow)), versionRow);
+
 console.log('project-storage-codec.verify.ts passed');

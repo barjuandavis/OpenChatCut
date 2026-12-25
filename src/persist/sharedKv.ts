@@ -444,8 +444,9 @@ export async function kvKeys(): Promise<string[]> {
       if (Array.isArray(response?.keys)) {
         const all = new Set<string>(response.keys.filter((k): k is string => typeof k === 'string'));
         for (const key of locallyPendingKeys) all.add(key);
-        remoteKnown.clear();
-        for (const key of all) remoteKnown.add(key);
+        // A listing proves which keys are gone, not that the rest were fetched:
+        // marking them known would stop kvGetLocalFirst from ever loading them.
+        for (const key of remoteKnown) if (!all.has(key)) remoteKnown.delete(key);
         return Array.from(all);
       }
       const snapshot = await requestSnapshot();

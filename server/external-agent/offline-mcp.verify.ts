@@ -7,6 +7,7 @@ import { isolateVerifyHome } from '../../shared/verify-home.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { versionRows } from '../../shared/project-version-keys.ts';
 import { CURRENT_PROJECT_VERSION } from '../../shared/project-version.ts';
 import type { ProjectDoc } from '../../src/editor/types.ts';
 
@@ -59,7 +60,7 @@ const restoreHome = isolateVerifyHome(root);
 
 // The store captures the profile home at module evaluation; delay these known
 // modules so this verification can never touch the user's real project data.
-const { getStoredEntry, setStoredEntry } = await import('../plugins/project-store.ts');
+const { getStoredEntry, listStoredKeys, setStoredEntry } = await import('../plugins/project-store.ts');
 const { resetSqliteStoreForTests } = await import('../storage/sqlite-store.ts');
 const { resetSearchForTests } = await import('../storage/fulltext-search.ts');
 const {
@@ -161,10 +162,11 @@ try {
   });
   assert.equal(resultField(review, 'status'), 'applied');
   assert.deepEqual((await getStoredEntry(`project:${projectId}`)).value, projectDoc(1080, 1920, 'contain'));
-  const versions = (await getStoredEntry(`versions:${projectId}`)).value;
-  assert(Array.isArray(versions) && versions.length === 1);
-  assert(versions[0] && typeof versions[0] === 'object' && 'doc' in versions[0]);
-  assert.deepEqual(versions[0].doc, projectDoc());
+  const versions = versionRows(await listStoredKeys(), projectId);
+  assert.equal(versions.length, 1);
+  const version = (await getStoredEntry(versions[0]!.key)).value;
+  assert(version && typeof version === 'object' && 'doc' in version);
+  assert.deepEqual(version.doc, projectDoc());
 
   const staleClient = await connect('offline-stale');
   await staleClient.callTool({ name: 'target_project', arguments: { projectId } });

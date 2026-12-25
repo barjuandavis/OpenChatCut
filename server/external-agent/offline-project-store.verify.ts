@@ -46,7 +46,13 @@ const { resetSqliteStoreForTests } = await import('../storage/sqlite-store.ts');
 const { resetSearchForTests } = await import('../storage/fulltext-search.ts');
 
 try {
-  const { getStoredEntry, setStoredEntry } = await import('../plugins/project-store.ts');
+  const { deleteStoredEntry, getStoredEntry, listStoredKeys, setStoredEntry } = await import('../plugins/project-store.ts');
+  const { versionRows } = await import('../../shared/project-version-keys.ts');
+  const storedRows = async (id: string): Promise<unknown[]> => {
+    const entries: unknown[] = [];
+    for (const row of versionRows(await listStoredKeys(), id)) entries.push((await getStoredEntry(row.key)).value);
+    return entries;
+  };
   const {
     commitOfflineStoredProject,
     deleteOfflineEditCheckpoint,
@@ -133,13 +139,13 @@ try {
   ownership = committed.ownership;
   const saved = await getStoredEntry(`project:${projectId}`);
   assert.deepEqual(saved.value, projectDoc(1080, 1920));
-  const versions = entryArray((await getStoredEntry(`versions:${projectId}`)).value);
-  assert.equal(versions.length, 2);
+  const versions = await storedRows(projectId);
+  assert.equal(versions.length, 1, 'an offline commit adds one snapshot row');
   assert(versions[0] && typeof versions[0] === 'object' && 'automatic' in versions[0]);
   assert.equal(versions[0].automatic, true);
   assert(versions[0] && typeof versions[0] === 'object' && 'doc' in versions[0]);
   assert.deepEqual(versions[0].doc, base);
-  assert(versions.some((entry) => entry !== null && typeof entry === 'object' && 'id' in entry && entry.id === 'manual-version'));
+  assert(entryArray((await getStoredEntry(`versions:${projectId}`)).value).some((entry) => entry !== null && typeof entry === 'object' && 'id' in entry && entry.id === 'manual-version'));
   const projects = entryArray((await getStoredEntry('projects')).value);
   const meta = projects.find((entry) => entry !== null && typeof entry === 'object' && 'id' in entry && entry.id === projectId);
   assert(meta && typeof meta === 'object' && 'updatedAt' in meta && typeof meta.updatedAt === 'number');
@@ -147,7 +153,7 @@ try {
 
   const concurrent = projectDoc(1280, 720);
   await setStoredEntry(`project:${projectId}`, concurrent);
-  const beforeStaleVersions = (await getStoredEntry(`versions:${projectId}`)).value;
+  const beforeStaleVersions = await storedRows(projectId);
   const stale = await commitOfflineStoredProject({
     projectId,
     expectedRevision: snapshot.revision,
@@ -157,7 +163,7 @@ try {
   });
   assert.equal(stale.status, 'stale');
   assert.deepEqual((await getStoredEntry(`project:${projectId}`)).value, concurrent);
-  assert.deepEqual((await getStoredEntry(`versions:${projectId}`)).value, beforeStaleVersions);
+  assert.deepEqual(await storedRows(projectId), beforeStaleVersions);
 
   await releaseProjectEditOwnership(ownership);
   await setStoredEntry(`project:${projectId}`, base);
@@ -175,6 +181,7 @@ try {
     automatic: false,
     doc: projectDoc(640, 360),
   };
+  for (const row of versionRows(await listStoredKeys(), projectId)) await deleteStoredEntry(row.key);
   await setStoredEntry(`versions:${projectId}`, [automatic, manual]);
   const dedupeClaim = await claimOfflineProjectOwnership(projectId, 'offline-owner-2');
   assert.equal(dedupeClaim.status, 'claimed');
@@ -194,13 +201,15 @@ try {
   ownership = deduped.ownership;
   assert.equal(deduped.automaticVersionCreated, false);
   assert.deepEqual((await getStoredEntry(`versions:${projectId}`)).value, [automatic, manual]);
+  assert.deepEqual(await storedRows(projectId), [], 'a legacy snapshot of the same document is not duplicated');
 
   await releaseProjectEditOwnership(ownership);
   await setStoredEntry(`project:${projectId}`, base);
   const rollbackSnapshot = await loadOfflineStoredProject(projectId);
   assert(rollbackSnapshot);
   const beforeRollbackProjects = (await getStoredEntry('projects')).value;
-  const beforeRollbackVersions = (await getStoredEntry(`versions:${projectId}`)).value;
+  // Newest legacy snapshot no longer matches, so this commit does write (then roll back) a row.
+  await setStoredEntry(`versions:${projectId}`, [manual]);
   const rollbackClaim = await claimOfflineProjectOwnership(projectId, 'offline-owner-3');
   assert.equal(rollbackClaim.status, 'claimed');
   if (rollbackClaim.status !== 'claimed') throw new Error('rollback ownership claim failed');
@@ -219,7 +228,8 @@ try {
   assert.equal(takeover.status, 'browser-takeover');
   assert.deepEqual((await getStoredEntry(`project:${projectId}`)).value, base);
   assert.deepEqual((await getStoredEntry('projects')).value, beforeRollbackProjects);
-  assert.deepEqual((await getStoredEntry(`versions:${projectId}`)).value, beforeRollbackVersions);
+  assert.deepEqual(await storedRows(projectId), [], 'the snapshot row is rolled back');
+  assert.deepEqual((await getStoredEntry(`versions:${projectId}`)).value, [manual]);
 
   await releaseProjectEditOwnership(ownership);
   await setStoredEntry(`project:${projectId}`, base);
@@ -292,6 +302,12 @@ try {
   assert.equal(fencedCommit.status, 'browser-takeover');
   assert.deepEqual((await getStoredEntry(`project:${projectId}`)).value, projectDoc(1000, 1000),
     'browser ownership claimed first fences the stale offline writer');
+
+  // Version rows belong to their project: purging it removes them.
+  assert.ok((await storedRows(projectId)).length > 0);
+  await deleteStoredEntry(`project:${projectId}`);
+  const { sqliteReadKeys } = await import('../storage/sqlite-store.ts');
+  assert.deepEqual(versionRows(await sqliteReadKeys(), projectId), []);
 } finally {
   // The store and its search index each keep the SQLite fixture files open;
   // Windows cannot remove the directory until both close.

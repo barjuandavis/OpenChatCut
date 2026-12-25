@@ -1,5 +1,6 @@
 import { parseAgentSessionGenerationRecord } from './agent-session-generation.ts';
 import type { ProjectStoreRequest } from './project-store-transport.ts';
+import { parseVersionRowKey } from './project-version-keys.ts';
 
 const VALID_KEY = /^(?!__proto__$)(?!prototype$)(?!constructor$)[a-zA-Z0-9:_-]{1,300}$/;const VALID_AGENT_PROJECT_ID = /^[a-zA-Z0-9_-]{1,160}$/;
 const SEMANTIC_EMBEDDING_DIMENSION = 512;
@@ -54,6 +55,7 @@ export function projectIdFromProjectStoreKey(key: string): string | undefined {
   return sessionProjectId(key, 'agent-session-chat', 0)
     ?? sessionProjectId(key, 'agent-session-proposal', 0)
     ?? sessionProjectId(key, 'agent-session-runtime', 0)
+    ?? parseVersionRowKey(key)?.projectId
     ?? LEGACY_PROJECT_SCOPED_KEY.exec(key)?.[1];
 }
 
@@ -72,7 +74,8 @@ function agentArtifactKeyParts(key: string): [string, string] | null {
   return scoped.length === 3 ? [scoped[0]!, scoped[2]!] : null;
 }
 
-const MAX_ENTRY_COUNT = 20_000;
+// Version snapshots are one entry each (30+ per project).
+const MAX_ENTRY_COUNT = 100_000;
 export function isAgentSessionGenerationStoreValue(key: string, value: unknown): boolean {
   return key.startsWith('agent-session-generation:')
     && projectIdFromProjectStoreKey(key) !== undefined

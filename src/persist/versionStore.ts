@@ -1,13 +1,18 @@
 // Version history (/api/versions): List of named snapshots saved by project, reused during recovery
 // migrateProjectDoc verification. Share native server KV with projectStore.
+//
+// Each snapshot is its own row (shared/project-version-keys.ts). Projects saved
+// before that kept every snapshot in one `versions:<projectId>` array; it stays
+// readable, and the first save or delete splits it into rows.
 import { migrateProjectDoc } from './projectStore';
 import { compactProjectDocForStorage } from '../../shared/project-storage-codec';
-import { kvGet as idbGet, kvSet as idbSet } from './sharedKv';
-import { partitionRecords, withPreservedRecords } from './recordPartition';
+import {
+  expiredVersionRows, nextVersionTime, versionRowKey, versionRows, type VersionRow,
+} from '../../shared/project-version-keys';
+import { kvDel as idbDel, kvGet as idbGet, kvKeys as idbKeys, kvSet as idbSet } from './sharedKv';
 import type { ProjectDoc } from '../editor/types';
 
-const versionsKey = (projectId: string) => `versions:${projectId}`;
-export const MAX_AUTOMATIC_VERSIONS = 30;
+const legacyVersionsKey = (projectId: string) => `versions:${projectId}`;
 const mutationQueues = new Map<string, Promise<unknown>>();
 
 export interface ProjectVersion {
@@ -36,27 +41,32 @@ function toValidVersion(v: unknown): ProjectVersion | null {
   };
 }
 
-/** Readable snapshots plus the entries this build cannot parse — a snapshot
- * written by a NEWER build reads as unparsable here, and the 30s automatic
- * save would otherwise erase it within minutes. */
-async function readPartitioned(projectId: string) {
-  return partitionRecords(await idbGet<unknown>(versionsKey(projectId)), toValidVersion);
-}
-
-async function readAll(projectId: string): Promise<ProjectVersion[]> {
-  return (await readPartitioned(projectId)).valid;
-}
-
 /** Raw snapshots for conservative media-reference collection, including unreadable versions.
  * Unlike the display list, this read does not swallow storage errors. */
-export function loadRawVersions(projectId: string): Promise<unknown> {
-  return idbGet<unknown>(versionsKey(projectId));
+export async function loadRawVersions(projectId: string): Promise<unknown[]> {
+  const keys = new Set(await idbKeys());
+  const raw: unknown[] = [];
+  for (const row of versionRows(keys, projectId)) {
+    const entry = await idbGet<unknown>(row.key);
+    if (entry !== undefined) raw.push(entry);
+  }
+  if (!keys.has(legacyVersionsKey(projectId))) return raw;
+  const legacy = await idbGet<unknown>(legacyVersionsKey(projectId));
+  if (!Array.isArray(legacy)) return [...raw, legacy];
+  // An interrupted split leaves a snapshot in both places; the row wins.
+  return [...raw, ...legacy.filter((entry) => {
+    const version = toValidVersion(entry);
+    return !version || !keys.has(versionRowKey(projectId, version) ?? '');
+  })];
 }
 
 /** All snapshots of the project, latest first. An empty array is returned on any failure (persistent data is not trusted).*/
 export async function listVersions(projectId: string): Promise<ProjectVersion[]> {
   try {
-    return (await readAll(projectId)).sort((a, b) => b.createdAt - a.createdAt);
+    return (await loadRawVersions(projectId))
+      .map(toValidVersion)
+      .filter((version) => version !== null)
+      .sort((a, b) => b.createdAt - a.createdAt);
   } catch {
     return [];
   }
@@ -84,8 +94,33 @@ function serializeMutation<T>(projectId: string, operation: () => Promise<T>): P
   });
 }
 
+/** The project's rows, after splitting a legacy array into them. Rows land before
+ * the legacy row shrinks, so an interruption duplicates snapshots, never drops one. */
+async function splitVersionRows(projectId: string): Promise<VersionRow[]> {
+  const keys = new Set(await idbKeys());
+  const legacyKey = legacyVersionsKey(projectId);
+  const legacy = keys.has(legacyKey) ? await idbGet<unknown>(legacyKey) : undefined;
+  if (Array.isArray(legacy)) {
+    // Entries this build cannot parse (usually from a newer build) stay put verbatim.
+    const kept: unknown[] = [];
+    for (const entry of legacy) {
+      const version = toValidVersion(entry);
+      const key = version && versionRowKey(projectId, version);
+      if (!key) kept.push(entry);
+      else if (!keys.has(key)) {
+        await idbSet(key, entry);
+        keys.add(key);
+      }
+    }
+    if (kept.length === 0) await idbDel(legacyKey);
+    else if (kept.length < legacy.length) await idbSet(legacyKey, kept);
+  }
+  return versionRows(keys, projectId);
+}
+
 async function persistVersion(
   projectId: string,
+  rows: VersionRow[],
   name: string,
   doc: ProjectDoc,
   automatic: boolean,
@@ -93,38 +128,29 @@ async function persistVersion(
   const version: ProjectVersion = {
     id: newId(),
     name: name.trim() || (automatic ? 'Autosave' : 'Untitled version'),
-    createdAt: Date.now(),
+    createdAt: nextVersionTime(rows, Date.now()),
     automatic,
     doc,
   };
-  const { valid, opaque } = await readPartitioned(projectId);
-  const next = [version, ...valid];
-  const retainedAutomaticIds = new Set(
-    next.filter((item) => item.automatic).slice(0, MAX_AUTOMATIC_VERSIONS).map((item) => item.id),
-  );
-  await idbSet(versionsKey(projectId), withPreservedRecords(
-    next.filter((item) => !item.automatic || retainedAutomaticIds.has(item.id)),
-    opaque,
-  ));
+  const key = versionRowKey(projectId, version);
+  if (!key) throw new Error('invalid version key');
+  await idbSet(key, version);
+  for (const row of expiredVersionRows(versionRows([key, ...rows.map((item) => item.key)], projectId))) {
+    await idbDel(row.key);
+  }
   return version;
 }
 
-/** Save the current project document as a named snapshot (pre-insert, latest first).*/
+/** Save the current project document as a named snapshot. */
 export function saveVersion(projectId: string, name: string, doc: ProjectDoc): Promise<ProjectVersion> {
-  return serializeMutation(projectId, () => persistVersion(projectId, name, doc, false));
+  return serializeMutation(projectId, async () => (
+    persistVersion(projectId, await splitVersionRows(projectId), name, doc, false)
+  ));
 }
 
-async function readLatestValidVersion(projectId: string): Promise<ProjectVersion | null> {
-  const raw = await idbGet<unknown>(versionsKey(projectId));
-  if (!Array.isArray(raw)) return null;
-  // Sort raw envelopes by createdAt desc and only migrate the newest valid entry.
-  const candidates = raw
-    .filter((entry): entry is Partial<ProjectVersion> & { createdAt: number } => (
-      !!entry && typeof entry === 'object' && typeof (entry as Partial<ProjectVersion>).createdAt === 'number'
-    ))
-    .sort((a, b) => b.createdAt - a.createdAt);
-  for (const candidate of candidates) {
-    const valid = toValidVersion(candidate);
+async function readLatestValidVersion(rows: VersionRow[]): Promise<ProjectVersion | null> {
+  for (const row of rows) {
+    const valid = toValidVersion(await idbGet<unknown>(row.key));
     if (valid) return valid;
   }
   return null;
@@ -137,18 +163,17 @@ export function saveAutomaticVersion(
   doc: ProjectDoc,
 ): Promise<ProjectVersion | null> {
   return serializeMutation(projectId, async () => {
-    const latest = await readLatestValidVersion(projectId);
+    const rows = await splitVersionRows(projectId);
+    const latest = await readLatestValidVersion(rows);
     if (latest && sameDocument(latest.doc, doc)) return null;
-    return persistVersion(projectId, name, doc, true);
+    return persistVersion(projectId, rows, name, doc, true);
   });
 }
 
 export function deleteVersion(projectId: string, id: string): Promise<void> {
   return serializeMutation(projectId, async () => {
-    const { valid, opaque } = await readPartitioned(projectId);
-    await idbSet(versionsKey(projectId), withPreservedRecords(
-      valid.filter((v) => v.id !== id),
-      opaque,
-    ));
+    for (const row of await splitVersionRows(projectId)) {
+      if (row.id === id) await idbDel(row.key);
+    }
   });
 }

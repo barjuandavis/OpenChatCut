@@ -175,15 +175,11 @@ try {
   // 8. the commit snapshots a pre-edit version, so the app can undo it
   // (dynamic import for the same profile-resolution reason as above)
   const store = await import('../server/plugins/project-store.ts');
-  const versions = await store.getStoredEntry(`versions:${created.id}`);
-  assert.equal(versions.found, true);
-  const automatic = (Array.isArray(versions.value) ? versions.value : [])
-    .filter((entry): entry is { automatic?: boolean; doc?: { timelines?: { width?: number }[] } } => (
-      !!entry && typeof entry === 'object'
-    ))
-    .filter((entry) => entry.automatic === true);
+  const { versionRows } = await import('../shared/project-version-keys.ts');
+  const automatic = versionRows(await store.listStoredKeys(), created.id).filter((row) => row.automatic);
   assert.ok(automatic.length >= 1, 'a committed offline edit must snapshot a pre-edit version');
-  assert.equal(automatic[0]?.doc?.timelines?.[0]?.width, 1920, 'the snapshot must hold the pre-edit canvas');
+  const snapshot = (await store.getStoredEntry(automatic[0]!.key)).value as { doc?: { timelines?: { width?: number }[] } };
+  assert.equal(snapshot.doc?.timelines?.[0]?.width, 1920, 'the snapshot must hold the pre-edit canvas');
 
   // 9. several ops in one commit: the batch lands atomically, both effects visible
   const batch = occJson<CallJson>(['edit',

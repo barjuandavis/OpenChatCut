@@ -1,8 +1,8 @@
 // Reversible storage codec for project-store KV entries.
 //
-// Deduplicates clip-level transcripts that are identical to their source
-// asset's transcript (replacing 400 KB+ copies with a lightweight marker on
-// disk and restoring a shared array reference on load) and strips dead
+// Stores each distinct transcript once per document: clip-level copies become a
+// lightweight reference to their source asset's transcript or to a per-document
+// pool, and are restored as shared array references on load. Also strips dead
 // proposal payloads from terminal external-proposal records.
 
 const TERMINAL_EXTERNAL_PROPOSAL_STATUSES = new Set([
@@ -39,22 +39,67 @@ function sameTranscript(
   return JSON.stringify(candidate) === getReferenceJson();
 }
 
-interface AssetTranscriptEntry {
+interface TranscriptEntry {
   readonly transcript: unknown[];
   json: string | null;
+  uses: number;
+  poolIndex: number | null;
 }
+
+const transcriptEntry = (transcript: unknown[]): TranscriptEntry => (
+  { transcript, json: null, uses: 0, poolIndex: null }
+);
+
+const matchesEntry = (candidate: unknown[], entry: TranscriptEntry): boolean => (
+  sameTranscript(candidate, entry.transcript, () => (entry.json ??= JSON.stringify(entry.transcript)))
+);
 
 function buildAssetTranscriptMap(
   assets: unknown[],
   requireNonEmpty: boolean,
-): Map<string, AssetTranscriptEntry> {
-  const map = new Map<string, AssetTranscriptEntry>();
+): Map<string, TranscriptEntry> {
+  const map = new Map<string, TranscriptEntry>();
   for (const asset of assets) {
     if (!isRecord(asset) || typeof asset.id !== 'string' || !Array.isArray(asset.transcript)) continue;
     if (requireNonEmpty && asset.transcript.length === 0) continue;
-    map.set(asset.id, { transcript: asset.transcript, json: null });
+    map.set(asset.id, transcriptEntry(asset.transcript));
   }
   return map;
+}
+
+/** Groups equal transcripts by content; array identity short-circuits repeat lookups. */
+function createTranscriptInterner(): (transcript: unknown[]) => TranscriptEntry {
+  const entries: TranscriptEntry[] = [];
+  const byIdentity = new Map<unknown[], TranscriptEntry>();
+  return (transcript) => {
+    let entry = byIdentity.get(transcript)
+      ?? entries.find((known) => matchesEntry(transcript, known));
+    if (!entry) entries.push(entry = transcriptEntry(transcript));
+    byIdentity.set(transcript, entry);
+    return entry;
+  };
+}
+
+/** Map every clip in every timeline, keeping references for anything unchanged. */
+function mapTimelineItems(
+  timelines: unknown[],
+  mapItem: (item: Record<string, unknown>) => Record<string, unknown>,
+): unknown[] {
+  let timelinesChanged = false;
+  const next = timelines.map((timeline) => {
+    if (!isRecord(timeline) || !Array.isArray(timeline.items)) return timeline;
+    let itemsChanged = false;
+    const items = timeline.items.map((item: unknown) => {
+      if (!isRecord(item)) return item;
+      const mapped = mapItem(item);
+      if (mapped !== item) itemsChanged = true;
+      return mapped;
+    });
+    if (!itemsChanged) return timeline;
+    timelinesChanged = true;
+    return { ...timeline, items };
+  });
+  return timelinesChanged ? next : timelines;
 }
 
 // Keep in sync with MAX_READABLE_DEVELOPMENT_VERSION in src/persist/migrations/index.ts.
@@ -76,91 +121,73 @@ function isSupportedProjectDoc(value: unknown): value is Record<string, unknown>
 }
 
 /**
- * Compact a ProjectDoc for persistence: any clip whose transcript matches its
- * source asset's transcript omits the duplicated array and stores
- * `transcriptRef: 'asset'` instead. Input is never mutated.
+ * Compact a ProjectDoc for persistence. A clip whose transcript matches its
+ * source asset's stores `transcriptRef: 'asset'`; any other transcript shared
+ * by several clips (e.g. one superseded by re-transcription) is stored once in
+ * the doc-level `transcriptPool` and referenced by index. Input is never mutated.
  */
 export function compactProjectDocForStorage<T>(value: T): T {
   if (!isSupportedProjectDoc(value)) {
     return value;
   }
   const assetMap = buildAssetTranscriptMap(value.assets, true);
-  if (assetMap.size === 0) return value;
-
-  let timelinesChanged = false;
-  const nextTimelines = value.timelines.map((timeline) => {
-    if (!isRecord(timeline) || !Array.isArray(timeline.items)) return timeline;
-    let itemsChanged = false;
-    const nextItems = timeline.items.map((item) => {
-      if (!isRecord(item) || typeof item.sourceAssetId !== 'string' || !Array.isArray(item.transcript)) {
-        return item;
-      }
-      const assetEntry = assetMap.get(item.sourceAssetId);
-      if (!assetEntry) return item;
-      if (!sameTranscript(item.transcript, assetEntry.transcript, () => (
-        assetEntry.json ??= JSON.stringify(assetEntry.transcript)
-      ))) {
-        return item;
-      }
-      itemsChanged = true;
-      const { transcript: _omitted, ...rest } = item;
-      return { ...rest, transcriptRef: 'asset' };
-    });
-    if (!itemsChanged) return timeline;
-    timelinesChanged = true;
-    return { ...timeline, items: nextItems };
+  const intern = createTranscriptInterner();
+  // First pass marks asset matches and counts how many clips share the rest.
+  const shared = new Map<Record<string, unknown>, TranscriptEntry | 'asset'>();
+  mapTimelineItems(value.timelines, (item) => {
+    if (!Array.isArray(item.transcript) || item.transcript.length === 0) return item;
+    const asset = typeof item.sourceAssetId === 'string' ? assetMap.get(item.sourceAssetId) : undefined;
+    if (asset && matchesEntry(item.transcript, asset)) {
+      shared.set(item, 'asset');
+      return item;
+    }
+    const entry = intern(item.transcript);
+    entry.uses += 1;
+    shared.set(item, entry);
+    return item;
   });
 
-  return timelinesChanged ? ({ ...value, timelines: nextTimelines } as T) : value;
+  // Extend an existing pool so compacting an already compact doc keeps its refs valid.
+  const transcriptPool: unknown[] = Array.isArray(value.transcriptPool) ? [...value.transcriptPool] : [];
+  const timelines = mapTimelineItems(value.timelines, (item) => {
+    const entry = shared.get(item);
+    if (!entry || (entry !== 'asset' && entry.uses < 2)) return item;
+    const { transcript: _omitted, ...rest } = item;
+    if (entry === 'asset') return { ...rest, transcriptRef: 'asset' };
+    entry.poolIndex ??= transcriptPool.push(entry.transcript) - 1;
+    return { ...rest, transcriptRef: entry.poolIndex };
+  });
+  if (timelines === value.timelines) return value;
+  return { ...value, timelines, ...(transcriptPool.length ? { transcriptPool } : {}) } as T;
 }
 
 /**
- * Hydrate a persisted ProjectDoc back into runtime form: resolves
- * `transcriptRef: 'asset'` to the shared `asset.transcript` reference and
- * re-shares legacy duplicated clip transcripts in memory so V8 and Electron
- * IPC structured clone keep one copy instead of N. Input is never mutated.
+ * Hydrate a persisted ProjectDoc back into runtime form: resolves asset and
+ * pool references to shared arrays, and re-shares legacy duplicated clip
+ * transcripts in memory so V8 and Electron IPC structured clone keep one copy
+ * instead of N. Input is never mutated.
  */
 export function hydrateProjectDocFromStorage<T>(value: T): T {
   if (!isSupportedProjectDoc(value)) {
     return value;
   }
   const assetMap = buildAssetTranscriptMap(value.assets, false);
-  if (assetMap.size === 0) return value;
-
-  let timelinesChanged = false;
-  const nextTimelines = value.timelines.map((timeline) => {
-    if (!isRecord(timeline) || !Array.isArray(timeline.items)) return timeline;
-    let itemsChanged = false;
-    const nextItems = timeline.items.map((item) => {
-      if (!isRecord(item)) return item;
-      const assetEntry = typeof item.sourceAssetId === 'string'
-        ? assetMap.get(item.sourceAssetId)
-        : undefined;
-      if (item.transcriptRef === 'asset') {
-        itemsChanged = true;
-        const { transcriptRef: _ref, ...rest } = item;
-        return assetEntry ? { ...rest, transcript: assetEntry.transcript } : rest;
-      }
-      if (
-        assetEntry
-        && assetEntry.transcript.length > 0
-        && Array.isArray(item.transcript)
-        && item.transcript !== assetEntry.transcript
-        && sameTranscript(item.transcript, assetEntry.transcript, () => (
-          assetEntry.json ??= JSON.stringify(assetEntry.transcript)
-        ))
-      ) {
-        itemsChanged = true;
-        return { ...item, transcript: assetEntry.transcript };
-      }
-      return item;
-    });
-    if (!itemsChanged) return timeline;
-    timelinesChanged = true;
-    return { ...timeline, items: nextItems };
+  const intern = createTranscriptInterner();
+  const { transcriptPool, ...doc } = value;
+  const pool: unknown[] = Array.isArray(transcriptPool) ? transcriptPool : [];
+  const timelines = mapTimelineItems(value.timelines, (item) => {
+    const asset = typeof item.sourceAssetId === 'string' ? assetMap.get(item.sourceAssetId) : undefined;
+    if (item.transcriptRef === 'asset' || typeof item.transcriptRef === 'number') {
+      const { transcriptRef, ...rest } = item;
+      const transcript = transcriptRef === 'asset' ? asset?.transcript : pool[transcriptRef as number];
+      return transcript ? { ...rest, transcript } : rest;
+    }
+    if (!Array.isArray(item.transcript) || item.transcript.length === 0) return item;
+    const { transcript } = asset && matchesEntry(item.transcript, asset) ? asset : intern(item.transcript);
+    return transcript === item.transcript ? item : { ...item, transcript };
   });
-
-  return timelinesChanged ? ({ ...value, timelines: nextTimelines } as T) : value;
+  if (timelines === value.timelines && transcriptPool === undefined) return value;
+  return { ...doc, timelines } as T;
 }
 
 function transformProposal(value: unknown, transformDoc: <T>(doc: T) => T): unknown {
@@ -231,17 +258,16 @@ function transformExternalProposal(value: unknown, transformDoc: <T>(doc: T) => 
   return changed ? next : value;
 }
 
+function transformVersion(entry: unknown, transformDoc: <T>(doc: T) => T): unknown {
+  if (!isRecord(entry) || !('doc' in entry)) return entry;
+  const transformed = transformDoc(entry.doc);
+  return transformed === entry.doc ? entry : { ...entry, doc: transformed };
+}
+
 function transformVersions(value: unknown, transformDoc: <T>(doc: T) => T): unknown {
   if (!Array.isArray(value)) return value;
-  let changed = false;
-  const next = value.map((entry) => {
-    if (!isRecord(entry) || !('doc' in entry)) return entry;
-    const transformed = transformDoc(entry.doc);
-    if (transformed === entry.doc) return entry;
-    changed = true;
-    return { ...entry, doc: transformed };
-  });
-  return changed ? next : value;
+  const next = value.map((entry) => transformVersion(entry, transformDoc));
+  return next.some((entry, index) => entry !== value[index]) ? next : value;
 }
 
 function transformProposalEnvelope(value: unknown, transformDoc: <T>(doc: T) => T): unknown {
@@ -256,6 +282,7 @@ function transformProposalEnvelope(value: unknown, transformDoc: <T>(doc: T) => 
 /** Compact a project-store KV value before JSON serialization or IndexedDB writes. */
 export function compactStoredKvValue(key: string, value: unknown): unknown {
   if (key.startsWith('project:')) return compactProjectDocForStorage(value);
+  if (key.startsWith('version:')) return transformVersion(value, compactProjectDocForStorage);
   if (key.startsWith('versions:')) return transformVersions(value, compactProjectDocForStorage);
   if (key.startsWith('external-proposal:')) return transformExternalProposal(value, compactProjectDocForStorage);
   if (key.startsWith('proposal:') || key.startsWith('agent-session-proposal:')) {
@@ -267,6 +294,7 @@ export function compactStoredKvValue(key: string, value: unknown): unknown {
 /** Hydrate a project-store KV value after JSON parsing so callers see full runtime objects. */
 export function hydrateStoredKvValue(key: string, value: unknown): unknown {
   if (key.startsWith('project:')) return hydrateProjectDocFromStorage(value);
+  if (key.startsWith('version:')) return transformVersion(value, hydrateProjectDocFromStorage);
   if (key.startsWith('versions:')) return transformVersions(value, hydrateProjectDocFromStorage);
   if (key.startsWith('external-proposal:')) return transformExternalProposal(value, hydrateProjectDocFromStorage);
   if (key.startsWith('proposal:') || key.startsWith('agent-session-proposal:')) {

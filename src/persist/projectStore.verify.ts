@@ -22,11 +22,11 @@ import {
 import { pendingAutosaveAfterObservation, recoverFailedAutosave } from './autosaveRecovery';
 import { kvKeys, kvSet } from './sharedKv';
 import {
-  MAX_AUTOMATIC_VERSIONS,
   listVersions,
   saveAutomaticVersion,
   saveVersion,
 } from './versionStore';
+import { MAX_AUTOMATIC_VERSIONS } from '../../shared/project-version-keys';
 
 const emptyDoc: ProjectDoc = {
   version: CURRENT_PROJECT_VERSION,

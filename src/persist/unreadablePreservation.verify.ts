@@ -45,9 +45,8 @@ const doc: ProjectDoc = {
   assert.deepEqual(await listVersions(projectId), [], '不可读快照不进展示列表');
 
   await saveVersion(projectId, '本版快照', doc);
-  const stored = await kvGet<unknown[]>(`versions:${projectId}`);
-  assert.equal(stored?.length, 2, '写入后新旧两条都在');
-  assert.deepEqual(stored?.[1], futureSnapshot, '新版快照原样保留(未被过滤写回抹掉)');
+  assert.deepEqual(await kvGet<unknown[]>(`versions:${projectId}`), [futureSnapshot],
+    '新版快照原样保留(未被过滤写回抹掉)');
   assert.equal((await listVersions(projectId)).length, 1, '展示层仍只看到可读的一条');
 
   const mine = (await listVersions(projectId))[0]!;

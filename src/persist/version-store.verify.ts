@@ -6,11 +6,13 @@ import assert from 'node:assert';
 
 // ── tiny in-memory IndexedDB shim (enough for the kv store's get/put/delete) ──
 const mem = new Map<string, unknown>();
+const puts: string[] = [];
 const fire = (req: { onsuccess?: () => void; onerror?: () => void }) => setTimeout(() => req.onsuccess?.(), 0);
 function makeStore() {
   return {
     get: (k: string) => { const r: any = {}; r.result = mem.get(k); fire(r); return r; },
-    put: (v: unknown, k: string) => { mem.set(k, v); const r: any = {}; fire(r); return r; },
+    put: (v: unknown, k: string) => { puts.push(k); mem.set(k, v); const r: any = {}; fire(r); return r; },
+    getAllKeys: () => { const r: any = { result: [...mem.keys()] }; fire(r); return r; },
     delete: (k: string) => { mem.delete(k); const r: any = {}; fire(r); return r; },
   };
 }
@@ -22,7 +24,7 @@ function makeStore() {
   },
 };
 
-const { listVersions, saveVersion, deleteVersion } = await import('./versionStore');
+const { listVersions, saveVersion, saveAutomaticVersion, deleteVersion, loadRawVersions } = await import('./versionStore');
 const { docFromTimeline } = await import('./projectStore');
 const { CURRENT_PROJECT_VERSION } = await import('../../shared/project-version');
 
@@ -77,5 +79,45 @@ mem.set('versions:p3', [
 const p3 = await listVersions('p3');
 assert.strictEqual(p3.length, 1);
 assert.strictEqual(p3[0].id, 'ok');
+
+const rowsOf = (projectId: string) => [...mem.keys()].filter((key) => key.startsWith(`version:${projectId}:`));
+const versionPuts = () => puts.filter((key) => /^versions?:/.test(key));
+const edited = (width: number) => ({ ...doc, timelines: [{ ...doc.timelines[0]!, width }] });
+
+// Incremental: a save writes exactly one new row and leaves every earlier row's object alone.
+for (let i = 0; i < 5; i += 1) await saveAutomaticVersion('inc', 'Autosave', edited(100 + i));
+const before = new Map(rowsOf('inc').map((key) => [key, mem.get(key)]));
+assert.strictEqual(before.size, 5);
+puts.length = 0;
+await saveAutomaticVersion('inc', 'Autosave', edited(200));
+assert.strictEqual(versionPuts().length, 1, 'one autosave writes one snapshot row');
+assert.ok(!before.has(versionPuts()[0]!), 'the written row is new');
+for (const [key, value] of before) assert.strictEqual(mem.get(key), value, 'prior snapshots are not rewritten');
+puts.length = 0;
+assert.strictEqual(await saveAutomaticVersion('inc', 'Autosave', edited(200)), null);
+assert.deepStrictEqual(versionPuts(), [], 'an unchanged document writes nothing');
+
+// Legacy array: the first save splits it losslessly, later saves are incremental.
+const legacyArray = [
+  { id: 'l3', name: 'Autosave', createdAt: 3, automatic: true, doc: edited(3), extra: 'kept' },
+  { id: 'l2', name: 'Manual', createdAt: 2, doc: edited(2) },
+  { id: 'l1', name: 'Autosave', createdAt: 1, automatic: true, doc: edited(1) },
+];
+mem.set('versions:mig', legacyArray);
+assert.deepStrictEqual((await listVersions('mig')).map((v) => v.id), ['l3', 'l2', 'l1']);
+assert.strictEqual(await saveAutomaticVersion('mig', 'Autosave', edited(3)), null, 'dedup sees legacy snapshots');
+assert.ok(!mem.has('versions:mig'));
+assert.deepStrictEqual(await loadRawVersions('mig'), legacyArray, 'every legacy field survives the split');
+puts.length = 0;
+const afterSplit = await saveAutomaticVersion('mig', 'Autosave', edited(4));
+assert.strictEqual(versionPuts().length, 1);
+assert.deepStrictEqual((await listVersions('mig')).map((v) => v.id), [afterSplit!.id, 'l3', 'l2', 'l1']);
+
+// Interrupted split (row written, array still present): nothing is listed twice, and retry finishes it.
+mem.set('versions:mig', legacyArray);
+assert.strictEqual((await listVersions('mig')).length, 4);
+await deleteVersion('mig', 'l2');
+assert.ok(!mem.has('versions:mig'));
+assert.deepStrictEqual((await listVersions('mig')).map((v) => v.id), [afterSplit!.id, 'l3', 'l1']);
 
 console.log('version-store.check: ok');

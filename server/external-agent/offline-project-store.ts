@@ -2,10 +2,18 @@ import { localized } from '../ui-locale.ts';
 import { randomUUID } from 'node:crypto';
 import {
   getStoredEntry,
+  listStoredKeys,
   withSerializedProjectStore,
   type LockedProjectStore,
   type StoredEntryValue,
 } from '../plugins/project-store.ts';
+import {
+  expiredVersionRows,
+  nextVersionTime,
+  versionRowKey,
+  versionRows,
+  type VersionRow,
+} from '../../shared/project-version-keys.ts';
 import { runProjectMigrations } from '../../src/persist/migrations/index.ts';
 import {
   revisionOf,
@@ -21,7 +29,6 @@ import {
 } from './project-edit-ownership.ts';
 
 const VALID_PROJECT_ID = /^[a-zA-Z0-9_-]{1,160}$/;
-const MAX_AUTOMATIC_VERSIONS = 30;
 const MAX_METADATA_RETRIES = 4;
 const CHECKPOINT_PREFIX = 'offline-edit-session:';
 
@@ -101,7 +108,8 @@ export interface OfflineProjectCommitInput {
 
 interface CommitMetadata {
   projects: StoredEntryValue;
-  versions: StoredEntryValue;
+  versions: VersionRow[];
+  latestVersion: unknown;
 }
 
 interface CommitAttemptInput extends OfflineProjectCommitInput {
@@ -119,50 +127,40 @@ function entryToken(entry: StoredEntryValue): string {
   return JSON.stringify([entry.found, entry.value]);
 }
 
-function automaticVersionEntries(value: unknown, before: ProjectDoc, now: number): {
-  entries: unknown[];
-  created: boolean;
-} {
-  const current = Array.isArray(value) ? value : [];
-  let latest: unknown = null;
-  let latestAt = -1;
-  for (const entry of current) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const createdAt = 'createdAt' in entry && typeof entry.createdAt === 'number'
-      ? entry.createdAt
-      : -1;
-    if (createdAt > latestAt) {
-      latest = entry;
-      latestAt = createdAt;
-    }
-  }
-  const latestDoc = latest && typeof latest === 'object' && 'doc' in latest
-    ? normalizedProject(latest.doc)
-    : null;
-  if (latestDoc && JSON.stringify(latestDoc) === JSON.stringify(before)) {
-    return { entries: current, created: false };
-  }
-  const added = [{
+const createdAtOf = (entry: unknown): number => (
+  isRecord(entry) && typeof entry.createdAt === 'number' ? entry.createdAt : -1
+);
+
+/** A legacy `versions:` array is only consulted here; the editor splits it into rows. */
+async function readLatestVersion(projectId: string, rows: VersionRow[]): Promise<unknown> {
+  if (rows[0]) return (await getStoredEntry(rows[0].key)).value;
+  const legacy = (await getStoredEntry(`versions:${projectId}`)).value;
+  if (!Array.isArray(legacy)) return undefined;
+  return legacy.reduce<unknown>((latest, entry) => (
+    createdAtOf(entry) > createdAtOf(latest) ? entry : latest
+  ), undefined);
+}
+
+/** The snapshot row to add before an offline commit, or null when history already has it. */
+function automaticVersionEntry(
+  projectId: string,
+  metadata: CommitMetadata,
+  before: ProjectDoc,
+  now: number,
+): { key: string; value: Record<string, unknown> } | null {
+  const { versions, latestVersion } = metadata;
+  const latestDoc = isRecord(latestVersion) ? normalizedProject(latestVersion.doc) : null;
+  if (latestDoc && JSON.stringify(latestDoc) === JSON.stringify(before)) return null;
+  const value = {
     id: randomUUID(),
     name: localized({ en: 'Automatic version before offline editing', zh: '离线编辑前自动版本' }),
-    createdAt: now,
+    createdAt: nextVersionTime(versions, now),
     automatic: true,
     doc: before,
-  }, ...current];
-  let automaticCount = 0;
-  return {
-    entries: added.filter((entry) => {
-      const automatic = entry !== null
-        && typeof entry === 'object'
-        && !Array.isArray(entry)
-        && 'automatic' in entry
-        && entry.automatic === true;
-      if (!automatic) return true;
-      automaticCount += 1;
-      return automaticCount <= MAX_AUTOMATIC_VERSIONS;
-    }),
-    created: true,
   };
+  const key = versionRowKey(projectId, value);
+  if (!key) throw new Error('invalid version key');
+  return { key, value };
 }
 
 function updatedProjectIndex(value: unknown, projectId: string, now: number): unknown[] {
@@ -217,31 +215,20 @@ async function writeCommitEntries(
 }
 
 async function readCommitMetadata(projectId: string): Promise<CommitMetadata> {
-  const [projects, versions] = await Promise.all([
-    getStoredEntry('projects'),
-    getStoredEntry(`versions:${projectId}`),
-  ]);
-  return { projects, versions };
-}
-
-function metadataMatches(current: CommitMetadata, expected: CommitMetadata): boolean {
-  return entryToken(current.projects) === entryToken(expected.projects)
-    && entryToken(current.versions) === entryToken(expected.versions);
+  const projects = await getStoredEntry('projects');
+  const versions = versionRows(await listStoredKeys(), projectId);
+  return { projects, versions, latestVersion: await readLatestVersion(projectId, versions) };
 }
 
 async function attemptCommit(input: CommitAttemptInput): Promise<OfflineProjectCommitResult> {
   const projectKey = `project:${input.projectId}`;
-  const versionsKey = `versions:${input.projectId}`;
   try {
     return await withSerializedProjectStore<OfflineProjectCommitResult>(async (store) => {
       const project = await store.readEntry(projectKey);
       const before = project.found ? normalizedProject(project.value) : null;
       if (!before || revisionOf(before) !== input.expectedRevision) return { status: 'stale' };
-      const currentMetadata = {
-        projects: await store.readEntry('projects'),
-        versions: await store.readEntry(versionsKey),
-      };
-      if (!metadataMatches(currentMetadata, input.metadata)) return { status: 'metadata-conflict' };
+      const projects = await store.readEntry('projects');
+      if (entryToken(projects) !== entryToken(input.metadata.projects)) return { status: 'metadata-conflict' };
       if (!input.canCommit()) return { status: 'browser-takeover' };
       const ownershipKey = projectEditOwnershipKey(input.projectId);
       const ownership = await store.readEntry(ownershipKey);
@@ -250,25 +237,32 @@ async function attemptCommit(input: CommitAttemptInput): Promise<OfflineProjectC
       }
       const now = Date.now();
       const nextRevision = revisionOf(input.normalizedDoc);
-      const versions = automaticVersionEntries(currentMetadata.versions.value, before, now);
+      const version = automaticVersionEntry(input.projectId, input.metadata, before, now);
       const changes = {
-        [versionsKey]: versions.entries,
-        projects: updatedProjectIndex(currentMetadata.projects.value, input.projectId, now),
+        ...(version ? { [version.key]: version.value } : {}),
+        projects: updatedProjectIndex(projects.value, input.projectId, now),
         [projectKey]: input.normalizedDoc,
         [ownershipKey]: renewedProjectEditOwnership(input.ownership, nextRevision, now),
       };
       const originals = {
-        [versionsKey]: currentMetadata.versions,
-        projects: currentMetadata.projects,
+        ...(version ? { [version.key]: { found: false } } : {}),
+        projects,
         [projectKey]: project,
         [ownershipKey]: ownership,
       };
       await writeCommitEntries(store, changes, originals, input.canCommit);
+      if (version) {
+        const keys = [version.key, ...input.metadata.versions.map((row) => row.key)];
+        for (const row of expiredVersionRows(versionRows(keys, input.projectId))) {
+          // Already committed: a failed prune is retried by the next snapshot.
+          await store.removeEntry(row.key).catch(() => undefined);
+        }
+      }
       const appliedOwnership = { ...input.ownership, baseRevision: nextRevision };
       return {
         status: 'applied',
         revision: nextRevision,
-        automaticVersionCreated: versions.created,
+        automaticVersionCreated: version !== null,
         ownership: appliedOwnership,
       };
     });
