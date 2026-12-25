@@ -79,7 +79,7 @@ export async function run(argv: readonly string[]): Promise<number> {
   }
 
   try {
-    applyGlobalOptions({ dataDir: flagText(commandLine, 'data-dir') });
+    await applyGlobalOptions({ dataDir: flagText(commandLine, 'data-dir') });
   } catch (error) {
     return reportError(error);
   }

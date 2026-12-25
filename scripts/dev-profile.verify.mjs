@@ -63,6 +63,9 @@ try {
   assert.equal(childEnvironment.ASSEMBLYAI_API_KEY, '',
     'an isolated empty-value tombstone must suppress an inherited checkout secret');
   assert.equal(childEnvironment.OPENCHATCUT_DEV_PROFILE_ID, UUID_A);
+  for (const name of ['TEMP', 'TMP', 'TMPDIR']) assert.equal(childEnvironment[name], join(first.rootDir, 'temp'));
+  const pinned = await profileChildEnvironment(first, { OPENCHATCUT_DATA_DIR: join(fixture, 'pinned') }, async () => ({}));
+  assert.equal(pinned.TEMP, join(fixture, 'pinned', 'temp'), 'an explicit data dir owns the temp dir');
 
   const shellExecutable = join(fixture, 'headless-shell');
   await writeFile(shellExecutable, 'test shell', { mode: 0o755 });

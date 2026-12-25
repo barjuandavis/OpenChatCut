@@ -37,7 +37,8 @@ async function buildServeUrl() {
   // Create the temp bundle dir up front, mirroring @remotion/bundler's own
   // mkdtemp pattern, so a failed build (e.g. ENOSPC while copying assets/)
   // can remove its partial output instead of leaking it into the OS temp dir.
-  const outDir = await mkdtemp(path.join(tmpdir(), 'remotion-webpack-bundle-'));
+  // The pid marks the bundle as live for the temp GC (server/storage-cache-gc.ts).
+  const outDir = await mkdtemp(path.join(tmpdir(), `remotion-webpack-bundle-${process.pid}-`));
   let serveUrl;
   try {
     serveUrl = await buildBundle(outDir);

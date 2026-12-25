@@ -7,6 +7,7 @@
 // would execute that module (it resolves the active profile at module load) and
 // freeze the profile before --data-dir could take effect. cli/cli.verify.ts asserts
 // the literal still matches the server's DATA_DIR_ENV.
+import { redirectTempDir } from '../server/temp-dir.ts';
 
 export const CLI_DATA_DIR_ENV = 'OPENCHATCUT_DATA_DIR';
 
@@ -14,9 +15,11 @@ export interface GlobalOptions {
   readonly dataDir?: string;
 }
 
-export function applyGlobalOptions(options: GlobalOptions): void {
-  if (options.dataDir === undefined || !options.dataDir.trim()) return;
-  process.env[CLI_DATA_DIR_ENV] = options.dataDir.trim();
+export async function applyGlobalOptions(options: GlobalOptions): Promise<void> {
+  if (options.dataDir?.trim()) process.env[CLI_DATA_DIR_ENV] = options.dataDir.trim();
+  // Only now may the profile freeze; the router (Remotion, FFmpeg) loads after this.
+  const { runtimeProfile } = await import('../server/runtime-profile.ts');
+  redirectTempDir(runtimeProfile().rootDir);
 }
 
 export interface ProfileReport {

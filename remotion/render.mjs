@@ -4,7 +4,10 @@
 // at render time in headless Chrome exactly as the Player does, so audio muxes
 // natively and no template porting is needed.
 import { makeCancelSignal, openBrowser, RenderInternals, selectComposition, renderMedia, renderStill } from '@remotion/renderer';
-import { rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import {
   h264FfmpegOverride,
   remotionHardwareAcceleration,
@@ -99,9 +102,17 @@ export async function withAbortableCompositionSelection({
   selectCompositionImpl = selectComposition,
 }) {
   signal?.throwIfAborted();
+  // Lease read by the temp GC (server/storage-cache-gc.ts): Remotion scratch folders written
+  // since this file are in use, however long the render takes.
+  const lease = path.join(tmpdir(), `occ-render-${process.pid}-${randomUUID()}`);
+  await writeFile(lease, '');
+  const releaseLease = () => rm(lease, { force: true }).catch(() => undefined);
   const browser = await openBrowserImpl('chrome', {
     browserExecutable: browserExecutable(),
     chromiumOptions: { gl: resolveRenderGlBackend() },
+  }).catch(async (error) => {
+    await releaseLease();
+    throw error;
   });
   let closePromise;
   const closeBrowser = () => closePromise ??= Promise.resolve(browser.close({ silent: true })).catch(() => undefined);
@@ -118,6 +129,7 @@ export async function withAbortableCompositionSelection({
   } finally {
     signal?.removeEventListener('abort', onAbort);
     await closeBrowser();
+    await releaseLease();
   }
 }
 

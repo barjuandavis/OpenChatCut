@@ -1,8 +1,10 @@
+import type { Stats } from 'node:fs';
 import { lstat, readdir, realpath, rmdir, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { enqueueUploadMutation, isSafeUploadName, uploadReadDirs } from './media-dir.ts';
 import { runtimeProfile } from './runtime-profile.ts';
 import { sqliteReadAll, sqliteStoreReady } from './storage/sqlite-store.ts';
+import { RETAINED_EXPORT_FILENAME } from './plugins/export-runtime.ts';
 import { clearUploadOwner } from './plugins/upload-route-storage.ts';
 
 const NORMALIZED_AUDIO_RE = /^normalized-[0-9a-f-]{36}\.(wav|m4a)$/i;
@@ -10,6 +12,13 @@ const PREVIEW_DERIVATIVE_RE = /\.preview-v3-\d+-\d+\.(waveform-v2\.peaks\.json|s
 const UPLOAD_PREFIX = '/media/uploads/';
 const DEFAULT_NORMALIZED_MIN_AGE_MS = 10 * 60 * 1000;
 const DEFAULT_TEMP_MIN_AGE_MS = 60 * 60 * 1000;
+/** Temp entries that outlive the age guard while idle: the ffmpeg mirror (export-rendering.ts)
+ *  and the often empty working directories of running agents. */
+const PERSISTENT_TEMP_RE = /^(openchatcut-remotion-hw$|openchatcut-codex-runtime-|occ-claude-code-|occ-antigravity-)/;
+/** Entries named after their owning pid: serve bundles and in-progress render leases (remotion/). */
+const OWNED_TEMP_RE = /^(remotion-webpack-bundle|occ-render)-(\d+)-/;
+// ponytail: a lease whose pid was recycled stalls the sweep for at most this long.
+const RENDER_LEASE_MAX_MS = 24 * 60 * 60 * 1000;
 
 export interface StorageCacheBucket {
   files: number;
@@ -49,6 +58,13 @@ interface CandidateFile {
   name: string;
   directory: string;
   bytes: number;
+}
+
+/** One top-level temp entry; kept or removed as a whole. */
+interface StaleTempEntry {
+  /** Set when the entry is a directory to prune once its files are gone. */
+  directory: string | null;
+  files: (CandidateFile & { mtimeMs: number })[];
 }
 
 function normalizeName(name: string): string {
@@ -190,9 +206,7 @@ async function scanPreviewCache(mediaDirs: readonly string[]): Promise<Candidate
 async function scanTempDirRecursive(
   rootReal: string,
   current: string,
-  nowMs: number,
-  minAgeMs: number,
-  out: CandidateFile[],
+  out: StaleTempEntry['files'],
 ): Promise<void> {
   let entries;
   try {
@@ -206,7 +220,7 @@ async function scanTempDirRecursive(
     if (entry.isDirectory()) {
       const childReal = await resolveNonSymlinkDir(fullPath);
       if (childReal && isContained(rootReal, childReal)) {
-        await scanTempDirRecursive(rootReal, childReal, nowMs, minAgeMs, out);
+        await scanTempDirRecursive(rootReal, childReal, out);
       }
       continue;
     }
@@ -214,12 +228,54 @@ async function scanTempDirRecursive(
     try {
       const info = await lstat(fullPath);
       if (!info.isFile() || info.isSymbolicLink()) continue;
-      if (nowMs - info.mtimeMs < minAgeMs) continue;
-      out.push({ path: fullPath, name: entry.name, directory: current, bytes: info.size });
+      out.push({ path: fullPath, name: entry.name, directory: current, bytes: info.size, mtimeMs: info.mtimeMs });
     } catch {
       // Vanished or inaccessible during scan.
     }
   }
+}
+
+function ownerAlive(pid: number, mtimeMs: number): boolean {
+  // A restarted container reuses its pid; anything older than this process is not ours.
+  if (pid === process.pid) return mtimeMs >= performance.timeOrigin;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Staleness is judged per top-level entry by its newest file, so a long job never
+ *  loses the early half of its working directory. */
+async function scanStaleTemp(rootReal: string, nowMs: number, minAgeMs: number): Promise<StaleTempEntry[]> {
+  let cutoff = nowMs - minAgeMs;
+  const candidates: { name: string; path: string; info: Stats }[] = [];
+  for (const name of await readdir(rootReal).catch(() => [])) {
+    if (PERSISTENT_TEMP_RE.test(name) || RETAINED_EXPORT_FILENAME.test(name)) continue;
+    const path = join(rootReal, name);
+    const info = await lstat(path).catch(() => null);
+    if (!info || info.isSymbolicLink()) continue;
+    const owner = OWNED_TEMP_RE.exec(name);
+    if (owner && ownerAlive(Number(owner[2]), info.mtimeMs)) {
+      // Remotion's own scratch folders are anonymous: keep all written since the render began.
+      if (owner[1] === 'occ-render' && nowMs - info.mtimeMs < RENDER_LEASE_MAX_MS) {
+        cutoff = Math.min(cutoff, info.mtimeMs);
+      }
+      continue;
+    }
+    candidates.push({ name, path, info });
+  }
+  const stale: StaleTempEntry[] = [];
+  for (const { name, path, info } of candidates) {
+    const files: StaleTempEntry['files'] = [];
+    if (info.isDirectory()) await scanTempDirRecursive(rootReal, path, files);
+    else if (info.isFile()) files.push({ path, name, directory: rootReal, bytes: info.size, mtimeMs: info.mtimeMs });
+    else continue;
+    const newest = files.length ? files.reduce((max, file) => Math.max(max, file.mtimeMs), 0) : info.mtimeMs;
+    if (newest <= cutoff) stale.push({ directory: info.isDirectory() ? path : null, files });
+  }
+  return stale;
 }
 
 async function pruneEmptySubdirs(rootReal: string, current: string): Promise<void> {
@@ -230,8 +286,10 @@ async function pruneEmptySubdirs(rootReal: string, current: string): Promise<voi
     return;
   }
   for (const entry of entries) {
-    if (entry.isDirectory() && !entry.isSymbolicLink()) {
-      const child = join(current, entry.name);
+    const child = join(current, entry.name);
+    // Removes the link only (a dead serve bundle's junction to the live uploads), never its target.
+    if (entry.isSymbolicLink()) await unlink(child).catch(() => {});
+    else if (entry.isDirectory()) {
       const childReal = await resolveNonSymlinkDir(child);
       if (!childReal || !isContained(rootReal, childReal)) continue;
       await pruneEmptySubdirs(rootReal, childReal);
@@ -266,9 +324,8 @@ export async function inspectStorageCache(options: StorageCacheScanOptions = {})
     scanNormalizedUnused(mediaDirs, referenced, nowMs, normalizedMinAgeMs),
     scanPreviewCache(mediaDirs),
   ]);
-  const tempFiles: CandidateFile[] = [];
   const tempReal = await resolveNonSymlinkDir(tempDir);
-  if (tempReal) await scanTempDirRecursive(tempReal, tempReal, nowMs, tempMinAgeMs, tempFiles);
+  const tempFiles = tempReal ? (await scanStaleTemp(tempReal, nowMs, tempMinAgeMs)).flatMap((entry) => entry.files) : [];
 
   const normalizedUnused = summarize(normalizedFiles);
   const preview = summarize(previewFiles);
@@ -282,8 +339,36 @@ export async function inspectStorageCache(options: StorageCacheScanOptions = {})
   };
 }
 
+/** Remove only stale `temp/` entries. Safe unattended: never touches previews or media, and a
+ *  locked file is skipped (retried by the next sweep) without stopping the others. */
+export async function cleanStaleTemp(options: StorageCacheScanOptions = {}): Promise<StorageCacheBucket> {
+  const { tempDir, nowMs, tempMinAgeMs } = resolveScanTargets(options);
+  const removed: StorageCacheBucket = { files: 0, bytes: 0 };
+  const tempReal = await resolveNonSymlinkDir(tempDir);
+  if (!tempReal) return removed;
+  for (const entry of await scanStaleTemp(tempReal, nowMs, tempMinAgeMs)) {
+    for (const file of entry.files) {
+      try {
+        if (!await isParentStillSafe(tempReal, file.directory)) continue;
+        const info = await lstat(file.path);
+        if (!info.isFile() || info.isSymbolicLink() || info.mtimeMs !== file.mtimeMs) continue;
+        await unlink(file.path);
+        removed.files += 1;
+        removed.bytes += info.size;
+      } catch {
+        // Skip files currently open by active processes.
+      }
+    }
+    if (entry.directory && await isParentStillSafe(tempReal, entry.directory)) {
+      await pruneEmptySubdirs(tempReal, entry.directory);
+      await rmdir(entry.directory).catch(() => {});
+    }
+  }
+  return removed;
+}
+
 export async function cleanStorageCache(options: StorageCacheScanOptions = {}): Promise<StorageCacheCleanupResult> {
-  const { mediaDirs, tempDir, nowMs, normalizedMinAgeMs, tempMinAgeMs } = resolveScanTargets(options);
+  const { mediaDirs, nowMs, normalizedMinAgeMs } = resolveScanTargets(options);
   const readRefs = async () => normalizeReferencedSet(
     options.referencedUploads !== undefined
       ? options.referencedUploads
@@ -294,9 +379,6 @@ export async function cleanStorageCache(options: StorageCacheScanOptions = {}): 
     scanNormalizedUnused(mediaDirs, referenced, nowMs, normalizedMinAgeMs),
     scanPreviewCache(mediaDirs),
   ]);
-  const tempFiles: CandidateFile[] = [];
-  const tempReal = await resolveNonSymlinkDir(tempDir);
-  if (tempReal) await scanTempDirRecursive(tempReal, tempReal, nowMs, tempMinAgeMs, tempFiles);
 
   const normalizedRemoved: StorageCacheBucket = { files: 0, bytes: 0 };
   for (const file of normalizedFiles) {
@@ -331,20 +413,7 @@ export async function cleanStorageCache(options: StorageCacheScanOptions = {}): 
     }
   }
 
-  const tempRemoved: StorageCacheBucket = { files: 0, bytes: 0 };
-  for (const file of tempFiles) {
-    try {
-      if (!tempReal || !await isParentStillSafe(tempReal, file.directory)) continue;
-      const info = await lstat(file.path);
-      if (!info.isFile() || info.isSymbolicLink() || nowMs - info.mtimeMs < tempMinAgeMs) continue;
-      await unlink(file.path);
-      tempRemoved.files += 1;
-      tempRemoved.bytes += info.size;
-    } catch {
-      // Skip files currently open by active processes.
-    }
-  }
-  if (tempReal) await pruneEmptySubdirs(tempReal, tempReal);
+  const tempRemoved = await cleanStaleTemp(options);
 
   return {
     removedFiles: normalizedRemoved.files + previewRemoved.files + tempRemoved.files,

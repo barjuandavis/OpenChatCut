@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { redirectTempDir } from '../server/temp-dir.ts';
 
 export const DEV_PROFILE_METADATA = 'openchatcut-dev-profile.json';
 export const DEV_PROFILE_ID_ENV = 'OPENCHATCUT_DEV_PROFILE_ID';
@@ -223,6 +224,9 @@ export async function profileChildEnvironment(
     const shellPath = await resolveDevHeadlessShell(environment, ensureBrowserImpl);
     if (shellPath) environment.CC_BROWSER_EXECUTABLE = shellPath;
   }
+  // Same root the child resolves: an explicit data dir wins over the profile's own.
+  const dataDir = environment.OPENCHATCUT_DATA_DIR?.trim().replace(/^~(?=\/)/, homedir());
+  redirectTempDir(dataDir && isAbsolute(dataDir) ? dataDir : profile.rootDir, environment);
   return environment;
 }
 

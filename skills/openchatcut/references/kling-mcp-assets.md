@@ -49,7 +49,7 @@ endpoint, a headless session did:
 1. `create_project` → project id returned
 2. `target_project` (offline binding)
 3. `begin_edit_session` with `approvalMode: "auto"` → `editSessionId`
-4. `import_asset` with `{ path: "/tmp/…mp4", editSessionId }` →
+4. `import_asset` with `{ path: "<absolute path to the downloaded .mp4>", editSessionId }` →
 
 ```json
 {"ok":true,"imported":[{"id":"d6d93663-…","name":"kling-demo.mp4",

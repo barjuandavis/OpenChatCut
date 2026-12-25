@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cleanStorageCache, inspectStorageCache } from './storage-cache-gc.ts';
+import { cleanStaleTemp, cleanStorageCache, inspectStorageCache } from './storage-cache-gc.ts';
 
 const root = await mkdtemp(join(tmpdir(), 'occ-cache-gc-'));
 try {
@@ -77,7 +79,65 @@ try {
   const after = await inspectStorageCache({ mediaDirs: [mediaDir], tempDir, referencedUploads: refs, nowMs: now });
   assert.equal(after.totalReclaimableFiles, 0);
   assert.equal(after.totalReclaimableBytes, 0);
-  console.log('storage-cache-gc.verify: inspect, age-guards, containment, clean, sidecar & rmdir pruning ok');
+  // Unattended temp-only sweep: whole stale entries go, everything in use stays.
+  const exists = (path: string) => stat(path).then(() => true, () => false);
+  const entry = async (name: string, files: Record<string, Date | null>) => {
+    const dir = join(tempDir, name);
+    await mkdir(dir);
+    for (const [file, mtime] of Object.entries(files)) {
+      await writeFile(join(dir, file), Buffer.alloc(10));
+      if (mtime) await utimes(join(dir, file), mtime, mtime);
+    }
+    await utimes(dir, oldTime, oldTime);
+    return dir;
+  };
+  const deadPid = spawnSync(process.execPath, ['-e', '']).pid;
+  const preview = join(previewDir, 'clip-source.mp4.preview-v3-1-1.proxy.mp4');
+  await writeFile(preview, Buffer.alloc(500));
+  await writeFile(join(mediaDir, orphanWav), Buffer.alloc(400));
+  await utimes(join(mediaDir, orphanWav), oldTime, oldTime);
+
+  const leaked = await entry('remotion-v4.0.542-assetsleaked', { 'a.mp4': oldTime });
+  const emptyLeak = await entry('remotion-v4.0.542-assetsempty', {});
+  const longJob = await entry('react-motion-render-long', { 'early.png': oldTime, 'late.png': null });
+  const ffmpegMirror = await entry('openchatcut-remotion-hw', { 'ffmpeg.exe': oldTime });
+  const deadBundle = await entry(`remotion-webpack-bundle-${deadPid}-abc`, { 'index.html': oldTime });
+  await symlink(mediaDir, join(deadBundle, 'uploads'), process.platform === 'win32' ? 'junction' : 'dir');
+  const previousPidBundle = await entry(`remotion-webpack-bundle-${process.pid}-old`, { 'index.html': oldTime });
+  const liveBundle = await entry(`remotion-webpack-bundle-${process.pid}-abc`, { 'index.html': oldTime });
+  await utimes(liveBundle, new Date(), new Date());
+  const retained = join(tempDir, 'openchatcut-export-11111111-1111-4111-8111-111111111111.mp4');
+  await writeFile(retained, Buffer.alloc(10));
+  await utimes(retained, oldTime, oldTime);
+
+  // A render older than the age guard protects scratch written since it began, not older leaks.
+  const lease = join(tempDir, `occ-render-${process.ppid}-lease`);
+  const leaseStart = new Date(now - 3 * 60 * 60 * 1000);
+  await writeFile(lease, '');
+  await utimes(lease, leaseStart, leaseStart);
+  assert.deepEqual(await cleanStaleTemp({ tempDir, nowMs: now }), { files: 0, bytes: 0 });
+  await rm(lease);
+
+  assert.deepEqual(await cleanStaleTemp({ tempDir, nowMs: now }), { files: 3, bytes: 30 });
+  for (const gone of [leaked, emptyLeak, deadBundle, previousPidBundle]) assert.equal(await exists(gone), false, gone);
+  for (const kept of [liveBundle, ffmpegMirror, retained, preview, join(mediaDir, orphanWav), join(mediaDir, userVideo),
+    join(longJob, 'early.png')]) assert.equal(await exists(kept), true, kept);
+
+  // One undeletable entry never stops the rest of the sweep, and goes once released.
+  // (A process's cwd cannot be removed on Windows; elsewhere this only checks the sweep.)
+  const locked = await entry('remotion-v4.0.542-assetsa-locked', { 'held.mp4': oldTime });
+  const after2 = await entry('remotion-v4.0.542-assetsz-after', { 'b.mp4': oldTime });
+  const holder = spawn(process.execPath, ['-e', 'process.stdout.write("up"); setInterval(() => {}, 1000)'], { cwd: locked });
+  await once(holder.stdout, 'data');
+  await cleanStaleTemp({ tempDir, nowMs: now });
+  assert.equal(await exists(after2), false, 'the sweep continues past a locked entry');
+  if (process.platform === 'win32') assert.equal(await exists(locked), true);
+  holder.kill();
+  await once(holder, 'exit');
+  await cleanStaleTemp({ tempDir, nowMs: Date.now() + 2 * 60 * 60 * 1000 });
+  assert.equal(await exists(locked), false, 'a released entry goes in a later sweep');
+
+  console.log('storage-cache-gc.verify: inspect, age-guards, containment, clean, sidecar & rmdir pruning ok; unattended temp sweep ok');
 } finally {
   await rm(root, { recursive: true, force: true });
 }

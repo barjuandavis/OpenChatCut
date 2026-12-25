@@ -17,6 +17,7 @@
 import { app, dialog } from 'electron';
 import { RUNTIME_ASSET_ADVICE } from './runtime-preflight.ts';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { redirectTempDir } from '../server/temp-dir.ts';
 import { requestProfileScopedSingleInstanceLock, resolvePackagedSiblingDataDir } from './runtime-profile.ts';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
@@ -99,10 +100,11 @@ async function start(): Promise<void> {
       }
     }
   }
+  const { resolveRuntimeProfile } = await import('../server/runtime-profile.ts');
+  const { rootDir } = resolveRuntimeProfile();
+  app.setPath('temp', redirectTempDir(rootDir));
   if (app.isPackaged) {
-    const { resolveRuntimeProfile } = await import('../server/runtime-profile.ts');
-    const { rootDir } = resolveRuntimeProfile();
-    // Redirect Electron userData & temp into the active storage root whenever a
+    // Redirect Electron userData into the active storage root whenever a
     // dedicated storage root (sibling OpenChatCut-data/ or configured pointer) is active,
     // keeping legacy upgrades on their existing userData until migrated.
     const usingDedicatedRoot = Boolean(
@@ -112,20 +114,15 @@ async function start(): Promise<void> {
     );
     if (usingDedicatedRoot) {
       const userData = join(rootDir, 'electron-user-data');
-      const temp = join(rootDir, 'temp');
       mkdirSync(userData, { recursive: true });
-      mkdirSync(temp, { recursive: true });
       const config = join(userData, '.env.local');
       const legacy = join(originalUserData, '.env.local');
       if (!existsSync(config) && existsSync(legacy)) copyFileSync(legacy, config, constants.COPYFILE_EXCL);
       app.setPath('userData', userData);
       app.setPath('sessionData', userData);
-      app.setPath('temp', temp);
-      process.env.TEMP = process.env.TMP = process.env.TMPDIR = temp;
     }
   }
   if (process.env.CC_SMOKE !== '1' && !app.hasSingleInstanceLock()) {
-    const { resolveRuntimeProfile } = await import('../server/runtime-profile.ts');
     if (!requestProfileScopedSingleInstanceLock(app, resolveRuntimeProfile())) {
       app.quit();
       return;

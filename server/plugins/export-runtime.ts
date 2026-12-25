@@ -158,7 +158,7 @@ export async function unlinkWithRetry(path: string, attempts = 3, delayMs = 100)
   return removed;
 }
 
-const RETAINED_EXPORT_FILENAME = /^openchatcut-export-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:mp4|webm|mov|mp3|wav)$/i;
+export const RETAINED_EXPORT_FILENAME = /^openchatcut-export-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:mp4|webm|mov|mp3|wav)$/i;
 export const RETAINED_EXPORT_TTL_MS = 24 * 60 * 60_000;
 
 interface CleanupRetainedExportOptions {
