@@ -24,9 +24,8 @@ roles:                               # single source of truth for model routing 
   lead: antigravity/gemini-4-neon    #   PM / orchestrator / synthesis
   recon:                             #   YAML list: grunt work (thought_level: low)
     - antigravity/gemini-4-neon (thought_level: low)
-  builder:                           #   YAML list: grunt work -> thought_level: low; heavy work -> thought_level: medium
-    - antigravity/gemini-4-neon (thought_level: low)
-    - antigravity/gemini-4-neon (thought_level: medium)
+  builder:                           #   YAML list: executors / implementation (Claude Opus 5.6 high)
+    - claudeAgent/claude-opus-5-6 (effort: high)
   reviewer_code: antigravity/gemini-4-neon (thought_level: medium)  # heavy work: independent adversarial code/guard review + 2-strikes escalation
   reviewer_ux: antigravity/gemini-4-neon (thought_level: medium)    # heavy work: design, accessibility, and two-way UX copy review
 gate_fast_command: "npm run lint && npx tsc -b"  # fast check per commit (typecheck/lint/unit)
