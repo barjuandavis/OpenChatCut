@@ -17,6 +17,7 @@ delete process.env.OPENCHATCUT_PROFILER;
 delete process.env.OPENCHATCUT_EDITOR_URL;
 const store = await import('./perf-store.ts');
 const { perfProfilerPlugin } = await import('./plugins/perf-profiler.ts');
+const { serverPlugins } = await import('./plugins/index.ts');
 const { createMiniConnect } = await import('../desktop/mini-connect.ts');
 
 const lines = (path: string) => readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as PerfEvent);
@@ -75,6 +76,9 @@ try {
   assert.ok(sample?.type === 'sample' && sample.fps === 30 && sample.jsHeapMB === undefined && sample.t <= Date.now());
   assert.ok(project?.type === 'meta' && project.sessionId === recorder.sessionId);
 
+  assert.deepEqual(serverPlugins().slice(0, 2).map((plugin) => plugin.name),
+    ['openchatcut-request-shape-gate', 'openchatcut-perf-profiler'], 'behind the global gate, before everything it times');
+
   // HTTP API through the real middleware chain.
   const app = createMiniConnect((error) => { throw error; });
   const server = createServer((req, res) => app.handle(req, res));
@@ -121,6 +125,8 @@ try {
   const window = await get('window?markIndex=0&windowSec=2');
   assert.equal(window.centerTs, mark.t);
   assert.ok(window.events.some((event: PerfEvent) => event.type === 'stall' && event.kind === 'user_mark'));
+  const arrayMeta = await (await post('mark', JSON.stringify({ meta: ['x', 'y'] }))).json() as { mark: { meta?: unknown } };
+  assert.equal(arrayMeta.mark.meta, undefined, 'meta must be a plain object');
   for (const [route, status] of [
     ['window?markIndex=9', 404], ['window?aroundTs=abc', 400], ['summary?sessionId=../../x', 404],
     ['export?format=nope', 400], ['nope', 404],
@@ -154,6 +160,15 @@ try {
   const noise = kept.filter((event) => event.type === 'span' && event.op === 'noise').length;
   assert.ok(noise > 0 && noise < 20, `cap reached after ~1 KB, kept ${noise} noise spans`);
   assert.deepEqual(kept.slice(-4).map((event) => event.type === 'span' ? event.op : event.type), ['slow', 'failed', 'stall', 'meta']);
+
+  // A mark is centred on the moment the user pressed, not on its late arrival at a stalled server.
+  const late = '20200102-000000-1';
+  const lateMark = (t: number, meta?: object) => JSON.stringify({ type: 'stall', t, layer: 'renderer', kind: 'user_mark', meta });
+  await writeFile(join(root, 'cap', `session-${late}.ndjson`), [lateMark(20_000), lateMark(90_000, { markedAt: 60_000 })].join('\n'));
+  const centre = async (options: object) => (await store.getPerfSessionWindow({ sessionId: late, ...options }, join(root, 'cap')))?.centerTs;
+  assert.deepEqual(
+    [await centre({ markIndex: 0 }), await centre({ markIndex: 1 }), await centre({}), await centre({ markIndex: 1, aroundTs: 7 }), await centre({ markIndex: 2 })],
+    [20_000, 60_000, 60_000, 7, undefined]);
 
   // A torn last line (crash mid-write) does not hide the session.
   await writeFile(join(root, 'cap', 'session-20200101-000000-1.ndjson'), `${JSON.stringify({ ...at, op: 'x', durMs: 1, ok: true })}\n{"type":"sp`);

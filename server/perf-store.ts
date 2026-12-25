@@ -7,6 +7,7 @@ import { arch, availableParallelism, platform, totalmem } from 'node:os';
 import { join } from 'node:path';
 import {
   extractPerfWindow,
+  markMoment,
   roundMs,
   sanitizePerfMeta,
   summarizePerfEvents,
@@ -382,8 +383,8 @@ export async function getPerfSessionWindow(
   const events = id ? await readPerfSessionEvents(id, dir) : [];
   if (!id || !events.length) return null;
   const { marks, endedAt } = summarizePerfEvents(id, events);
-  const centerTs = options.aroundTs
-    ?? (options.markIndex === undefined ? marks.at(-1)?.t ?? endedAt : marks[options.markIndex]?.t);
+  const mark = options.markIndex === undefined ? marks.at(-1) : marks[options.markIndex];
+  const centerTs = options.aroundTs ?? (mark ? markMoment(mark) : options.markIndex === undefined ? endedAt : undefined);
   if (centerTs === undefined) return null;
   const windowSec = Math.min(300, Math.max(1, options.windowSec ?? 15));
   return { sessionId: id, centerTs, windowSec, events: extractPerfWindow(events, centerTs, windowSec) };

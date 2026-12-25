@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   extractPerfWindow,
   formatPerfSummaryMarkdown,
+  markMoment,
   normalizePerfRoute,
   sanitizePerfMeta,
   summarizePerfEvents,
@@ -34,6 +35,12 @@ assert.deepEqual(sanitizePerfMeta({
 assert.equal(String(sanitizePerfMeta({ note: 'a'.repeat(500) })?.note).length, 160);
 assert.equal(sanitizePerfMeta({ token: 'x' }), undefined);
 assert.equal(sanitizePerfMeta(), undefined);
+const wide = sanitizePerfMeta({ token: 'x', list: [], ...Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, i])) });
+assert.deepEqual(Object.keys(wide!), Array.from({ length: 32 }, (_, i) => `k${i}`), 'at most 32 keys, dropped ones not counted');
+
+assert.equal(markMoment({ t: 9_000, meta: { markedAt: 5_000 } }), 5_000);
+assert.equal(markMoment({ t: 9_000, meta: { markedAt: 'soon' } }), 9_000);
+assert.equal(markMoment({ t: 9_000 }), 9_000);
 
 // Aggregation over 1..100 ms, plus a slower operation that must rank first.
 const events: PerfEvent[] = [

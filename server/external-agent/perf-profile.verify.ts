@@ -104,6 +104,14 @@ try {
   assert.ok(cutWindow.truncated && cutWindow.events.length > 20);
   assert.ok(cutWindow.events.every((event: PerfEvent, i: number) => i === 0 || cutWindow.events[i - 1].t <= event.t));
 
+  // The report is measured itself: escaped pipes make it longer than a summary that fits.
+  const piped = '20260104-000000-1';
+  await save(piped, Array.from({ length: 60 }, (_, i) => mark(i, '|'.repeat(150))));
+  assert.equal((await call({ sessionId: piped })).truncated, false);
+  const cutReport = await call({ sessionId: piped, action: 'markdown' });
+  assert.equal(cutReport.truncated, true);
+  assert.match(cutReport.markdown, /- #59 /, 'the latest marks stay');
+
   // A running recorder wins over the files.
   const recorder = startPerfRecorder()!;
   assert.equal((await call()).sessionId, recorder.sessionId);

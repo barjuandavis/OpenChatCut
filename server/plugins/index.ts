@@ -66,8 +66,8 @@ import { systemFontsPlugin } from './system-fonts.ts';
 export function serverPlugins(options: { projectStoreHttp?: boolean } = {}): Plugin[] {
   installSystemProxy();
   return [
-    perfProfilerPlugin(), // First: it times every middleware mounted after it.
     requestShapeGatePlugin(),
+    perfProfilerPlugin(), // Behind the gate like every /api route, but before all it has to time.
     systemFontsPlugin(),
     crossOriginIsolationPlugin(),
     storageLifecyclePlugin(),

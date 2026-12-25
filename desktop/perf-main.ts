@@ -47,24 +47,28 @@ function startSampling(): void {
   // The histogram measures the whole timer interval, so an idle loop reads ~20 ms.
   const delayMs = (nanoseconds: number) => roundMs(Math.max(0, nanoseconds / 1e6 - LOOP_RESOLUTION_MS));
   setInterval(() => {
-    const p99 = delayMs(loop.percentile(99));
-    const max = delayMs(loop.max);
-    loop.reset();
-    const processes = app.getAppMetrics().map((metric) => ({
-      pid: metric.pid,
-      type: metric.name ?? metric.type,
-      cpuPct: roundMs(metric.cpu.percentCPUUsage),
-      memMB: Math.round(metric.memory.workingSetSize / 1024),
-    }));
-    recordPerfSample({
-      layer: 'main',
-      eventLoopP99Ms: p99,
-      rssMB: Math.round(process.memoryUsage.rss() / 1024 / 1024),
-      cpuPct: processes.find((item) => item.pid === process.pid)?.cpuPct,
-      processes: processes.map(({ type, cpuPct, memMB }) => ({ type, cpuPct, memMB })),
-    });
-    if (max < SLEEP_GAP_MS && (p99 >= 50 || max >= 100)) {
-      recordPerfStall({ layer: 'main', kind: 'event_loop', durMs: max, meta: { p99Ms: p99 } });
+    try {
+      const p99 = delayMs(loop.percentile(99));
+      const max = delayMs(loop.max);
+      loop.reset();
+      const processes = app.getAppMetrics().map((metric) => ({
+        pid: metric.pid,
+        type: metric.name ?? metric.type,
+        cpuPct: roundMs(metric.cpu.percentCPUUsage),
+        memMB: Math.round(metric.memory.workingSetSize / 1024),
+      }));
+      recordPerfSample({
+        layer: 'main',
+        eventLoopP99Ms: p99,
+        rssMB: Math.round(process.memoryUsage.rss() / 1024 / 1024),
+        cpuPct: processes.find((item) => item.pid === process.pid)?.cpuPct,
+        processes: processes.map(({ type, cpuPct, memMB }) => ({ type, cpuPct, memMB })),
+      });
+      if (max < SLEEP_GAP_MS && (p99 >= 50 || max >= 100)) {
+        recordPerfStall({ layer: 'main', kind: 'event_loop', durMs: max, meta: { p99Ms: p99 } });
+      }
+    } catch {
+      // Electron metrics can throw during boot and shutdown; a missed sample must not crash the app.
     }
   }, SAMPLE_MS).unref();
 }

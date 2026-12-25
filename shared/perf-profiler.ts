@@ -108,6 +108,7 @@ const MAX_HOTSPOTS = 30;
 const MAX_WORST_STALLS = 20;
 const MAX_WINDOW_EVENTS = 400;
 const MAX_TEXT = 160;
+const MAX_META_KEYS = 32;
 const BURST_GAP_MS = 5_000;
 const BURST_MIN = 3;
 
@@ -134,12 +135,22 @@ export function normalizePerfRoute(url: string): string {
 export function sanitizePerfMeta(meta?: Record<string, unknown>): PerfMetaRecord | undefined {
   if (!meta) return undefined;
   const clean: PerfMetaRecord = {};
+  let kept = 0;
   for (const [name, value] of Object.entries(meta)) {
+    if (kept === MAX_META_KEYS) break;
     if (SECRET_KEY.test(name)) continue;
     if (typeof value === 'string') clean[name] = value.length > MAX_TEXT ? `${value.slice(0, MAX_TEXT - 1)}…` : value;
     else if (value === null || typeof value === 'boolean' || Number.isFinite(value)) clean[name] = value as PerfMetaValue;
+    else continue;
+    kept += 1;
   }
-  return Object.keys(clean).length ? clean : undefined;
+  return kept ? clean : undefined;
+}
+
+/** Bookmarks are stamped by the server on arrival; the renderer sends when the user really pressed. */
+export function markMoment(mark: { t: number; meta?: Record<string, unknown> }): number {
+  const markedAt = mark.meta?.markedAt;
+  return typeof markedAt === 'number' ? markedAt : mark.t;
 }
 
 /** Nearest-rank percentile of an ascending list. */

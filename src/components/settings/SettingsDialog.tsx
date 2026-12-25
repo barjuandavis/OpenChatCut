@@ -390,6 +390,7 @@ function CapabilityTree({ ctx, activeGroup, onSelect }: {
       </div>
       <div style={pinnedRow}>
         <button type="button" onClick={() => onSelect(PERFORMANCE_PAGE)} {...hoverProps}
+          aria-current={activeGroup === PERFORMANCE_PAGE ? 'page' : undefined}
           style={navRowStyle(activeGroup === PERFORMANCE_PAGE, hovered)}>
           <Icon name="clock" size={13} />
           <span style={navLabel}>{t('Performance')}</span>

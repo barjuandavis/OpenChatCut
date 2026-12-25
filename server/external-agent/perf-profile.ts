@@ -79,16 +79,16 @@ export async function getPerformanceProfile(args: Record<string, unknown>): Prom
   if (!summary) throw rejected('Performance session not found. Call action=list_sessions for session ids.');
   const { hotspots, stalls, marks, milestones, projectIds } = summary;
   const longest = Math.max(...[hotspots, stalls.worst, marks, milestones, projectIds].map((list) => list.length));
-  const fitted = fitReply(longest, (max) => ({
+  const trimmed = (max: number) => ({
     ...summary,
     hotspots: hotspots.slice(0, max),
     stalls: { ...stalls, worst: stalls.worst.slice(0, max) },
     marks: marks.slice(Math.max(0, marks.length - max)),
     milestones: milestones.slice(0, max),
     projectIds: projectIds.slice(0, max),
-  }));
-  // The report shows a subset of the summary's fields, so it fits whenever the summary does.
+  });
+  // Measured as sent: escaping can make the report longer than the summary it shows.
   return action === 'markdown'
-    ? { sessionId: summary.sessionId, markdown: formatPerfSummaryMarkdown(fitted), truncated: fitted.truncated }
-    : { ...fitted };
+    ? fitReply(longest, (max) => ({ sessionId: summary.sessionId, markdown: formatPerfSummaryMarkdown(trimmed(max)) }))
+    : { ...fitReply(longest, trimmed) };
 }

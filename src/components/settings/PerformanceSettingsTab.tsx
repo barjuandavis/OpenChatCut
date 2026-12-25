@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  formatPerfSummaryMarkdown, type PerfEvent, type PerfHotspot, type PerfLayer, type PerfSessionSummary,
+  formatPerfSummaryMarkdown, markMoment, type PerfEvent, type PerfHotspot, type PerfLayer, type PerfSessionSummary,
 } from '../../../shared/perf-profiler';
 import { downloadBlob } from '../../export/exportFiles';
 import { useT } from '../../i18n/locale';
 import { togglePerfHud, usePerfHudVisible } from '../../perf/perfHud';
 import {
-  STALL_LABELS, describePerfEvent, formatPerfDuration, formatPerfMs, formatPerfOffset, formatPerfSize, markMoment, overlapsMoment,
+  STALL_LABELS, describePerfEvent, diagnosePerfSummary, formatPerfClock, formatPerfDuration, formatPerfMs, formatPerfOffset, formatPerfSize,
+  overlapsMoment,
 } from '../../perf/perfView';
 import { markRendererLag } from '../../perf/renderer-profiler';
 import { useActionFeedback } from '../../perf/useActionFeedback';
@@ -51,8 +52,6 @@ function usePerfData<T>(url: string | null, version = 0): { data: T | null; erro
     loading: url !== null && !(current && state.version === version),
   };
 }
-
-const clock = (at: number): string => new Date(at).toLocaleTimeString();
 
 export function PerformanceSettingsTab() {
   const t = useT();
@@ -117,7 +116,7 @@ export function PerformanceSettingsTab() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={toolbar}>
           <select aria-label={t('Session')} value={sessionId ?? ''} disabled={!sessions.length}
-            onChange={(event) => setPicked(event.target.value)} style={{ ...select, outline: undefined, flex: '1 1 220px', width: 0 }}>
+            onChange={(event) => setPicked(event.target.value)} style={{ ...select, cursor: sessions.length ? 'pointer' : 'default', outline: undefined, flex: '1 1 220px', width: 0 }}>
             {!sessions.length && <option value="">{t('No recorded sessions')}</option>}
             {sessions.map((session) => (
               <option key={session.sessionId} value={session.sessionId}>
@@ -134,7 +133,7 @@ export function PerformanceSettingsTab() {
           <button type="button" onClick={refresh} style={browseBtn} aria-busy={list.loading || summary.loading}>
             {list.loading || summary.loading ? t('Refreshing…') : t('Refresh')}
           </button>
-          <ActionButton icon="copy" label={t('Copy agent report')} done={t('Copied!')} failed={t('Copy failed')}
+          <ActionButton icon="copy" label={t('Copy agent report')} done={t('Copied')} failed={t('Copy failed')}
             disabled={!summary.data} action={copyReport} />
           <ActionButton icon="download" label={t('Export Perfetto trace')} done={t('Exported')} failed={t('Export failed')}
             disabled={!summary.data} action={exportTrace} />
@@ -144,11 +143,11 @@ export function PerformanceSettingsTab() {
             aria-label={t('Bookmark note')} placeholder={t('What were you doing? (optional)')}
             style={{ ...input, outline: undefined, flex: '1 1 180px', width: 0 }} />
           <button type="submit" disabled={!recording} aria-busy={marking === 'busy'}
-            style={{ ...actionBtn, minWidth: 116, opacity: recording ? 1 : 0.5 }}>
+            style={{ ...actionBtn, ...pressable(recording), minWidth: 116 }}>
             <Icon name={marking === 'done' ? 'check' : 'bookmark'} size={12} />
             <span aria-live="polite">{marking === 'done' ? t('Marked') : marking === 'failed' ? t('Not saved') : t('Mark lag now')}</span>
           </button>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 8 }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Switch on={hudVisible} onToggle={togglePerfHud}>{t('Live HUD')}</Switch>
             <kbd style={sourceTag}>{IS_MAC ? '⌘⇧P' : 'Ctrl+Shift+P'}</kbd>
           </span>
@@ -168,7 +167,7 @@ function ActionButton({ icon, label, done, failed, disabled, action }: {
   const [state, run] = useActionFeedback(action);
   return (
     <button type="button" onClick={run} disabled={disabled} aria-busy={state === 'busy'}
-      style={{ ...actionBtn, opacity: disabled ? 0.5 : 1 }}>
+      style={{ ...actionBtn, ...pressable(!disabled) }}>
       <Icon name={state === 'done' ? 'check' : icon} size={12} />
       {/* The idle label keeps its room, so the feedback does not move the toolbar. */}
       <span aria-live="polite" style={{ display: 'grid', textAlign: 'left' }}>
@@ -182,20 +181,20 @@ function ActionButton({ icon, label, done, failed, disabled, action }: {
 function SessionReport({ summary }: { summary: PerfSessionSummary }) {
   const t = useT();
   const { fps, jsHeapMB, rssMB } = summary.resources;
-  const healthy = !summary.highlights.length;
+  const diagnosis = diagnosePerfSummary(summary, t);
   const mb = (value: number | undefined) => (value === undefined ? '–' : Math.round(value).toLocaleString());
   return (
     <>
       <Section title={t('Diagnosis')}>
         <div style={fieldCardBox}>
-          {healthy ? (
+          {!diagnosis.length ? (
             <span style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12 }}>
               <span style={{ color: theme.success, display: 'inline-flex' }}><Icon name="check" size={14} /></span>
               {t('No bottlenecks recorded in this session.')}
             </span>
           ) : (
             <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, lineHeight: 1.65, overflowWrap: 'anywhere' }}>
-              {summary.highlights.map((line) => <li key={line}>{line}</li>)}
+              {diagnosis.map((line) => <li key={line}>{line}</li>)}
             </ul>
           )}
         </div>
@@ -204,7 +203,9 @@ function SessionReport({ summary }: { summary: PerfSessionSummary }) {
       <dl style={kpis}>
         <Kpi label={t('Duration')} value={formatPerfDuration(summary.durationMs)} />
         <Kpi label={t('Total stalls')} value={summary.stalls.total.toLocaleString()} />
-        <Kpi label={t('Peak JS heap / RSS')} value={`${mb(jsHeapMB?.peak)} / ${mb(rssMB?.peak)} MB`} />
+        <Kpi label={t('Peak JS heap / RSS')}
+          title={t('Most memory used by the editor page (JS heap) and by the main app process (RSS)')}
+          value={`${mb(jsHeapMB?.peak)} / ${mb(rssMB?.peak)} MB`} />
         <Kpi label={t('Average / lowest FPS')} value={fps ? `${Math.round(fps.avg)} / ${Math.round(fps.min)}` : '–'} />
         <Kpi label={t('Bookmarks')} value={summary.marks.length.toLocaleString()} />
       </dl>
@@ -228,9 +229,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Kpi({ label, value }: { label: string; value: string }) {
+function Kpi({ label, value, title }: { label: string; value: string; title?: string }) {
   return (
-    <div>
+    <div title={title}>
       <dt style={{ fontSize: 10.5, color: theme.textDim }}>{label}</dt>
       <dd style={{ margin: '2px 0 0', fontSize: 13.5, fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{value}</dd>
     </div>
@@ -243,14 +244,19 @@ function LayerBadge({ layer }: { layer: PerfLayer | null }) {
 
 function HotspotTable({ hotspots }: { hotspots: PerfHotspot[] }) {
   const t = useT();
-  const numeric = [t('Count'), t('Errors'), 'p50', 'p95', t('Max'), t('Total')];
+  const numeric: Array<[label: string, title?: string]> = [
+    [t('Count')], [t('Errors')],
+    ['p50', t('Median: half of the runs finished within this time')],
+    ['p95', t('95% of the runs finished within this time')],
+    [t('Max')], [t('Total')],
+  ];
   return (
     <div role="region" aria-label={t('Slowest operations')} tabIndex={0} style={{ ...scrollBox, maxHeight: 264 }}>
       <table style={{ ...table, minWidth: 620 }}>
         <thead><tr>
-          <th style={th}>{t('Layer')}</th>
-          <th style={th}>{t('Operation')}</th>
-          {numeric.map((label) => <th key={label} style={{ ...th, textAlign: 'right' }}>{label}</th>)}
+          <th scope="col" style={th}>{t('Layer')}</th>
+          <th scope="col" style={th}>{t('Operation')}</th>
+          {numeric.map(([label, title]) => <th key={label} scope="col" title={title} style={{ ...th, textAlign: 'right' }}>{label}</th>)}
         </tr></thead>
         <tbody>
           {hotspots.map((spot) => (
@@ -296,7 +302,7 @@ function Moments({ summary }: { summary: PerfSessionSummary }) {
             {moment.icon && <span style={{ display: 'inline-flex', color: theme.textMuted }}><Icon name={moment.icon} size={12} /></span>}
             <span style={{ ...clipped, flex: 1 }}>{moment.title}</span>
             <LayerBadge layer={moment.layer} />
-            <span style={{ color: theme.textDim }}>{clock(moment.at)}</span>
+            <span style={{ color: theme.textDim }}>{formatPerfClock(moment.at)}</span>
             {!moment.icon && <span style={{ minWidth: 58, textAlign: 'right' }}>{moment.durMs === undefined ? '–' : formatPerfMs(moment.durMs)}</span>}
           </button>
           {open === moment.id && <MomentTimeline sessionId={summary.sessionId} from={moment.at} durMs={moment.durMs ?? 0} />}
@@ -346,11 +352,11 @@ function MomentTimeline({ sessionId, from, durMs }: { sessionId: string; from: n
         style={{ ...scrollBox, position: 'relative', maxHeight: 260 }}>
         <table style={{ ...table, tableLayout: 'fixed', minWidth: 620 }}>
           <thead><tr>
-            <th style={{ ...th, width: 74, textAlign: 'right' }}>{t('Offset')}</th>
-            <th style={{ ...th, width: 76 }}>{t('Layer')}</th>
-            <th style={th}>{t('Event')}</th>
-            <th style={{ ...th, width: 74, textAlign: 'right' }}>{t('Duration')}</th>
-            <th style={th}>{t('Details')}</th>
+            <th scope="col" style={{ ...th, width: 74, textAlign: 'right' }}>{t('Offset')}</th>
+            <th scope="col" style={{ ...th, width: 76 }}>{t('Layer')}</th>
+            <th scope="col" style={th}>{t('Event')}</th>
+            <th scope="col" style={{ ...th, width: 74, textAlign: 'right' }}>{t('Duration')}</th>
+            <th scope="col" style={th}>{t('Details')}</th>
           </tr></thead>
           <tbody>
             {data.events.map((event, index) => {
@@ -360,7 +366,7 @@ function MomentTimeline({ sessionId, from, durMs }: { sessionId: string; from: n
                   style={{ background: during[index] ? theme.hover : undefined, color: during[index] ? theme.text : theme.textMuted }}>
                   <td style={num}>{formatPerfOffset(event.t - from)}</td>
                   <td style={td}><LayerBadge layer={view.layer} /></td>
-                  <td style={{ ...td, ...clipped, fontWeight: event.type === 'stall' ? 600 : undefined }} title={view.label}>
+                  <td style={{ ...td, ...clipped, fontWeight: event.type === 'stall' ? 600 : undefined }} title={event.type === 'span' ? view.label : t(view.label)}>
                     {view.failed && <span style={{ color: theme.danger }}>{t('Failed')} </span>}{event.type === 'span' ? view.label : t(view.label)}
                   </td>
                   <td style={num}>{view.durMs === undefined ? '' : formatPerfMs(view.durMs)}</td>
@@ -379,6 +385,7 @@ const toolbar: CSSProperties = { display: 'flex', alignItems: 'center', flexWrap
 const actionBtn: CSSProperties = {
   ...browseBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
 };
+const pressable = (enabled: boolean): CSSProperties => ({ cursor: enabled ? 'pointer' : 'default', opacity: enabled ? 1 : 0.5 });
 const quiet: CSSProperties = { margin: 0, fontSize: 11.5, color: theme.textDim };
 const timelineNote: CSSProperties = { padding: '4px 8px 6px', color: theme.textMuted, overflowWrap: 'anywhere' };
 const kpis: CSSProperties = {

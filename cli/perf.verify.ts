@@ -74,7 +74,8 @@ try {
   for (const [args, status] of [
     [['perf'], 2], [['perf', 'nope'], 2], [['perf', 'summary', oldSession], 2], [['perf', 'summary', '--limit', '1'], 2],
     [['perf', 'window', '--mark', '0', '--around', '1'], 2], [['perf', 'window', '--mark', 'x'], 2],
-    [['perf', 'window', '--around', 'noon'], 2], [['perf', 'window', '--mark', '9'], 1],
+    [['perf', 'window', '--around', 'noon'], 2], [['perf', 'window', '--around', '8640000000000001'], 2],
+    [['perf', 'window', '--around', '9'.repeat(400)], 2], [['perf', 'window', '--mark', '9'], 1],
     [['perf', 'summary', '--session', '../../x'], 1], [['perf', 'export-trace', '--out', join(HOME, 'no', 'dir.json')], 1],
   ] as const) assert.equal(occ(args).status, status, `occ ${args.join(' ')}`);
 

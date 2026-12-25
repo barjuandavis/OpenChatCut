@@ -28,6 +28,7 @@ const posts: Array<{ url: string; init: RequestInit; body: { events: PerfEvent[]
 let respond: () => Promise<{ ok: boolean }> = async () => ({ ok: true });
 const beacons: PerfEvent[][] = [];
 let beaconAccepts = true;
+let beaconThrows = false;
 
 const stubs = {
   document: page,
@@ -35,6 +36,8 @@ const stubs = {
   HTMLVideoElement: FakeVideo,
   navigator: {
     sendBeacon: (_url: string, body: string) => {
+      if (beaconThrows) throw new TypeError('beacon');
+      assert.ok(body.length <= 60_000, `a beacon of ${body.length} characters is over the limit`);
       if (beaconAccepts) beacons.push(JSON.parse(body).events);
       return beaconAccepts;
     },
@@ -212,6 +215,14 @@ const retried = (await flushNow())[0]!.body.events[0];
 assert.ok(retried?.type === 'span' && Number(retried.op.slice(2)) <= 22, 'an unreachable server keeps the batch');
 const rest = drain();
 assert.ok(rest.length >= 300 && rest.length <= 302, `a refused batch is gone (${rest.length} left)`);
+
+// A burst of large events leaves in several beacons, complete and in order; a throwing beacon loses nothing.
+for (let i = 0; i < 200; i += 1) startRendererSpan('test', `big${i}`, { pad: 'x'.repeat(500) })(false);
+beaconThrows = true;
+assert.deepEqual(drain(), []);
+beaconThrows = false;
+assert.deepEqual(drain().map((event) => event.type === 'span' && event.op), Array.from({ length: 200 }, (_, i) => `big${i}`));
+assert.ok(beacons.length > 1);
 
 // Marks.
 posts.length = 0;

@@ -102,7 +102,7 @@ async function handlePerfRequest(req: IncomingMessage, res: ServerResponse): Pro
       layer: 'renderer',
       kind: 'user_mark',
       note: typeof note === 'string' && note.trim() ? note.trim().slice(0, 500) : undefined,
-      meta: meta && typeof meta === 'object' ? meta as never : undefined,
+      meta: meta && typeof meta === 'object' && !Array.isArray(meta) ? meta as never : undefined,
     });
     if (!mark) return sendJson(res, 409, { ok: false, error: 'the profiler is disabled' });
     await getPerfRecorder()?.flush();
@@ -162,7 +162,7 @@ function timeHttpRequest(req: IncomingMessage, res: ServerResponse): void {
   });
 }
 
-/** Must be registered first: its middleware times everything mounted after it. */
+/** Register right behind the request-shape gate: its middleware times everything mounted after it. */
 export function perfProfilerPlugin(): Plugin {
   return {
     name: 'openchatcut-perf-profiler',

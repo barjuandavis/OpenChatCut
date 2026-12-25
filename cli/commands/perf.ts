@@ -83,10 +83,14 @@ async function summaryCommand(commandLine: CommandLine, json: boolean): Promise<
   else writeStdout(formatPerfSummaryMarkdown(summary));
 }
 
+/** The largest epoch ms a Date can hold. */
+const MAX_EPOCH_MS = 8.64e15;
+
 /** Epoch ms, or the ISO time the summary and window print. */
 function parseTime(input: string): number {
   const time = /^\d+$/.test(input) ? Number(input) : /^\d{4}-\d\d-\d\dT.*Z$/.test(input) ? Date.parse(input) : NaN;
-  if (Number.isNaN(time)) throw new UsageError(`--around expects epoch milliseconds or an ISO time ending in Z, got "${input}"`);
+  // Negated, so NaN is refused too.
+  if (!(Math.abs(time) <= MAX_EPOCH_MS)) throw new UsageError(`--around expects epoch milliseconds or an ISO time ending in Z, got "${input}"`);
   return time;
 }
 

@@ -100,9 +100,20 @@ async function flush(): Promise<void> {
 }
 
 function flushBeforeHide(): void {
+  let size = MAX_BATCH;
   while (queue.length) {
-    const batch = queue.slice(0, MAX_BATCH);
-    if (!navigator.sendBeacon(INGEST_URL, JSON.stringify({ events: batch }))) return;
+    const batch = queue.slice(0, size);
+    const body = JSON.stringify({ events: batch });
+    if (body.length > MAX_KEEPALIVE_CHARS && batch.length > 1) {
+      size = Math.ceil(batch.length / 2);
+      continue;
+    }
+    // Refused either way: what is left stays queued for the next flush.
+    try {
+      if (!navigator.sendBeacon(INGEST_URL, body)) return;
+    } catch {
+      return;
+    }
     queue.splice(0, batch.length);
   }
 }

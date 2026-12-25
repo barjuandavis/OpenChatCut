@@ -1,5 +1,5 @@
 // Pure formatting for the performance HUD and inspector.
-import type { PerfEvent, PerfLayer, PerfStallKind } from '../../shared/perf-profiler';
+import type { PerfEvent, PerfLayer, PerfSessionSummary, PerfStallKind } from '../../shared/perf-profiler';
 
 export const STALL_LABELS: Record<PerfStallKind, string> = {
   longtask: 'Long task',
@@ -41,10 +41,44 @@ export function formatPerfOffset(ms: number): string {
   return `${ms < 0 ? '−' : '+'}${seconds} s`;
 }
 
-/** Bookmarks are stamped by the server on arrival; the renderer sends when the user really pressed. */
-export function markMoment(mark: { t: number; meta?: Record<string, unknown> }): number {
-  const markedAt = mark.meta?.markedAt;
-  return typeof markedAt === 'number' ? markedAt : mark.t;
+export const formatPerfClock = (at: number): string => new Date(at).toLocaleTimeString();
+
+const SLOW_OPERATION_MS = 100;
+const LOW_FPS = 24;
+/** ponytail: fixed for every machine; compare with the session's totalMemMB if it misfires. */
+const HIGH_MEMORY_MB = 2048;
+
+/** What went wrong in a session, in the user's words. Empty when nothing did. */
+export function diagnosePerfSummary(
+  { hotspots, stalls, resources }: Pick<PerfSessionSummary, 'hotspots' | 'stalls' | 'resources'>,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string[] {
+  const lines: string[] = [];
+  const slow = hotspots.find((spot) => spot.maxMs >= SLOW_OPERATION_MS);
+  if (slow) {
+    const params = {
+      operation: `${slow.cat} ${slow.op}`, total: formatPerfMs(slow.totalMs), count: slow.count, max: formatPerfMs(slow.maxMs),
+    };
+    lines.push(slow.count === 1 ? t('Slowest operation: {operation} took {max}', params)
+      : t('Slowest operation: {operation} took {total} over {count} runs, {max} at worst', params));
+  }
+  const waits = (stalls.byKind.video_waiting ?? 0) + (stalls.byKind.video_stalled ?? 0);
+  const worst = stalls.worst[0];
+  // Playback waits have no duration and get their own line.
+  if (worst && (worst.durMs || !waits)) {
+    lines.push(t('Longest stall: {kind} for {time} at {clock}', {
+      kind: t(STALL_LABELS[worst.kind]), time: formatPerfMs(worst.durMs ?? 0), clock: formatPerfClock(worst.t),
+    }));
+  }
+  if (waits) lines.push(waits === 1 ? t('Playback paused once to wait for video') : t('Playback paused {n} times to wait for video', { n: waits }));
+  const failed = hotspots.reduce((sum, spot) => sum + spot.errorCount, 0);
+  if (failed) lines.push(failed === 1 ? t('1 operation failed or was cancelled') : t('{n} operations failed or were cancelled', { n: failed }));
+  if (resources.fps && resources.fps.min < LOW_FPS) {
+    lines.push(t('Frame rate dropped to {min} fps (average {avg})', { min: Math.round(resources.fps.min), avg: Math.round(resources.fps.avg) }));
+  }
+  const memoryMB = Math.max(resources.rssMB?.peak ?? 0, resources.jsHeapMB?.peak ?? 0);
+  if (memoryMB >= HIGH_MEMORY_MB) lines.push(t('High memory use: {size} GB at its peak', { size: (memoryMB / 1024).toFixed(1) }));
+  return lines;
 }
 
 /** An operation or stall that was in progress at some point of [from, to]. */

@@ -5,6 +5,7 @@ import { formatPerfMs, fpsHealth } from '../../perf/perfView';
 import { getLivePerfSnapshot, markRendererLag, subscribeLivePerfSnapshot } from '../../perf/renderer-profiler';
 import { useActionFeedback } from '../../perf/useActionFeedback';
 import { theme, themeAlpha } from '../../theme';
+import { showAppToast } from '../../ui/appToast';
 import { Icon } from '../icons';
 
 const HEALTH_COLOR = {
@@ -22,7 +23,12 @@ export function PerfHudPill({ onInspect }: { onInspect: () => void }) {
 function Pill({ onInspect }: { onInspect: () => void }) {
   const t = useT();
   const { fps, recentStalls, lastStallMs, jsHeapMB } = useSyncExternalStore(subscribeLivePerfSnapshot, getLivePerfSnapshot);
-  const [mark, markLag] = useActionFeedback(async () => (await markRendererLag('HUD lag mark')).ok);
+  const [mark, markLag] = useActionFeedback(async () => {
+    const { ok } = await markRendererLag('HUD lag mark');
+    // The button only has room for "Not saved", and its tooltip never reaches keyboard users.
+    if (!ok) showAppToast(t('Lag moment not saved: the performance profiler is off'), { error: true });
+    return ok;
+  });
   const health = fpsHealth(fps);
   const stalls = recentStalls === 1 ? t('1 stall') : t('{n} stalls', { n: recentStalls });
   return (
@@ -43,7 +49,8 @@ function Pill({ onInspect }: { onInspect: () => void }) {
           <Icon name={mark === 'done' ? 'check' : 'bookmark'} size={11} />
           <span aria-live="polite">{mark === 'done' ? t('Marked') : mark === 'failed' ? t('Not saved') : t('Mark lag')}</span>
         </button>
-        <button type="button" className="cc-perf-hud-btn" onClick={onInspect}>{t('Inspect')}</button>
+        <button type="button" className="cc-perf-hud-btn" onClick={onInspect}
+          title={t('Open performance inspector')}>{t('Inspect')}</button>
         <button type="button" className="cc-perf-hud-btn" onClick={togglePerfHud}
           title={t('Hide live performance')} aria-label={t('Hide live performance')}>
           <Icon name="x" size={12} />
@@ -56,6 +63,7 @@ function Pill({ onInspect }: { onInspect: () => void }) {
 const pill: CSSProperties = {
   // Under every dialog and its backdrop; those start at 60.
   position: 'fixed', right: 14, bottom: 14, zIndex: 50, pointerEvents: 'auto',
+  maxWidth: 'calc(100vw - 28px)', overflowX: 'auto',
   display: 'flex', alignItems: 'center', gap: 12, padding: '3px 4px 3px 11px', borderRadius: 999,
   background: theme.panelAlt, color: theme.text, border: `0.5px solid ${theme.borderLight}`,
   boxShadow: `0 4px 14px ${themeAlpha.shadow(0.3)}`,
