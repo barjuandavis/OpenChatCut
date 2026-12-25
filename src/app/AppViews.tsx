@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, startTransition, Suspense, useEffect, useState } from 'react';
 import { Dashboard } from '../components/Dashboard';
 import type { ProjectDoc } from '../editor/types';
 import { useT } from '../i18n/locale';
@@ -61,9 +61,12 @@ function EditorLoader({ meta, onHome, onRename }: EditorLoaderProps) {
       if (!alive) return;
       // "missing" opens a legitimately empty project; "unreadable" must block
       // the editor — opening it empty would let autosave overwrite real data.
-      if (result.status === 'ok') setLoad({ kind: 'ready', doc: result.doc, onReady: endSpan });
-      else if (result.status === 'missing') setLoad({ kind: 'ready', doc: emptyProjectDoc(), onReady: endSpan });
-      else {
+      if (result.status !== 'unreadable') {
+        const doc = result.status === 'ok' ? result.doc : emptyProjectDoc();
+        // A transition renders the editor tree in short slices; the splash stays up and
+        // responsive meanwhile instead of freezing for one long mount task.
+        startTransition(() => setLoad({ kind: 'ready', doc, onReady: endSpan }));
+      } else {
         endSpan(false);
         setLoad({ kind: 'unreadable' });
       }

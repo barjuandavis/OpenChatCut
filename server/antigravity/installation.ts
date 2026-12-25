@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve, sep } from 'node:path';
+import { cachedCliVersion } from '../provider-probe-cache.ts';
 
 const VERSION_TIMEOUT_MS = 10_000;
 const VERSION_OUTPUT_LIMIT = 16 * 1024;
@@ -176,6 +177,6 @@ async function readVersion(path: string): Promise<string | null> {
 export async function inspectAntigravityInstallation(): Promise<AntigravityInstallation> {
   const path = await resolveAntigravityCli();
   if (!path) return { installed: false, path: null, version: null };
-  const version = await readVersion(path);
+  const version = await cachedCliVersion(path, readVersion);
   return { installed: true, path, version };
 }

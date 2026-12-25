@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve, sep } from 'node:path';
+import { cachedCliVersion } from '../provider-probe-cache.ts';
 import { codexCommand } from './command.ts';
 
 const VERSION_TIMEOUT_MS = 10_000;
@@ -117,6 +118,6 @@ async function readVersion(path: string): Promise<string | null> {
 export async function inspectCodexInstallation(): Promise<CodexInstallation> {
   const path = await resolveCodexCli();
   if (!path) return { installed: false, supported: false, path: null, version: null };
-  const version = await readVersion(path);
+  const version = await cachedCliVersion(path, readVersion);
   return { installed: true, supported: isSupportedCodexVersion(version), path, version };
 }

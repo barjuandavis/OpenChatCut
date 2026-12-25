@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { theme } from '../../theme';
@@ -217,14 +217,19 @@ export function useTimelineController({
     const el = scrollRef.current;
     if (!el) return;
     let raf = 0;
+    let last = { scrollLeft: 0, clientWidth: 0 };
     const measure = () => {
       raf = 0;
       const next = { scrollLeft: el.scrollLeft, clientWidth: el.clientWidth };
-      setViewport((current) => current.scrollLeft === next.scrollLeft
-        && current.clientWidth === next.clientWidth ? current : next);
+      // Also keeps the observer's initial callback from turning the transition below urgent.
+      if (last.scrollLeft === next.scrollLeft && last.clientWidth === next.clientWidth) return;
+      last = next;
+      setViewport(next);
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(measure); };
-    measure();
+    // The first measure turns an empty window into every visible clip. As a plain layout-effect
+    // update React would mount them all in one blocking task; a transition mounts them in slices.
+    startTransition(measure);
     const ro = new ResizeObserver(schedule);
     ro.observe(el);
     el.addEventListener('scroll', schedule, { passive: true });

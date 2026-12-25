@@ -124,6 +124,34 @@ try {
   globalThis.fetch = originalFetch;
 }
 
+// Saved API models must not wait for the slow local probes (Codex CLI, ASR catalog).
+{
+  const slowProbe = Promise.withResolvers<Response>();
+  const fetchBeforeSlowProbe = globalThis.fetch;
+  try {
+    globalThis.fetch = async (input) => {
+      const path = String(input);
+      if (path === '/api/codex/status' || path === '/api/asr-models') return slowProbe.promise;
+      if (path === '/api/keys') {
+        return Response.json({
+          keys: { LLM_OPENAI_API_KEY: { configured: true } },
+          models: { LLM_PROVIDER: 'openai', LLM_OPENAI_MODEL: 'gpt-slow-probe' },
+        });
+      }
+      return Response.json({ installed: false, version: null, account: null });
+    };
+    const sync = syncAgentBackends(() => true);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(getActiveAgentModelChoice()?.model, 'gpt-slow-probe',
+      'saved API models apply while the Codex and ASR probes are still pending');
+    slowProbe.resolve(Response.json({ installed: false }));
+    await sync;
+  } finally {
+    slowProbe.resolve(Response.json({ installed: false }));
+    globalThis.fetch = fetchBeforeSlowProbe;
+  }
+}
+
 // Claude Code is discovered on app launch, not on the first Settings mount.
 // Regression guard: the Anthropic entries used to reach the model picker only
 // after the user opened Settings and re-detected the CLI by hand, because

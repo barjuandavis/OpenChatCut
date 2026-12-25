@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AbsoluteFill, Sequence, getRemotionEnvironment, useCurrentFrame } from 'remotion';
 import { CaptionsLayer } from '../captions/CaptionsLayer';
 import { GlTransition } from '../gl/GlTransition';
@@ -446,6 +446,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
 }
 
 export function TimelineComposition(props: TimelineCompositionProps) {
+  const openedRef = useRef(false);
   const stateTimelineId = 'id' in props.state && typeof props.state.id === 'string' ? props.state.id : undefined;
   const timelineId = props.timelineId ?? stateTimelineId ?? props.project?.activeTimelineId;
   if (props.state.items.some((item) => item.kind === 'sequence') && (!props.project || !timelineId)) {
@@ -469,7 +470,7 @@ export function TimelineComposition(props: TimelineCompositionProps) {
   const videoDecoder = isServerVideoDecoder(props.serverVideoDecoder) ? props.serverVideoDecoder : 'webcodecs';
   return (
     <ServerVideoDecoderContext.Provider value={videoDecoder}>
-      <TimelineReadinessGate key={timelineReadinessKey(props.state, dependencies)} state={props.state} dependencies={dependencies}>
+      <TimelineReadinessGate key={timelineReadinessKey(props.state, dependencies)} state={props.state} dependencies={dependencies} openedRef={openedRef}>
         {() => <TimelineContent {...props} timelineId={timelineId} />}
       </TimelineReadinessGate>
     </ServerVideoDecoderContext.Provider>

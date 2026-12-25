@@ -131,14 +131,20 @@ async function syncAntigravityBackend(
   }
 }
 
+/** First paint and project hydration go before the CLI probes, each of which starts a process. */
+function startupIdle(): Promise<void> {
+  if (typeof requestIdleCallback !== 'function') return Promise.resolve();
+  return new Promise((resolve) => { requestIdleCallback(() => resolve(), { timeout: 2_000 }); });
+}
+
 export async function syncAgentBackends(isActive: () => boolean): Promise<void> {
-  const [keyResult, codexResult, localAsrResult] = await Promise.allSettled([
+  // Detached: the ASR catalog can take many seconds, and saved models must not wait for it.
+  void probeLocalTranscription().then((ready) => { if (isActive()) applyLocalTranscriptionReady(ready); });
+  const [keyResult] = await Promise.allSettled([
     fetch('/api/keys').then(async (response): Promise<LiveAgentStatus> => {
       if (!response.ok) throw new Error('Agent key status is unavailable.');
       return response.json() as Promise<LiveAgentStatus>;
     }),
-    fetchCodexStatus(),
-    probeLocalTranscription(),
   ]);
   if (!isActive()) return;
   let savedCodexModel: string | undefined;
@@ -150,8 +156,6 @@ export async function syncAgentBackends(isActive: () => boolean): Promise<void> 
     const { caps, keys, models } = keyResult.value;
     if (caps) applyLiveCaps(caps);
     if (keys) applyLiveKeyStatus(keys);
-    // Set after applyLiveCaps so a startup snapshot cannot overwrite it.
-    applyLocalTranscriptionReady(localAsrResult.status === 'fulfilled' && localAsrResult.value === true);
     if (models) {
       applyLiveModels(models);
       applyAgentModelStatus(keys ?? {}, models);
@@ -166,19 +170,22 @@ export async function syncAgentBackends(isActive: () => boolean): Promise<void> 
     }
     startUiLocaleSync(models?.UI_LOCALE);
   }
+  await startupIdle();
+  if (!isActive()) return;
   // Detached like the Copilot probe: `claude --version` plus `claude auth
   // status` can take seconds, and configured API/Codex models must stay usable
   // while it runs. Unlike Copilot it is never gated on a saved model, because
   // an unconfigured install is exactly the case this has to surface.
   void syncClaudeCodeBackend(isActive, savedClaudeCodeModel);
   void syncAntigravityBackend(isActive, savedAntigravityModel, savedAntigravityReasoningEffort);
-  if (codexResult.status !== 'fulfilled') return;
-  const modelResult = codexResult.value.installed && codexResult.value.account?.type !== 'apiKey'
+  const codexStatus = await fetchCodexStatus().catch(() => null);
+  if (!codexStatus || !isActive()) return;
+  const modelResult = codexStatus.installed && codexStatus.account?.type !== 'apiKey'
     ? await fetchCodexModels().catch(() => null)
     : null;
   if (!isActive()) return;
   applyCodexAgentStatus(
-    codexResult.value,
+    codexStatus,
     savedCodexModel,
     savedCodexReasoningEffort,
     modelResult && !modelResult.error ? modelResult.models : [],

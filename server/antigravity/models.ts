@@ -5,6 +5,7 @@ import type {
   AntigravityAgentModelsResponse,
   AntigravityAgentStatus,
 } from '../../shared/antigravity-agent.ts';
+import { createProbeCache } from '../provider-probe-cache.ts';
 import {
   extractSessionModels,
   isAuthRequiredError,
@@ -14,6 +15,8 @@ import {
 const PROBE_TIMEOUT_MS = 15_000;
 const SUCCESS_TTL_MS = 10 * 60_000;
 const FAILURE_TTL_MS = 30_000;
+// Short, because a sign-out in a terminal is only noticed once it expires.
+const SIGNED_IN_TTL_MS = 30_000;
 
 export const ANTIGRAVITY_NOT_SIGNED_IN_ERROR =
   'Antigravity CLI is not signed in. Run `agy acp --login` to authenticate.';
@@ -25,6 +28,11 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<AntigravityAgentModelsResponse>>();
+
+const statuses = createProbeCache<AntigravityAgentStatus>(
+  SIGNED_IN_TTL_MS,
+  (status) => status.account?.loggedIn === true,
+);
 
 function cacheKey(agyPath: string, version: string | null): string {
   return `${agyPath}\n${version ?? ''}`;
@@ -45,12 +53,21 @@ function activeAccountEmail(accounts: readonly { active?: boolean | null; email?
 /**
  * Probes `agy acp --stdio --sandbox` via ACP `initialize` + `auth/status` or
  * `session/new` to determine version and sign-in state without touching or
- * reading any OAuth tokens or cookies.
+ * reading any OAuth tokens or cookies. A signed-in answer is reused briefly, and
+ * concurrent callers share one `agy` process.
  */
-export async function probeAntigravityStatus(
+export function probeAntigravityStatus(
   agyPath: string,
   cliVersion: string | null,
   timeoutMs = PROBE_TIMEOUT_MS,
+): Promise<AntigravityAgentStatus> {
+  return statuses.get(cacheKey(agyPath, cliVersion), () => requestAntigravityStatus(agyPath, cliVersion, timeoutMs));
+}
+
+async function requestAntigravityStatus(
+  agyPath: string,
+  cliVersion: string | null,
+  timeoutMs: number,
 ): Promise<AntigravityAgentStatus> {
   try {
     return await withAntigravityAcpSession(agyPath, { timeoutMs }, async ({ agent, initializeResponse, cwd }) => {
@@ -177,6 +194,7 @@ export async function listAntigravityModels(
 
 export function clearAntigravityModelCache(): void {
   cache.clear();
+  statuses.clear();
 }
 
 export type { AntigravityAgentModel };

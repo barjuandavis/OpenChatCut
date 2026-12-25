@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { unpackedPath } from '../media-binaries.ts';
+import { cachedCliVersion } from '../provider-probe-cache.ts';
 import { claudeCodeCommand } from './command.ts';
 
 const VERSION_TIMEOUT_MS = 10_000;
@@ -161,6 +162,6 @@ export async function inspectClaudeCodeInstallation(): Promise<ClaudeCodeInstall
   const path = await resolveClaudeCodeCli();
   if (!path) return { installed: false, supported: false, path: null, version: null };
   const isBundled = bundledCandidates().includes(path);
-  const version = (isBundled ? await readBundledSdkVersion() : null) ?? await readVersion(path);
+  const version = (isBundled ? await readBundledSdkVersion() : null) ?? await cachedCliVersion(path, readVersion);
   return { installed: true, supported: isSupportedClaudeCodeVersion(version), path, version };
 }
