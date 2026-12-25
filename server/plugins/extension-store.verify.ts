@@ -1,9 +1,11 @@
 // Shared extended storage API: installation, version isolation, start, stop, and uninstall. npx tsx server/plugins/extension-store.verify.ts
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import fsPromises, { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mock } from 'node:test';
 import { extensionStorePlugin } from './extension-store';
 
 type Middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => void;
@@ -67,17 +69,37 @@ try {
   assert.equal(body.packs[0]?.id, pack.id);
   assert.equal(body.packs[0]?.enabled, true);
 
+  // The listing is cached until this process writes or ?refresh=1 asks for a new scan.
+  const listedIds = async (query = ''): Promise<string[]> =>
+    ((await (await fetch(`${harness.base}${query}`)).json()) as typeof body).packs.map((item) => item.id);
+  const indexPath = join(rootDir, 'index.json');
+  const index = await readFile(indexPath, 'utf8');
+  await listedIds('?refresh=1');
+  await writeFile(indexPath, '[]');
+  assert.deepEqual(await listedIds(), [pack.id], 'a repeated listing is served from the cache');
+  assert.deepEqual(await listedIds('?refresh=1'), [], '?refresh=1 scans the disk again');
+  await writeFile(indexPath, index);
+  await listedIds('?refresh=1');
+
   response = await fetch(`${harness.base}/${pack.id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ enabled: false }),
   });
   assert.equal(response.status, 200);
-  body = await (await fetch(harness.base)).json() as typeof body;
-  assert.equal(body.packs[0]?.enabled, false);
+  const reads = mock.method(fsPromises, 'readFile');
+  syncBuiltinESMExports();
+  const bodies = await Promise.all(Array.from({ length: 5 }, async () =>
+    await (await fetch(harness.base)).json() as typeof body));
+  const scans = reads.mock.calls.filter((call) => call.arguments[0] === indexPath).length;
+  reads.mock.restore();
+  syncBuiltinESMExports();
+  assert.deepEqual(bodies.map((item) => item.packs[0]?.enabled), Array(5).fill(false));
+  assert.equal(scans, 1, 'concurrent listings share one scan');
 
   response = await fetch(`${harness.base}/${pack.id}`, { method: 'DELETE' });
   assert.equal(response.status, 200);
+  assert.deepEqual(await listedIds(), [], 'an uninstall is visible in the next listing');
   assert.equal(await exists(join(rootDir, pack.id)), false);
   assert.deepEqual(JSON.parse(await readFile(join(rootDir, 'index.json'), 'utf8')), []);
   console.log('extension-store: 安装/版本隔离/启停/卸载 OK');

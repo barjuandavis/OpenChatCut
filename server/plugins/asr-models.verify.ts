@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { mock } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { ASR_MODELS, asrModelEntry, asrModelFile, type AsrModelEntry } from '../../shared/asr-models';
 import { ggmlCachePath, legacyGgmlCachePath, resolveGgmlPath } from '../../shared/asr-ggml-cache';
 import {
   __asrCatalogForVerify, __resetAsrTasks, handleAsrModelsRequest, inspectAsrModel,
 } from './asr-models';
+import { modelCacheDir } from './hf-proxy';
 
 const server = createServer((req, res) => {
   const pathname = (req.url ?? '').split('?')[0] ?? '';
@@ -51,6 +55,39 @@ try {
       Origin: origin,
       'Content-Type': 'application/json',
     })).status, 400, `${path} must pass authorization and reject IDs outside the fixed catalog`);
+  }
+
+  // Stored verdicts live until ?refresh=1 or a delete. Runs in a temporary home:
+  // the delete below must never reach the real model cache.
+  const { HOME, USERPROFILE } = process.env;
+  const home = await mkdtemp(join(tmpdir(), 'openchatcut-asr-home-'));
+  try {
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    const cacheDir = modelCacheDir();
+    assert.ok(cacheDir.startsWith(home), 'the model cache must resolve inside the temporary home');
+    const marker = join(cacheDir, '.verified', 'onnx', 'Xenova', 'whisper-tiny');
+    const store = async (): Promise<void> => {
+      await mkdir(dirname(marker), { recursive: true });
+      await writeFile(marker, 'verdict');
+    };
+    await store();
+    assert.equal((await fetch(`${origin}/api/asr-models`)).status, 200);
+    assert.equal(existsSync(marker), true, 'a plain listing keeps stored verdicts');
+    const refreshed = await (await fetch(`${origin}/api/asr-models?refresh=1`)).json() as { models: unknown[] };
+    assert.equal(refreshed.models.length, ASR_MODELS.length);
+    assert.equal(existsSync(marker), false, '?refresh=1 drops stored verdicts');
+    await store();
+    assert.equal((await post('/api/asr-models/delete', {
+      Origin: origin, 'Content-Type': 'application/json',
+    }, 'tiny')).status, 200);
+    assert.equal(existsSync(marker), false, 'deleting a model drops its stored verdict');
+  } finally {
+    for (const [key, value] of Object.entries({ HOME, USERPROFILE })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(home, { recursive: true, force: true });
   }
 } finally {
   server.close();
@@ -160,6 +197,8 @@ try {
     }, 'onnx + ggml is the complete pack');
 
     await writeFile(ggmlPath, 'gg!l');
+    // Two writes inside one clock tick would share a stat fingerprint.
+    await utimes(ggmlPath, 1, 1);
     __resetAsrTasks();
     assert.deepEqual(await inspectAsrModel(ggmlEntry, cacheDir), onnxOnly,
       'a same-size corrupted companion is not ready and does not affect the browser engine');
@@ -167,6 +206,66 @@ try {
     assert.deepEqual(await inspectAsrModel(ggmlEntry, cacheDir), onnxOnly,
       'a missing companion leaves the browser engine ready');
   } finally {
+    await rm(cacheDir, { recursive: true, force: true });
+  }
+}
+
+// Hashing reads every model byte, so concurrent callers share one pass and the
+// passing verdict outlives the process. `createReadStream` calls count the passes.
+{
+  const cacheDir = await mkdtemp(join(tmpdir(), 'openchatcut-asr-verdict-'));
+  const content = Buffer.alloc(32 * 1024 * 1024, 7);
+  const large: AsrModelEntry = {
+    ...entry,
+    files: [{
+      path: 'model.onnx',
+      sizeBytes: content.length,
+      sha256: createHash('sha256').update(content).digest('hex'),
+    }],
+  };
+  const path = join(cacheDir, large.modelId, 'model.onnx');
+  const reads = mock.method(fs, 'createReadStream');
+  syncBuiltinESMExports();
+  const passes = (): number => reads.mock.calls.filter((call) => call.arguments[0] === path).length;
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, content);
+
+    const giveUp = new AbortController();
+    const canceled = assert.rejects(inspectAsrModel(large, cacheDir, giveUp.signal), { name: 'AbortError' });
+    const others = [inspectAsrModel(large, cacheDir), inspectAsrModel(large, cacheDir)];
+    let settled = false;
+    let turns = 0;
+    const all = Promise.all(others).finally(() => { settled = true; });
+    while (!settled) {
+      await setImmediate();
+      turns += 1;
+      if (passes() > 0) giveUp.abort();
+    }
+    await canceled;
+    assert.deepEqual((await all).map((state) => state.downloaded), [true, true],
+      'one caller giving up must not fail the others');
+    assert.equal(passes(), 1, 'concurrent inspections share one hash pass');
+    assert.ok(turns > 10, `the event loop must keep turning while hashing (${turns} turns)`);
+
+    __resetAsrTasks();
+    assert.equal((await inspectAsrModel(large, cacheDir)).downloaded, true);
+    assert.equal(passes(), 1, 'a new launch trusts the stored verdict for unchanged files');
+
+    const updated = { ...large, files: [{ ...large.files[0]!, sha256: '0'.repeat(64) }] };
+    assert.equal((await inspectAsrModel(updated, cacheDir)).downloaded, false,
+      'a verdict must not survive a catalog digest change');
+    assert.equal(passes(), 2);
+
+    __resetAsrTasks();
+    await writeFile(path, Buffer.alloc(content.length, 8));
+    await utimes(path, 1, 1);
+    assert.equal((await inspectAsrModel(large, cacheDir)).downloaded, false,
+      'a stored verdict must not cover changed files');
+    assert.equal(passes(), 3);
+  } finally {
+    reads.mock.restore();
+    syncBuiltinESMExports();
     await rm(cacheDir, { recursive: true, force: true });
   }
 }

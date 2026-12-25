@@ -4,6 +4,7 @@
 // granularity (bytes of completed files / total bytes).
 //
 //   GET  /api/asr-models              → catalog + per-model, per-engine downloaded state
+//                                       (?refresh=1 hashes every file again)
 //   POST /api/asr-models/download     → { id } start background download
 //   GET  /api/asr-models/download/:id → task status { status, progress, … }
 //   POST /api/asr-models/delete       → { id } remove cached files
@@ -11,8 +12,8 @@ import type { Plugin } from 'vite';
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import {
   ASR_MODELS,
   asrModelEntry,
@@ -31,6 +32,8 @@ const MAX_JSON = 8 * 1024;
 const tasks = new Map<string, AsrDownloadTask>();
 /** Last sha256 verdict per file group, reused while the files' stat fingerprint holds. */
 const inspections = new Map<string, { fingerprint: string; verified: boolean }>();
+/** Hashing in progress per `marker\0fingerprint`, shared by every concurrent caller. */
+const hashing = new Map<string, Promise<boolean>>();
 
 /**
  * Per-engine readiness of one tier. Each flag means every file of that group is
@@ -47,13 +50,21 @@ export interface AsrModelInspection {
   readonly bytes: number;
 }
 
-function inspectionKey(cacheDir: string, entry: AsrModelEntry, group: 'onnx' | 'ggml'): string {
-  return `${cacheDir}\0${entry.modelId}\0${group}`;
+/**
+ * Where a file group's passing verdict is kept between launches: hashing reads
+ * every byte, which took 31 s of cold disk reads per launch for one large tier.
+ * Also the group's in-memory key.
+ */
+function verdictPath(cacheDir: string, entry: AsrModelEntry, group: 'onnx' | 'ggml'): string {
+  return join(cacheDir, '.verified', group, ...entry.modelId.split('/'));
 }
 
-function forgetInspections(cacheDir: string, entry: AsrModelEntry): void {
-  inspections.delete(inspectionKey(cacheDir, entry, 'onnx'));
-  inspections.delete(inspectionKey(cacheDir, entry, 'ggml'));
+async function forgetInspections(cacheDir: string, entry: AsrModelEntry): Promise<void> {
+  for (const group of ['onnx', 'ggml'] as const) {
+    const marker = verdictPath(cacheDir, entry, group);
+    inspections.delete(marker);
+    await rm(marker, { force: true });
+  }
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -114,41 +125,55 @@ function throwIfAborted(signal?: AbortSignal): void {
 async function modelFileVerified(
   path: string,
   file: Pick<AsrModelFile, 'sizeBytes' | 'sha256'>,
-  signal?: AbortSignal,
 ): Promise<boolean> {
-  throwIfAborted(signal);
   try {
     if ((await stat(path)).size !== file.sizeBytes) return false;
-    throwIfAborted(signal);
     const hash = createHash('sha256');
-    const stream = createReadStream(path);
-    const onAbort = (): void => {
-      if (signal) stream.destroy(abortError(signal));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    if (signal?.aborted) onAbort();
-    try {
-      for await (const chunk of stream) {
-        throwIfAborted(signal);
-        hash.update(chunk);
-      }
-    } finally {
-      signal?.removeEventListener('abort', onAbort);
-    }
-    throwIfAborted(signal);
+    for await (const chunk of createReadStream(path)) hash.update(chunk);
     return hash.digest('hex') === file.sha256;
   } catch {
-    throwIfAborted(signal);
     return false;
   }
 }
 
+/** Settle with `work`, or reject as soon as `signal` aborts; `work` itself keeps running. */
+async function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  throwIfAborted(signal);
+  const aborted = Promise.withResolvers<never>();
+  const onAbort = (): void => aborted.reject(abortError(signal));
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await Promise.race([work, aborted.promise]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/** Hash the group, unless an earlier launch already passed these exact files. */
+async function hashFiles(
+  marker: string,
+  fingerprint: string,
+  files: readonly AsrModelDownload[],
+): Promise<boolean> {
+  const passed = await readFile(marker, 'utf8').catch(() => '') === fingerprint;
+  const verified = passed || (await Promise.all(files.map((file) =>
+    modelFileVerified(file.destination, file)))).every(Boolean);
+  inspections.set(marker, { fingerprint, verified });
+  if (verified && !passed) {
+    // Best-effort: without the marker the next launch only hashes again.
+    await mkdir(dirname(marker), { recursive: true })
+      .then(() => writeFile(marker, fingerprint)).catch(() => undefined);
+  }
+  return verified;
+}
+
 /**
  * Whether every file is present with its catalog size and sha256. Hashing is
- * skipped while the files' stat fingerprint matches the last verdict for `key`.
+ * skipped while the files' stat fingerprint matches the last verdict in `marker`.
  */
 async function filesVerified(
-  key: string,
+  marker: string,
   files: readonly AsrModelDownload[],
   signal?: AbortSignal,
 ): Promise<boolean> {
@@ -159,7 +184,8 @@ async function filesVerified(
       const info = await stat(file.destination);
       throwIfAborted(signal);
       if (!info.isFile() || info.size !== file.sizeBytes) return false;
-      stats.push(`${file.destination}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`);
+      // The digest is part of the fingerprint: a catalog update must hash again.
+      stats.push(`${file.destination}:${info.size}:${info.mtimeMs}:${info.ctimeMs}:${file.sha256}`);
     } catch {
       throwIfAborted(signal);
       return false;
@@ -167,12 +193,16 @@ async function filesVerified(
   }
   throwIfAborted(signal);
   const fingerprint = stats.join('|');
-  const cached = inspections.get(key);
+  const cached = inspections.get(marker);
   if (cached?.fingerprint === fingerprint) return cached.verified;
-  const verified = (await Promise.all(files.map((file) =>
-    modelFileVerified(file.destination, file, signal)))).every(Boolean);
-  inspections.set(key, { fingerprint, verified });
-  return verified;
+  const flightKey = `${marker}\0${fingerprint}`;
+  let flight = hashing.get(flightKey);
+  if (!flight) {
+    flight = hashFiles(marker, fingerprint, files).finally(() => hashing.delete(flightKey));
+    hashing.set(flightKey, flight);
+  }
+  // One caller giving up must not cancel the hash the others are waiting for.
+  return untilAborted(flight, signal);
 }
 
 function totalBytes(files: readonly AsrModelDownload[]): number {
@@ -193,8 +223,8 @@ export async function inspectAsrModel(
   // Each engine is judged on its own files only: a missing companion must not
   // hide a complete ONNX export from the browser engine, nor the reverse (#168).
   const [onnxDownloaded, ggmlDownloaded] = await Promise.all([
-    filesVerified(inspectionKey(cacheDir, entry, 'onnx'), onnx, signal),
-    ggml.length > 0 ? filesVerified(inspectionKey(cacheDir, entry, 'ggml'), ggml, signal) : false,
+    filesVerified(verdictPath(cacheDir, entry, 'onnx'), onnx, signal),
+    ggml.length > 0 ? filesVerified(verdictPath(cacheDir, entry, 'ggml'), ggml, signal) : false,
   ]);
   return {
     onnxDownloaded,
@@ -298,9 +328,9 @@ async function startDownload(id: string): Promise<AsrDownloadTask> {
   const existing = tasks.get(id);
   if (existing && existing.status === 'downloading') return existing;
   const task = newDownloadTask(entry);
-  forgetInspections(modelCacheDir(), entry);
   tasks.set(id, task);
-  void downloadAsrModel(entry, task, modelCacheDir(), downloadModelFile).then(() => {
+  void forgetInspections(modelCacheDir(), entry).then(() =>
+    downloadAsrModel(entry, task, modelCacheDir(), downloadModelFile)).then(() => {
     task.status = 'done';
   }, (error: unknown) => {
     task.status = 'error';
@@ -320,7 +350,7 @@ async function deleteModel(id: string): Promise<boolean> {
     await rm(legacyGgmlCachePath(modelCacheDir(), entry.ggmlFile.fileName), { force: true });
   }
   tasks.delete(id);
-  forgetInspections(modelCacheDir(), entry);
+  await forgetInspections(modelCacheDir(), entry);
   return true;
 }
 
@@ -330,6 +360,9 @@ export async function handleAsrModelsRequest(
   pathname: string,
 ): Promise<void> {
   if (pathname === '/api/asr-models' && req.method === 'GET') {
+    if (new URL(req.url ?? '/', 'http://localhost').searchParams.get('refresh') === '1') {
+      await Promise.all(ASR_MODELS.map((entry) => forgetInspections(modelCacheDir(), entry)));
+    }
     sendJson(res, 200, { models: await catalogState() });
     return;
   }

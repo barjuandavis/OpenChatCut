@@ -9,6 +9,8 @@ const DEFAULT_ROOT_DIR = join(homedir(), '.openchatcut', 'plugins');
 const FORMAT = 'openchatcut-plugin@1';
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
+/** Short, because a second app process can write the same directory. */
+const LIST_TTL_MS = 2_000;
 
 interface IndexEntry {
   id: string;
@@ -100,6 +102,17 @@ async function listPacks(rootDir: string): Promise<StoredPack[]> {
   return packs.filter((pack): pack is StoredPack => pack !== null);
 }
 
+const listings = new Map<string, { packs: Promise<StoredPack[]>; expiresAt: number }>();
+
+/** `listPacks` for the HTTP route: concurrent and closely repeated requests share one scan. */
+function cachedPacks(rootDir: string): Promise<StoredPack[]> {
+  const cached = listings.get(rootDir);
+  if (cached && Date.now() < cached.expiresAt) return cached.packs;
+  const packs = listPacks(rootDir);
+  listings.set(rootDir, { packs, expiresAt: Date.now() + LIST_TTL_MS });
+  return packs;
+}
+
 /**
  * Installed packs as they sit on disk, for hosts that need the same catalog the
  * renderer hydrates (headless editor sessions). The envelope is validated here;
@@ -160,8 +173,10 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 }
 
 let writes = Promise.resolve();
-function serializeWrite<T>(task: () => Promise<T>): Promise<T> {
-  const next = writes.then(task, task);
+function serializeWrite<T>(rootDir: string, task: () => Promise<T>): Promise<T> {
+  // Cleared after the write, so a scan that overlapped it is never served later.
+  const run = () => task().finally(() => listings.delete(rootDir));
+  const next = writes.then(run, run);
   writes = next.then(() => undefined, () => undefined);
   return next;
 }
@@ -173,13 +188,14 @@ async function handleRequest(rootDir: string, req: IncomingMessage, res: ServerR
   if (id && !ID_RE.test(id)) { sendJson(res, 400, { error: 'invalid extension id' }); return; }
 
   if (req.method === 'GET' && !id) {
-    sendJson(res, 200, { packs: await listPacks(rootDir) });
+    if (url.searchParams.get('refresh') === '1') listings.delete(rootDir);
+    sendJson(res, 200, { packs: await cachedPacks(rootDir) });
     return;
   }
   if (req.method === 'PUT' && id) {
     const pack = validPack(await readBody(req));
     if (!pack || pack.id !== id) { sendJson(res, 400, { error: 'invalid extension pack' }); return; }
-    await serializeWrite(() => savePack(rootDir, pack));
+    await serializeWrite(rootDir, () => savePack(rootDir, pack));
     sendJson(res, 200, { ok: true });
     return;
   }
@@ -189,12 +205,12 @@ async function handleRequest(rootDir: string, req: IncomingMessage, res: ServerR
       sendJson(res, 400, { error: 'enabled must be boolean' });
       return;
     }
-    const found = await serializeWrite(() => setEnabled(rootDir, id, body.enabled as boolean));
+    const found = await serializeWrite(rootDir, () => setEnabled(rootDir, id, body.enabled as boolean));
     sendJson(res, found ? 200 : 404, found ? { ok: true } : { error: 'extension not found' });
     return;
   }
   if (req.method === 'DELETE' && id) {
-    const found = await serializeWrite(() => removePack(rootDir, id));
+    const found = await serializeWrite(rootDir, () => removePack(rootDir, id));
     sendJson(res, found ? 200 : 404, found ? { ok: true } : { error: 'extension not found' });
     return;
   }
