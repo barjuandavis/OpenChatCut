@@ -10,6 +10,7 @@ import { createGoogle } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
 import { createOpenAI } from '@ai-sdk/openai';
 
+import { asrConfidence } from '../../shared/asr-confidence.ts';
 import { extractAsrAudio, splitAsrAudio } from './extract-audio.ts';
 import { versionedApiBaseUrl } from './media-provider-config.ts';
 import { probeMediaDurationSeconds } from './sonilo-media.ts';
@@ -287,8 +288,11 @@ function normalizedRawWords(provider: CloudTranscriptionProvider, raw: unknown):
     const end = milliseconds(item.end);
     if (typeof textValue !== 'string' || !textValue.trim() || start == null || end == null) continue;
     const speakerValue = item.speaker_id ?? item.speaker;
+    // Deepgram sends a probability, ElevenLabs a natural-log probability.
+    const confidence = typeof item.logprob === 'number' ? Math.exp(item.logprob) : item.confidence;
     words.push({ text: textValue.trim(), start, end: Math.max(start, end),
-      speaker: typeof speakerValue === 'string' || typeof speakerValue === 'number' ? String(speakerValue) : null });
+      speaker: typeof speakerValue === 'string' || typeof speakerValue === 'number' ? String(speakerValue) : null,
+      ...asrConfidence(confidence) });
   }
   return words;
 }

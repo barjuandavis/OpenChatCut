@@ -71,6 +71,29 @@ try {
   ]);
   assert.deepEqual(result.utterances, []);
 
+  // Deepgram probabilities and ElevenLabs log probabilities both land as 0..1 confidence.
+  const confidenceOf = async (provider: 'deepgram' | 'elevenlabs', body: unknown) => {
+    globalThis.fetch = async () => Response.json(body);
+    const { words, utterances } = await transcribeCloudAudio(options, {
+      provider, audio: new TextEncoder().encode('audio-bytes'), language: 'en', diarize: true,
+    });
+    assert.deepEqual(utterances.flatMap((item) => item.words), words, 'utterance words keep confidence too');
+    return words.map((item) => item.confidence);
+  };
+  assert.deepEqual(await confidenceOf('deepgram', {
+    metadata: { duration: 1 },
+    results: { channels: [{ alternatives: [{ transcript: 'hello world', words: [
+      { word: 'hello', start: 0, end: 0.4, confidence: 0.98765, speaker: 0 },
+      { word: 'world', start: 0.5, end: 1, confidence: 7, speaker: 0 },
+    ] }] }] },
+  }), [0.988, undefined], 'out-of-range confidence is dropped');
+  assert.deepEqual(await confidenceOf('elevenlabs', {
+    language_code: 'en', language_probability: 1, text: 'hello world', words: [
+      { type: 'word', text: 'hello', start: 0, end: 0.4, logprob: 0, speaker_id: 'a' },
+      { type: 'word', text: 'world', start: 0.5, end: 1, logprob: Math.log(0.5), speaker_id: 'a' },
+    ],
+  }), [1, 0.5]);
+
   // Real WAV bytes, so the duration is probed the way it is in production.
   const silentWav = (seconds: number): Uint8Array => {
     const rate = 1000;

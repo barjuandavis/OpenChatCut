@@ -5,7 +5,7 @@ import { historyReduce, type AtomicAction, type History } from '../../editor/red
 import type { EditorCommands } from '../../editor/store.ts';
 import { activeEditorState, activeTimeline, type ProjectDoc } from '../../editor/types.ts';
 import { buildSilenceGapCaps, parseCleanOnly, parseSilenceRule } from '../../transcript/clean.ts';
-import { execTranscriptTool, TRANSCRIPT_TOOL_SCHEMAS } from './transcript-tools.ts';
+import { execTranscriptTool, execTranscriptToolWithDeps, TRANSCRIPT_TOOL_SCHEMAS } from './transcript-tools.ts';
 
 const words = [
   { text: 'um', start: 0, end: 100 },
@@ -86,5 +86,31 @@ const legacy = await execTranscriptTool('clean_script', { track: 'A1' }, ctx) as
 assert.equal(legacy.ok, true);
 assert.deepEqual(activeTimeline(history.present).items[0]?.deletedWordIdx, [0], 'legacy default still removes fillers');
 assert.equal(activeTimeline(history.present).items[0]?.silenceFrames, undefined, 'legacy default still leaves pauses uncapped');
+
+// refineBoundaries is opt-in: "hello" is really spoken 450..750 ms, outside its ASR 500..700 ms.
+history = { past: [], present: structuredClone(initial), future: [] };
+let loads = 0;
+const loadWaveform = async () => {
+  loads += 1;
+  const peaks = Array.from({ length: 300 }, (_, bin) => (bin < 10 || (bin >= 45 && bin < 75) || (bin >= 200 && bin < 220) ? 0.7 : 0));
+  return { peaks, peaksPerSecond: 100, durationMs: 3000 };
+};
+await execTranscriptToolWithDeps('clean_script', { itemId: 'clip_one', only: 'fillers' }, ctx, { loadWaveform });
+assert.equal(loads, 0, 'the waveform is not read unless asked for');
+assert.deepEqual(activeTimeline(history.present).items[0]?.transcript, words);
+await execTranscriptToolWithDeps('clean_script', {
+  itemId: 'clip_one', only: 'silence', silence: 'compress:400', refineBoundaries: true,
+}, ctx, { loadWaveform });
+const refinedClip = activeTimeline(history.present).items[0]!;
+assert.deepEqual(refinedClip.transcript![1], { text: 'hello', start: 450, end: 750 });
+assert.deepEqual(refinedClip.deletedWordIdx, [0], 'earlier word cuts survive refinement');
+assert.deepEqual(refinedClip.gapCapsMs, { '2': 400 });
+assert.equal(refinedClip.durationInFrames, 27, '300 ms word + 400 ms capped pause + 200 ms word');
+history = historyReduce(history, { type: 'undo' });
+assert.deepEqual(activeTimeline(history.present).items[0]?.transcript, words, 'undo restores the ASR times');
+const failed = await execTranscriptToolWithDeps('clean_script', { itemId: 'clip_one', refineBoundaries: true }, ctx, {
+  loadWaveform: async () => { throw new Error('no audio'); },
+}) as { error?: string };
+assert.match(failed.error ?? '', /no audio/);
 
 console.log('clean-script rule checks passed');

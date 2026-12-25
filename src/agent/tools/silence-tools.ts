@@ -28,7 +28,7 @@ function targetItems(ctx: AgentContext, itemId: unknown): SilenceTargetItem[] | 
   return match ? [match] : { error: `no audio/video clip ${q}` };
 }
 
-async function browserFetchWaveform(src: string): Promise<WaveformPayload> {
+export async function browserFetchWaveform(src: string): Promise<WaveformPayload> {
   const res = await fetch(`/api/waveform?src=${encodeURIComponent(src)}&waveform=2`);
   if (!res.ok) {
     const body = await res.json().catch(() => null) as { error?: string } | null;

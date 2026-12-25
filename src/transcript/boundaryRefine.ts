@@ -67,7 +67,8 @@ export function refineWordBoundariesWithWaveform(
       if ((peaks[b0] ?? 0) >= threshold) {
         let b = b0;
         while (b > bMin && (peaks[b - 1] ?? 0) >= threshold) b--;
-        start = Math.max(startMin, binToMs(b));
+        // No quiet edge in reach (continuous speech, music bed): keep the ASR time.
+        if ((peaks[b - 1] ?? 0) < threshold) start = Math.max(startMin, binToMs(b));
       } else {
         let b = b0;
         while (b < bMax && (peaks[b] ?? 0) < threshold) b++;
@@ -85,7 +86,7 @@ export function refineWordBoundariesWithWaveform(
       if ((peaks[b0] ?? 0) >= threshold) {
         let b = b0;
         while (b < bMax && (peaks[b + 1] ?? 0) >= threshold) b++;
-        end = Math.min(endMax, binToMs(Math.min(bMax, b + 1)));
+        if ((peaks[b + 1] ?? 0) < threshold) end = Math.min(endMax, binToMs(Math.min(bMax, b + 1)));
       } else {
         let b = b0;
         while (b > bMin && (peaks[b] ?? 0) < threshold) b--;

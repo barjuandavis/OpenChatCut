@@ -17,7 +17,7 @@ function withEditedDuration(
   s: TimelineState,
   id: string,
   deleted: Set<number>,
-  patch: { deletedWordIdx?: number[]; silenceFrames?: number; gapCapsMs?: Record<string, number>; cutPadFrames?: number; transcriptPlayOrder?: number[] } = {},
+  patch: { deletedWordIdx?: number[]; silenceFrames?: number; gapCapsMs?: Record<string, number>; cutPadFrames?: number; transcriptPlayOrder?: number[]; transcript?: TimelineItem['transcript'] } = {},
 ): TimelineState {
   const target = s.items.find((it) => it.id === id);
   if (!target) return s;
@@ -88,6 +88,7 @@ export function applyTranscriptAction(s: TimelineState, a: Action): TimelineStat
       const del = new Set(it.deletedWordIdx ?? []);
       if (a.removeFillers) for (const idx of fillerIndices(it.transcript!)) del.add(idx);
       return withEditedDuration(s, a.id, del, {
+        ...(a.refinedWords?.length === it.transcript.length ? { transcript: a.refinedWords } : {}),
         deletedWordIdx: [...del],
         silenceFrames: a.replaceGapCaps ? undefined : a.silenceFrames,
         gapCapsMs: a.replaceGapCaps ? a.gapCapsMs : it.gapCapsMs,

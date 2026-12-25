@@ -526,7 +526,7 @@
     },
     {
       "name": "find_transcript",
-      "description": "Find WHEN a phrase is spoken — a time-coordinate lookup, not a transcript reader or editing tool. Returns matches with their timeline frame range (fromFrame/toFrame) so you can anchor B-roll, motion graphics, markers, or overlays at that moment (or locate a spot before delete_text). Default: contiguous case/punctuation/whitespace-insensitive match over every transcribed clip on the timeline; edits are respected (deleted words won't match). asset = search ONE asset's raw transcript regardless of timeline use (library lookup, ignores edits). track = restrict to that track. fuzzy = token-order match with window tolerance (use when ASR may have fillers like \"uh,\" between query tokens). includeWordTimestamps = add a Words block under each match with each word's start → end time — use when syncing animation beats to which word is being said; skip for plain phrase anchoring (extra output). limit = max results (default 10).",
+      "description": "Find WHEN a phrase is spoken — a time-coordinate lookup, not a transcript reader or editing tool. Returns matches with their timeline frame range (fromFrame/toFrame) so you can anchor B-roll, motion graphics, markers, or overlays at that moment (or locate a spot before delete_text). Default: contiguous case/punctuation/whitespace-insensitive match over every transcribed clip on the timeline; edits are respected (deleted words won't match). asset = search ONE asset's raw transcript regardless of timeline use (library lookup, ignores edits). track = restrict to that track. fuzzy = token-order match with window tolerance (use when ASR may have fillers like \"uh,\" between query tokens). includeWordTimestamps = add a Words block under each match with each word's start → end time and its ASR confidence (0..1) when the provider supplied one — use when syncing animation beats to which word is being said; skip for plain phrase anchoring (extra output). limit = max results (default 10).",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -599,6 +599,10 @@
             "minimum": 0,
             "maximum": 500,
             "description": "Breathing room kept around each word cut, split between the two sides (e.g. 150). Borrowed from silence already in the recording, so it never bleeds into a neighbouring word. 0 or omitted cuts exactly on the word boundary."
+          },
+          "refineBoundaries": {
+            "type": "boolean",
+            "description": "Before cleaning, snap each word start/end (up to 80 ms) to the nearest quiet edge in the audio waveform, so cuts do not clip speech. Default false."
           }
         }
       }
@@ -6022,7 +6026,7 @@
     },
     {
       "name": "find_transcript",
-      "description": "Find WHEN a phrase is spoken — a time-coordinate lookup, not a transcript reader or editing tool. Returns matches with their timeline frame range (fromFrame/toFrame) so you can anchor B-roll, motion graphics, markers, or overlays at that moment (or locate a spot before delete_text). Default: contiguous case/punctuation/whitespace-insensitive match over every transcribed clip on the timeline; edits are respected (deleted words won't match). asset = search ONE asset's raw transcript regardless of timeline use (library lookup, ignores edits). track = restrict to that track. fuzzy = token-order match with window tolerance (use when ASR may have fillers like \"uh,\" between query tokens). includeWordTimestamps = add a Words block under each match with each word's start → end time — use when syncing animation beats to which word is being said; skip for plain phrase anchoring (extra output). limit = max results (default 10).",
+      "description": "Find WHEN a phrase is spoken — a time-coordinate lookup, not a transcript reader or editing tool. Returns matches with their timeline frame range (fromFrame/toFrame) so you can anchor B-roll, motion graphics, markers, or overlays at that moment (or locate a spot before delete_text). Default: contiguous case/punctuation/whitespace-insensitive match over every transcribed clip on the timeline; edits are respected (deleted words won't match). asset = search ONE asset's raw transcript regardless of timeline use (library lookup, ignores edits). track = restrict to that track. fuzzy = token-order match with window tolerance (use when ASR may have fillers like \"uh,\" between query tokens). includeWordTimestamps = add a Words block under each match with each word's start → end time and its ASR confidence (0..1) when the provider supplied one — use when syncing animation beats to which word is being said; skip for plain phrase anchoring (extra output). limit = max results (default 10).",
       "input_schema": {
         "type": "object",
         "properties": {

@@ -31,7 +31,7 @@ try {
     return Response.json({
       text: 'hello world',
       words: [
-        { text: 'hello', start: 0, end: 250, speaker: 'A' },
+        { text: 'hello', start: 0, end: 250, speaker: 'A', confidence: 0.75 },
         { text: 'world', start: 260, end: 500, speaker: 'A' },
       ],
       utterances: [{
@@ -52,6 +52,8 @@ try {
     { asrPath: '/media/uploads/asr.wav', languageCode: 'en', diarize: false },
   );
   assert.equal(result.words.length, 2);
+  assert.equal(result.words[0]!.confidence, 0.75);
+  assert.equal('confidence' in result.words[1]!, false);
   assert.deepEqual(checkpoints, ['processing', 'completed']);
 
   globalThis.fetch = async (input, init) => {

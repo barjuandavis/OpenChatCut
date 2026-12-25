@@ -7,6 +7,7 @@
 // not get re-fetched + re-uploaded whole. Cloud callers may fall back to the
 // original path; browser-local ASR requires the compact extract.
 import type { TranscriptResult } from './types';
+import { asrConfidence } from '../../shared/asr-confidence';
 import { getMediaBlob } from '../persist/mediaBlobStore';
 
 const ASSEMBLYAI_POLL_DEADLINE_MS = 30 * 60 * 1000;
@@ -154,11 +155,12 @@ async function poll(
     const providerStatus = String(d.status ?? 'processing') as AssemblyAiProviderStatus;
     await onCheckpoint?.({ ...resume, providerJobId: id, providerStatus });
     if (d.status === 'completed') {
-      const mapW = (w: { text: string; start: number; end: number; speaker?: string | null }) => ({
+      const mapW = (w: { text: string; start: number; end: number; speaker?: string | null; confidence?: number }) => ({
         text: (w.text ?? '').trim(),
         start: w.start,
         end: w.end,
         speaker: w.speaker ?? null,
+        ...asrConfidence(w.confidence),
       });
       let words = (d.words ?? []).map(mapW).filter((w: { text: string }) => w.text.length > 0);
       const utterances = (d.utterances ?? []).map((u: { speaker: string; text: string; start: number; end: number; words?: unknown[] }) => ({

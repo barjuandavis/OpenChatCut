@@ -4,6 +4,7 @@ import { defaultTrackId, resolveTrackId, trackAlias, type TimelineItem, type Tra
 import { transcribePath, TranscriptionError } from '../../transcript/provider';
 import { hasOperationalTranscript, isTranscriptionProviderId } from '../../transcript/types';
 import { fillerIndices } from '../../transcript/edit';
+import { refineWordBoundariesWithWaveform } from '../../transcript/boundaryRefine';
 import { translateLines } from '../../captions/translate';
 import { createVariant, findVariantByLang, upsertVariant } from '../../transcript/variants';
 import { buildSilenceGapCaps, parseCleanOnly, parseSilenceRule, type SilenceRule } from '../../transcript/clean';
@@ -11,6 +12,8 @@ import type { Action } from '../../editor/reduce';
 import { execFindTranscript, findPhrase, normalize } from './transcript-find';
 import { execReadTranscript } from './transcript-read';
 import { execSearchMedia } from './media-search';
+import { browserFetchWaveform } from './silence-tools';
+import type { WaveformPayload } from './loudness-tools';
 
 type Args = Record<string, unknown>;
 
@@ -295,7 +298,7 @@ export async function execTranscriptToolWithDeps(
   name: string,
   args: Args,
   ctx: AgentContext,
-  deps?: { transcribePath?: typeof transcribePath },
+  deps?: { transcribePath?: typeof transcribePath; loadWaveform?: typeof browserFetchWaveform },
 ): Promise<unknown | undefined> {
   const transcribeFn = deps?.transcribePath ?? transcribePath;
   if (name === 'read_transcript') return execReadTranscript(args, ctx);
@@ -371,9 +374,9 @@ export async function execTranscriptToolWithDeps(
       // Whole-track batch: clean every
       // transcribed clip on the track, not just the first. itemId narrows to one clip.
       const targetId = typeof args.itemId === 'string' ? args.itemId : '';
-      const clips = targetId
-        ? state.items.filter((x) => (x.id === targetId || x.id.startsWith(targetId)) && hasOperationalTranscript(x))
-        : state.items.filter((x) => x.track === track && hasOperationalTranscript(x));
+      const findClips = () => ctx.getState().items.filter((x) => hasOperationalTranscript(x)
+        && (targetId ? x.id === targetId || x.id.startsWith(targetId) : x.track === track));
+      let clips = findClips();
       if (!clips.length) return { error: targetId ? `no transcribed item ${targetId}` : `no transcript on ${alias}; call transcribe_track first` };
       const fps = state.fps;
       const usesTypedArgs = args.only != null || args.silence != null || args.longSilence != null;
@@ -398,9 +401,24 @@ export async function execTranscriptToolWithDeps(
         ? Math.max(0, Math.round((Math.min(500, Math.max(0, args.cutPadMs)) / 1000) * fps))
         : undefined;
       const removeFillers = selection.fillers;
+      const waveforms = new Map<string, WaveformPayload>();
+      if (args.refineBoundaries === true) {
+        try {
+          for (const src of new Set(clips.flatMap((clip) => clip.src ?? []))) {
+            waveforms.set(src, await (deps?.loadWaveform ?? browserFetchWaveform)(src));
+          }
+        } catch (error) {
+          return { error: `Word-boundary refinement failed: ${error instanceof Error ? error.message : String(error)}` };
+        }
+        clips = findClips(); // the transcript may have changed while the audio loaded
+      }
       let fillersRemoved = 0;
       const actions: Action[] = [];
       for (const it of clips) {
+        const waveform = waveforms.get(it.src ?? '');
+        const refinedWords = waveform
+          ? refineWordBoundariesWithWaveform(it.transcript!, waveform.peaks, waveform.peaksPerSecond)
+          : undefined;
         const fillers = removeFillers ? fillerIndices(it.transcript!) : [];
         fillersRemoved += fillers.filter((index) => !(it.deletedWordIdx ?? []).includes(index)).length;
         if (selection.silence && silenceRule) {
@@ -408,19 +426,20 @@ export async function execTranscriptToolWithDeps(
             type: 'cleanScript',
             id: it.id,
             removeFillers,
-            gapCapsMs: buildSilenceGapCaps(it.transcript!, silenceRule, {
+            gapCapsMs: buildSilenceGapCaps(refinedWords ?? it.transcript!, silenceRule, {
               silenceFrames: it.silenceFrames,
               gapCapsMs: it.gapCapsMs,
               fps,
             }),
             replaceGapCaps: true,
             cutPadFrames,
+            refinedWords,
           });
         } else if (!usesTypedArgs) {
-          actions.push({ type: 'cleanScript', id: it.id, silenceFrames, removeFillers, cutPadFrames });
-        } else if (cutPadFrames !== undefined) {
-          // When only changing the breathing port, keep the existing compression settings of the clip as they are, so they won't be cleared by cleanScript.
-          actions.push({ type: 'cleanScript', id: it.id, removeFillers, cutPadFrames, silenceFrames: it.silenceFrames });
+          actions.push({ type: 'cleanScript', id: it.id, silenceFrames, removeFillers, cutPadFrames, refinedWords });
+        } else if (cutPadFrames !== undefined || refinedWords) {
+          // When only changing the breathing port or word edges, keep the existing compression settings of the clip as they are, so they won't be cleared by cleanScript.
+          actions.push({ type: 'cleanScript', id: it.id, removeFillers, cutPadFrames, silenceFrames: it.silenceFrames, refinedWords });
         } else if (fillers.length) {
           actions.push({ type: 'deleteWords', id: it.id, idxs: fillers });
         }

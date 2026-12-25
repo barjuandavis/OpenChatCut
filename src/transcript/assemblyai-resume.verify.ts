@@ -74,7 +74,7 @@ try {
       return Response.json({
         status: 'completed',
         text: '恢复成功',
-        words: [{ text: '恢复成功', start: 0, end: 500 }],
+        words: [{ text: '恢复成功', start: 0, end: 500, confidence: 0.87 }],
         utterances: [],
       });
     }
@@ -123,6 +123,7 @@ try {
     { languageCode: 'zh' },
   );
   assert.equal(resumed.words[0]?.text, '恢复成功');
+  assert.equal(resumed.words[0]?.confidence, 0.87);
   assert.equal(uploadCount, 1, 'refresh resume never uploads the same source twice');
   assert.equal(createCount, 1, 'refresh resume never creates a second provider job');
 

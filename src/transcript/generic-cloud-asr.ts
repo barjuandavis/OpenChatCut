@@ -1,3 +1,4 @@
+import { asrConfidence } from '../../shared/asr-confidence';
 import { loadTranscriptionSource, transcriptionSourceForPath, TranscriptionError } from './assemblyai';
 import type {
   AssemblyAiCheckpointWriter,
@@ -48,6 +49,7 @@ function parseWord(value: unknown): TranscriptWord {
     start,
     end,
     ...(word.speaker === undefined ? {} : { speaker: word.speaker }),
+    ...asrConfidence(word.confidence),
   };
 }
 

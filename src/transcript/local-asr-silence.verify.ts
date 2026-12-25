@@ -130,6 +130,15 @@ assert.equal(stripDegenerateSegments([], '').dropped, false, 'an empty transcrip
   assert.equal(res.segments.length, 4);
 }
 
+// Short phrases need 8+ words of repetition: a 3x "come on" is emphasis, a 4x one is a loop.
+for (const [phrase, repeats, dropped] of [
+  ['come on', 3, false], ['come on', 4, true], ['wait', 2, false], ['very', 4, false],
+  ['see you next', 2, false], ['see you next', 3, true],
+] as const) {
+  const segments = Array(repeats).fill(phrase).join(' ').split(' ').map((text) => ({ text }));
+  assert.equal(stripDegenerateSegments(segments, '').dropped, dropped, `${repeats}x "${phrase}"`);
+}
+
 // Standalone punctuation tokens around a 3x single-word repeat must not masquerade as a 2-word loop.
 {
   const punctuated = ['no', ',', 'no', ',', 'no', '!'].map((text, i) => ({ text, start: i * 100, end: (i + 1) * 100 }));

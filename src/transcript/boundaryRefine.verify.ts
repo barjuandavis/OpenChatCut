@@ -43,4 +43,8 @@ assert.ok(refined[1]!.start >= 880 && refined[1]!.start <= 900, `expected start 
 assert.ok(refined[1]!.end >= 1300 && refined[1]!.end <= 1320, `expected end near 1310ms, got ${refined[1]!.end}`);
 assert.ok(refined[0]!.end <= refined[1]!.start, 'must remain monotonic');
 
+// No quiet edge within reach (music bed / continuous speech): ASR times stay put.
+const flat = refineWordBoundariesWithWaveform(rough, Array(200).fill(0.7), 100);
+assert.deepEqual(flat, rough);
+
 console.log('boundaryRefine verify: all assertions passed');

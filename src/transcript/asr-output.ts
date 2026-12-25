@@ -48,6 +48,8 @@ export function isDegenerateAsrText(text: string): boolean {
 const MAX_PHRASE_LOOP_WORDS = 12;
 /** Minimum consecutive repetitions of a multi-word phrase (2..12 words) to treat as a Whisper loop. */
 const MIN_MULTI_WORD_LOOP_REPEATS = 3;
+/** Minimum words a multi-word loop must span, so "come on, come on, come on" survives. */
+const MIN_MULTI_WORD_LOOP_WORDS = 8;
 /** Minimum consecutive repetitions of a single word to treat as a Whisper loop (preserves 2-4x emphatic repeats). */
 const MIN_SINGLE_WORD_LOOP_REPEATS = 5;
 
@@ -77,7 +79,9 @@ function findHallucinatedLoopIndices<T extends { readonly text: string }>(
     let matchedEnd = -1;
     const maxLen = Math.min(MAX_PHRASE_LOOP_WORDS, Math.floor((nonEmpty.length - i) / 2));
     for (let len = 1; len <= maxLen; len += 1) {
-      const minRepeats = len === 1 ? MIN_SINGLE_WORD_LOOP_REPEATS : MIN_MULTI_WORD_LOOP_REPEATS;
+      const minRepeats = len === 1
+        ? MIN_SINGLE_WORD_LOOP_REPEATS
+        : Math.max(MIN_MULTI_WORD_LOOP_REPEATS, Math.ceil(MIN_MULTI_WORD_LOOP_WORDS / len));
       if (i + len * minRepeats > nonEmpty.length) continue;
 
       let repeats = 1;
