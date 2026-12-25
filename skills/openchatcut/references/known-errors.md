@@ -47,6 +47,13 @@ The draft is ready, but manual approval is still pending in OpenChatCut. Keep
 polling `get_edit_session` only when the client needs the final state. Report
 `applied`, `rejected`, or `discarded` exactly as returned.
 
+## OpenChatCut is slow or stutters
+
+Call `get_performance_profile` (read-only; no project or editor needed). The
+default summary lists hotspots, stalls and the user's lag marks. Then call it
+with `action: "window"` and a `markIndex`, or a stall's `t` as `aroundTs`, to
+see what ran at that moment.
+
 ## Skill baseline is newer
 
 Update the installed skill, then re-read its files:

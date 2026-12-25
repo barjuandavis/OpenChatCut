@@ -8,6 +8,7 @@ import { runEditCommand } from './commands/edit.ts';
 import { runExportCommand } from './commands/export.ts';
 import { runItemCommand } from './commands/item.ts';
 import { runMediaCommand } from './commands/media.ts';
+import { runPerfCommand } from './commands/perf.ts';
 import { runProjectCommand } from './commands/project.ts';
 import { runRenderCommand } from './commands/render.ts';
 import { runTimelineCommand } from './commands/timeline.ts';
@@ -35,6 +36,8 @@ export async function runCommand(commandLine: CommandLine): Promise<void> {
       return runRenderCommand(subLine(commandLine, positionals), json);
     case 'export':
       return runExportCommand(positionals, commandLine, json);
+    case 'perf':
+      return runPerfCommand(positionals, commandLine, json);
     case 'where':
       return runWhereCommand(commandLine, json);
     case undefined:

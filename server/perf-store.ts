@@ -332,10 +332,11 @@ export interface PerfSessionInfo {
 /** Finished sessions never change, so each file is parsed once per process. */
 const infoCache = new Map<string, { mtimeMs: number; info: PerfSessionInfo }>();
 
-export async function listPerfSessions(dir = perfProfileDir()): Promise<PerfSessionInfo[]> {
+/** Newest first. `limit` spares parsing the sessions beyond it. */
+export async function listPerfSessions(dir = perfProfileDir(), limit?: number): Promise<PerfSessionInfo[]> {
   if (recorder?.dir === dir) await recorder.flush();
   const sessions: PerfSessionInfo[] = [];
-  for (const { sessionId, fileName, sizeBytes, mtimeMs } of await listSessionFiles(dir)) {
+  for (const { sessionId, fileName, sizeBytes, mtimeMs } of (await listSessionFiles(dir)).slice(0, limit)) {
     const path = join(dir, fileName);
     const cached = infoCache.get(path);
     if (cached?.mtimeMs === mtimeMs && cached.info.sizeBytes === sizeBytes) {

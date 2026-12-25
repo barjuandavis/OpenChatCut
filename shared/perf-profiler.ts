@@ -257,7 +257,7 @@ function eventEnd(event: PerfEvent): number {
   return event.t + (event.type === 'span' || event.type === 'stall' ? event.durMs ?? 0 : 0);
 }
 
-/** Which events survive when a window holds more than MAX_WINDOW_EVENTS. */
+/** Which events survive when a window holds more than it may return. */
 function windowPriority(event: PerfEvent): number {
   if (event.type === 'stall') return event.kind === 'user_mark' ? 1e12 : 1e9 + (event.durMs ?? 0);
   if (event.type === 'meta') return 1e9;
@@ -266,12 +266,14 @@ function windowPriority(event: PerfEvent): number {
 }
 
 /** Events overlapping the window, so a long operation that began earlier still shows up. */
-export function extractPerfWindow(events: readonly PerfEvent[], centerTs: number, windowSec = 15): PerfEvent[] {
+export function extractPerfWindow(
+  events: readonly PerfEvent[], centerTs: number, windowSec = 15, maxEvents = MAX_WINDOW_EVENTS,
+): PerfEvent[] {
   const from = centerTs - windowSec * 1000;
   const to = centerTs + windowSec * 1000;
   let inside = events.filter((event) => event.t <= to && eventEnd(event) >= from);
-  if (inside.length > MAX_WINDOW_EVENTS) {
-    inside = inside.sort((a, b) => windowPriority(b) - windowPriority(a)).slice(0, MAX_WINDOW_EVENTS);
+  if (inside.length > maxEvents) {
+    inside = inside.sort((a, b) => windowPriority(b) - windowPriority(a)).slice(0, maxEvents);
   }
   return inside.sort((a, b) => a.t - b.t);
 }

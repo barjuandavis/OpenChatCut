@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import {
   redactTextForAgentRuntime,
@@ -61,6 +62,16 @@ export function mcpToolError(error: unknown): {
     outcome: error instanceof ExternalEditorCallError ? error.outcome : 'failed',
     message,
   };
+}
+
+/** Transport-level failure, answered before any tool runs. */
+export function sendSessionError(res: ServerResponse, status: number, message: string): void {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({
+    jsonrpc: '2.0',
+    error: { code: status === 404 ? -32001 : -32000, message },
+    id: null,
+  }));
 }
 
 export function toStructuredContent(result: unknown): Record<string, unknown> {

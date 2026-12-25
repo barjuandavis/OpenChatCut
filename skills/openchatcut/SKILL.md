@@ -14,7 +14,7 @@ running editor and is loaded on demand with `load_skill`.
 - Install, connect, or diagnose the MCP server: read
   `references/getting-started.md`.
 - Inspect or modify a project: read `references/editing-workflow.md`.
-- Recover from a failed tool call, stale session, or missing editor:
+- Recover from a failed tool call, stale session, missing editor, or a slow app:
   read `references/known-errors.md`.
 - Generate assets with the optional Kling MCP server and import them:
   read `references/kling-mcp-assets.md`.

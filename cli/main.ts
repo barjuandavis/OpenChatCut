@@ -25,6 +25,10 @@ Usage
   occ tools ls [--all] [--json]
   occ tools call <tool> [--args '<json>' | --args @file.json] [--apply] [--json]
   occ edit --ops '[{"tool":"set_aspect_ratio","args":{"ratio":"9:16"}}]' [--apply] [--json]
+  occ perf sessions [--limit <n>] [--json]
+  occ perf summary [--session <id>] [--json]
+  occ perf window [--session <id>] [--mark <index> | --around <epoch ms|ISO time>] [--window <seconds>] [--json]
+  occ perf export-trace [--session <id>] [--out <file>]
   occ where [--json]
 
 Global flags
@@ -38,6 +42,11 @@ Writes
   atomically through the same revision check the app uses, and snapshots a pre-edit
   version, so every committed command is undoable from the app's version history.
   Without --apply the draft is discarded and the project is left untouched.
+
+Performance
+  \`occ perf\` reads the session profiler's recordings and works while the app is
+  closed. Without --session it uses the most recent one; \`window\` without --mark
+  or --around shows the worst stall.
 
 Projects
   <project> accepts a full id, a unique id prefix, or a unique name.`;

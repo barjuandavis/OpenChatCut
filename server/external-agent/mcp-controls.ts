@@ -1,4 +1,5 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { PERFORMANCE_PROFILE_TOOL } from './perf-profile.ts';
 
 export const MCP_CONTROL_TOOLS: Tool[] = [
   {
@@ -81,6 +82,7 @@ export const MCP_CONTROL_TOOLS: Tool[] = [
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  PERFORMANCE_PROFILE_TOOL,
 ];
 
 export const MCP_CONTROL_TOOL_NAMES: Record<string, true> = Object.fromEntries(

@@ -29,6 +29,7 @@ import type { OfflineEditorBinding } from './offline-runtime.ts';
 import { createExternalProject, listExternalProjects, updateExternalProject } from './projects.ts';
 import { mcpServerInstructions } from './mcp-instructions.ts';
 import { registerMcpPrompts } from './mcp-prompts.ts';
+import { getPerformanceProfile } from './perf-profile.ts';
 import { currentToolList, fullMcpTools, mcpStatus, mcpTools } from './mcp-tool-catalog.ts';
 export { mcpTools } from './mcp-tool-catalog.ts';
 import {
@@ -42,6 +43,7 @@ import {
 import {
   mcpToolError,
   projectMcpReply,
+  sendSessionError,
   toMcpContent,
   toStructuredContent,
 } from './mcp-result.ts';
@@ -102,6 +104,7 @@ async function callControlTool(
   baseUrl: string,
 ): Promise<unknown | undefined> {
   if (name === 'openchatcut_status') return mcpStatus(session, requestedProjectId(args.projectId));
+  if (name === 'get_performance_profile') return getPerformanceProfile(args);
   if (name === 'list_projects') {
     const projects = await listExternalProjects(args.includeDeleted === true);
     return projects.map((project) => ({
@@ -354,15 +357,6 @@ onRegisteredToolsChanged(() => {
 function sessionIdOf(req: IncomingMessage): string | null {
   const value = req.headers['mcp-session-id'];
   return typeof value === 'string' && value ? value : null;
-}
-
-function sendSessionError(res: ServerResponse, status: number, message: string): void {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({
-    jsonrpc: '2.0',
-    error: { code: status === 404 ? -32001 : -32000, message },
-    id: null,
-  }));
 }
 
 async function readMcpPostBody(req: IncomingMessage): Promise<unknown> {
