@@ -1,13 +1,21 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
+import type { DerivativePriority } from './derivative-queue.ts';
 import { ffmpegBin, ffprobeBin } from './media-binaries.ts';
 import { ffmpegThreadArgs, spawnMediaProcess } from './media-process.ts';
 
 const PROBE_TIMEOUT_MS = 60_000;
 const PROXY_TIMEOUT_MS = 30 * 60_000;
 export const GOP_SAMPLE_SECONDS = 12;
-const LONG_GOP_SECONDS = 4;
+/** OBS and cameras commonly write 4-5 s GOPs, which WebCodecs seeks fine. */
+const LONG_GOP_SECONDS = 8;
+/** Clips this short are cheap to seek whatever their GOP. */
+const SHORT_CLIP_MS = 8_000;
+/** Bump when the proxy encoding changes: it names both the cached file and its
+ * immutable URL, so neither disk nor browser serves an older encode. */
+const PROXY_VERSION = 'v2';
+const PROXY_KIND = `${PROXY_VERSION}.proxy`;
 const MAX_CAPTURE_CHARS = 128 * 1024;
 const DIRECT_CODECS = new Set(['h264', 'vp8', 'vp9', 'av1']);
 
@@ -66,15 +74,16 @@ export function runPreviewProcess(
   });
 }
 
-/** True when a keyframe gap inside the sampled window exceeds LONG_GOP_SECONDS.
+/** True when a keyframe gap inside the sampled window exceeds `longGopSeconds`.
  * `sampleSeconds` defaults to the preview probe's leading window; pass
  * Infinity when `frames` covers the whole file. */
 export function parseLongGop(
   frames: ReadonlyArray<{ best_effort_timestamp_time?: string }> | undefined,
   durationMs: number,
   sampleSeconds: number = GOP_SAMPLE_SECONDS,
+  longGopSeconds: number = LONG_GOP_SECONDS,
 ): boolean {
-  if (durationMs <= LONG_GOP_SECONDS * 2000) return false;
+  if (durationMs <= SHORT_CLIP_MS) return false;
   const sampleEnd = Math.min(sampleSeconds, durationMs / 1000);
   const times = (frames ?? [])
     .map((frame) => Number(frame.best_effort_timestamp_time))
@@ -87,7 +96,7 @@ export function parseLongGop(
     largestGap = Math.max(largestGap, time - previous);
     previous = time;
   }
-  return Math.max(largestGap, sampleEnd - previous) > LONG_GOP_SECONDS;
+  return Math.max(largestGap, sampleEnd - previous) > longGopSeconds;
 }
 
 export async function probePreviewSource(file: string, signal: AbortSignal): Promise<PreviewSourceProbe> {
@@ -127,7 +136,7 @@ export async function buildPreviewProxy(file: string, output: string, signal: Ab
   await runPreviewProcess(ffmpegBin(), [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', file,
     '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn',
-    '-vf', "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+    '-vf', "fps='min(source_fps,30)',scale='min(1920,iw)':'min(540,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
     '-c:v', 'libx264', ...ffmpegThreadArgs(), '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
     '-force_key_frames', 'expr:gte(t,n_forced*0.5)', '-movflags', '+faststart',
     '-c:a', 'aac', '-b:a', '160k', output,
@@ -150,6 +159,7 @@ interface PreviewProxyDependencies {
     key: string,
     work: (signal: AbortSignal) => Promise<T>,
     protectedPath?: string,
+    priority?: DerivativePriority,
   ) => Promise<T>;
   serveCached: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>;
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
@@ -176,6 +186,10 @@ function sourcePayload(src: string, probe: PreviewSourceProbe): ProxyPayload['so
   };
 }
 
+function proxyFileUrl(src: string): string {
+  return `/api/preview-proxy-file?src=${encodeURIComponent(src)}&v=${PROXY_VERSION}`;
+}
+
 async function previousFailure(path: string): Promise<{ reason: string; error: string } | null> {
   if (!existsSync(path)) return null;
   try {
@@ -185,37 +199,49 @@ async function previousFailure(path: string): Promise<{ reason: string; error: s
   }
 }
 
-async function createProxyPayload(
+/** Everything that can be answered without encoding; `proxy` is null when a build is due. */
+async function inspectProxy(
   hit: PreviewHit,
   src: string,
   force: boolean,
   proxyPath: string,
   statusPath: string,
-  deps: PreviewProxyDependencies,
   signal: AbortSignal,
-): Promise<ProxyPayload> {
+): Promise<{ source: ProxyPayload['source']; reason: string; proxy: ProxyPayload['proxy'] | null }> {
   const probe = await probePreviewSource(hit.file, signal);
   const source = sourcePayload(src, probe);
   const reason = previewProxyReason(probe, force);
-  if (!reason) return { source, proxy: { status: 'not-needed', reason: 'source-compatible' } };
-  const previewSrc = `/api/preview-proxy-file?src=${encodeURIComponent(src)}`;
-  if (existsSync(proxyPath)) return { source, proxy: { status: 'ready', reason, previewSrc } };
+  if (!reason) return { source, reason: '', proxy: { status: 'not-needed', reason: 'source-compatible' } };
+  if (existsSync(proxyPath)) return { source, reason, proxy: { status: 'ready', reason, previewSrc: proxyFileUrl(src) } };
   // `force=1` is the explicit "try again" path: it must discard a memoized
   // failure, otherwise one transient build error pins the clip to the master
   // file for the life of the media with no way back.
   const failed = force ? null : await previousFailure(statusPath);
-  if (failed) return { source, proxy: { status: 'failed', ...failed } };
-  if (force) await unlink(statusPath).catch(() => undefined);
+  return { source, reason, proxy: failed && { status: 'failed', ...failed } };
+}
+
+async function buildProxy(
+  hit: PreviewHit,
+  src: string,
+  reason: string,
+  proxyPath: string,
+  statusPath: string,
+  deps: PreviewProxyDependencies,
+  signal: AbortSignal,
+): Promise<ProxyPayload['proxy']> {
+  const ready = { status: 'ready', reason, previewSrc: proxyFileUrl(src) } as const;
+  if (existsSync(proxyPath)) return ready;
+  await unlink(statusPath).catch(() => {});
   try {
     await deps.atomicBuild(proxyPath, (tmp) => buildPreviewProxy(hit.file, tmp, signal));
     await unlink(statusPath).catch(() => {});
-    return { source, proxy: { status: 'ready', reason, previewSrc } };
+    return ready;
   } catch (error) {
     if (signal.aborted) throw error;
     const message = error instanceof Error ? error.message : String(error);
     await deps.atomicBuild(statusPath, (tmp) => writeFile(tmp, JSON.stringify({ reason, error: message })));
     deps.logError(`[preview-proxy] ${message}`);
-    return { source, proxy: { status: 'failed', reason, error: message } };
+    return { status: 'failed', reason, error: message };
   }
 }
 
@@ -230,16 +256,22 @@ export async function handlePreviewProxy(
     const url = new URL(req.url ?? '/', 'http://localhost');
     const src = url.searchParams.get('src') ?? '';
     const force = url.searchParams.get('force') === '1';
-    const proxyPath = deps.cachePath(hit.name, hit.source, 'proxy', 'mp4');
-    const statusPath = deps.cachePath(hit.name, hit.source, 'proxy-status', 'json');
-    let payload = await deps.runDerivative(req, res, proxyPath, (signal) => (
-      createProxyPayload(hit, src, force, proxyPath, statusPath, deps, signal)
-    ));
-    if (force && payload.proxy.status === 'not-needed') {
-      payload = await deps.runDerivative(req, res, `${proxyPath}#force`, (signal) => (
-        createProxyPayload(hit, src, true, proxyPath, statusPath, deps, signal)
-      ), proxyPath);
-    }
+    const proxyPath = deps.cachePath(hit.name, hit.source, PROXY_KIND, 'mp4');
+    const statusPath = deps.cachePath(hit.name, hit.source, `${PROXY_KIND}-status`, 'json');
+    // Only the encode uses the single proxy slot: clips whose proxy is ready or
+    // not needed must not wait minutes behind another clip's transcode.
+    const { source, reason, proxy } = await deps.runDerivative(
+      req, res, `${proxyPath}#${force ? 'force' : 'inspect'}`,
+      (signal) => inspectProxy(hit, src, force, proxyPath, statusPath, signal), proxyPath, 'high',
+    );
+    if (res.destroyed) return; // left while sharing the probe: nobody to build for
+    const payload: ProxyPayload = {
+      source,
+      proxy: proxy ?? await deps.runDerivative(
+        req, res, proxyPath,
+        (signal) => buildProxy(hit, src, reason, proxyPath, statusPath, deps, signal), proxyPath, 'low',
+      ),
+    };
     if (!res.destroyed) deps.sendJson(res, 200, payload);
   } catch (error) {
     deps.handleError(res, 'preview-proxy', error);
@@ -254,7 +286,7 @@ export async function handlePreviewProxyFile(
   try {
     const hit = await deps.resolve(req, res);
     if (!hit) return;
-    const proxyPath = deps.cachePath(hit.name, hit.source, 'proxy', 'mp4');
+    const proxyPath = deps.cachePath(hit.name, hit.source, PROXY_KIND, 'mp4');
     if (!existsSync(proxyPath)) {
       deps.sendJson(res, 404, { error: 'preview proxy is not ready' });
       return;

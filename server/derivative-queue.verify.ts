@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -29,7 +29,7 @@ const { ffmpegBin } = await import('../server/media-binaries.ts');
 const { uploadDir } = await import('../server/media-dir.ts');
 const { DerivativeQueue } = await import('../server/derivative-queue.ts');
 const {
-  handleDerivativeError, isDerivativeCancellation, mediaPreviewPlugin, previewCachePath,
+  handleDerivativeError, isDerivativeCancellation, mediaPreviewPlugin, previewCachePath, prunePreviewCache,
 } = await import('../server/plugins/media-preview.ts');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -98,6 +98,26 @@ function abortError(): Error {
   high.release();
 }
 
+// ── 2c. Proxies hold one slot of their own and never block fast derivatives ──
+for (const concurrency of [1, 2]) {
+  const queue = new DerivativeQueue(concurrency);
+  const finish: Array<() => void> = [];
+  let proxiesRunning = 0;
+  const encode = () => new Promise<void>((resolve) => { proxiesRunning += 1; finish.push(resolve); });
+  const proxies = ['proxy-a', 'proxy-b'].map((key) => queue.acquire(key, encode, 'low'));
+  await tick();
+  assert.equal(proxiesRunning, 1, 'only one proxy encodes at a time');
+  const wave = queue.acquire('wave', async () => 'peaks');
+  assert.equal(await Promise.race([wave.promise, tick().then(tick).then(() => 'blocked')]), 'peaks', 'a waveform runs during a proxy encode');
+  finish[0]!();
+  await proxies[0]!.promise;
+  await tick();
+  assert.equal(proxiesRunning, 2, 'the next proxy starts when the slot frees');
+  finish[1]!();
+  await proxies[1]!.promise;
+  for (const lease of [...proxies, wave]) lease.release();
+}
+
 // ── 3. AbortError is a retryable "not ready", never a 500 ──
 interface FakeResponse { statusCode: number; body: string; destroyed: boolean; writableEnded: boolean }
 function fakeResponse(): { res: ServerResponse; seen: FakeResponse; headers: Record<string, string> } {
@@ -160,6 +180,35 @@ await new Promise<void>((resolve, reject) => {
 });
 await writeFile(garbage, 'this is not media');
 
+// ── 3b. Cleanup: old entries go, a just-finished proxy stays, abandoned temps are swept ──
+{
+  const dir = join(uploads, '.preview');
+  await mkdir(dir, { recursive: true });
+  const id = '01234567-89ab-cdef-0123-456789abcdef';
+  const ages: Record<string, number> = {
+    'old.strip.jpg': 2 * 3_600_000,
+    'new.v2.proxy.mp4': 0,
+    [`crashed.proxy.mp4.${id}.tmp.mp4`]: 2 * 3_600_000,
+    [`running.v2.proxy.mp4.${id}.tmp.mp4`]: 60_000,
+  };
+  for (const [name, age] of Object.entries(ages)) {
+    await writeFile(join(dir, name), 'data');
+    const at = new Date(Date.now() - age);
+    await utimes(join(dir, name), at, at);
+  }
+  const left = async () => (await Promise.all(Object.keys(ages).map(async (name) => (
+    await stat(join(dir, name)).then(() => name, () => null)
+  )))).filter(Boolean);
+
+  delete process.env.MEDIA_PREVIEW_MAX_BYTES;
+  await prunePreviewCache();
+  assert.deepEqual(await left(), ['old.strip.jpg', 'new.v2.proxy.mp4', `running.v2.proxy.mp4.${id}.tmp.mp4`], 'only the abandoned temp is swept');
+  process.env.MEDIA_PREVIEW_MAX_BYTES = '1';
+  await prunePreviewCache();
+  assert.deepEqual(await left(), ['new.v2.proxy.mp4', `running.v2.proxy.mp4.${id}.tmp.mp4`], 'over budget, a just-finished proxy survives');
+  delete process.env.MEDIA_PREVIEW_MAX_BYTES;
+}
+
 const routes = new Map<string, (req: IncomingMessage, res: ServerResponse) => void>();
 const logged: string[] = [];
 const fakeVite = {
@@ -208,6 +257,16 @@ try {
 
   const missing = await waveform('/media/uploads/no-such-file.mp4');
   assert.equal(missing.status, 404);
+
+  // A proxy goes through the real lanes and cache, and its URL serves the file.
+  const made = spawn(ffmpegBin(), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=30:duration=1', '-pix_fmt', 'yuv420p', join(uploads, 'verify-clip.mp4')]);
+  assert.deepEqual(await once(made, 'close'), [0, null]);
+  const proxied = await fetch(`${origin}/api/preview-proxy?src=${encodeURIComponent('/media/uploads/verify-clip.mp4')}&force=1`);
+  const { proxy } = await proxied.json() as { proxy: { status: string; previewSrc: string } };
+  assert.equal(proxy.status, 'ready');
+  const served = await fetch(`${origin}${proxy.previewSrc}`);
+  assert.equal(served.status, 200);
+  assert.ok((await served.arrayBuffer()).byteLength > 0);
 } finally {
   server.close();
   await rm(process.env.OPENCHATCUT_DATA_DIR!, { recursive: true, force: true });

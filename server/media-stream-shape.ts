@@ -18,6 +18,10 @@ export interface KeyframeSample {
   readonly height?: number;
 }
 
+// Stricter than the preview limit: a file that is being re-encoded on import
+// anyway gets dense keyframes for free.
+const IMPORT_LONG_GOP_SECONDS = 4;
+
 export interface KeyframeSummary {
   /** Distinct displayed sizes in first-seen order. */
   readonly sizes: readonly VideoSize[];
@@ -55,7 +59,7 @@ export function summarizeKeyframes(
   return {
     sizes,
     largest,
-    longGop: parseLongGop(frames, durationMs, wholeFile ? Infinity : GOP_SAMPLE_SECONDS),
+    longGop: parseLongGop(frames, durationMs, wholeFile ? Infinity : GOP_SAMPLE_SECONDS, IMPORT_LONG_GOP_SECONDS),
   };
 }
 

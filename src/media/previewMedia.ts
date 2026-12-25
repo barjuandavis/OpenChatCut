@@ -143,10 +143,13 @@ function subscribe(sources: readonly string[], listener: () => void): () => void
       const entry = proxyEntries.get(src);
       if (!entry) continue;
       entry.listeners.delete(listener);
-      if (!entry.listeners.size && entry.promise) {
+      // An edit that adds or removes a clip re-subscribes in the same commit;
+      // decide after it, so only sources nobody wants any more are cancelled.
+      queueMicrotask(() => {
+        if (entry.listeners.size || !entry.promise) return;
         entry.controller?.abort();
         if (proxyEntries.get(src) === entry) proxyEntries.delete(src);
-      }
+      });
     }
   };
 }
@@ -162,7 +165,10 @@ function useQualitySnapshot() {
 function useProxySources(sources: readonly string[]) {
   const [revision, setRevision] = useState(0);
   const quality = useQualitySnapshot();
+  // Every edit rebuilds the array; only its content should restart the effect.
+  const sourcesKey = JSON.stringify(sources);
   useEffect(() => {
+    const sources = JSON.parse(sourcesKey) as string[];
     let alive = true;
     const bump = () => setRevision((value) => value + 1);
     const unsubscribe = subscribe(sources, bump);
@@ -184,7 +190,7 @@ function useProxySources(sources: readonly string[]) {
       alive = false;
       unsubscribe();
     };
-  }, [sources, quality.mode, quality.preview]);
+  }, [sourcesKey, quality.mode, quality.preview]);
   return { revision, mode: quality.mode, preview: quality.preview };
 }
 

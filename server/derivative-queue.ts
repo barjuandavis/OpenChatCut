@@ -1,5 +1,7 @@
 const DEFAULT_DERIVATIVE_CONCURRENCY = 2;
 export const MAX_DERIVATIVE_CONCURRENCY = 4;
+/** Preview proxies encode for minutes; they get one slot of their own. */
+const LOW_PRIORITY_CONCURRENCY = 1;
 
 export type DerivativeWork<T> = (signal: AbortSignal) => Promise<T>;
 
@@ -44,7 +46,7 @@ export class DerivativeQueue {
   private readonly jobs = new Map<string, Job<unknown>>();
   private readonly highPending: Job<unknown>[] = [];
   private readonly lowPending: Job<unknown>[] = [];
-  private active = 0;
+  private readonly active: Record<DerivativePriority, number> = { high: 0, low: 0 };
 
   constructor(concurrency = configuredConcurrency()) {
     const normalized = Number.isFinite(concurrency) ? Math.floor(concurrency) : DEFAULT_DERIVATIVE_CONCURRENCY;
@@ -113,24 +115,22 @@ export class DerivativeQueue {
   }
 
   private pump(): void {
-    while (this.active < this.concurrency) {
-      const job = this.highPending.shift() ?? this.lowPending.shift();
-      if (!job) return;
-      if (job.state !== 'queued') continue;
-      this.start(job);
-    }
+    // Separate lanes, so a long proxy encode can never hold up a poster,
+    // filmstrip or waveform, even at concurrency 1.
+    while (this.active.high < this.concurrency && this.highPending.length) this.start(this.highPending.shift()!);
+    while (this.active.low < LOW_PRIORITY_CONCURRENCY && this.lowPending.length) this.start(this.lowPending.shift()!);
   }
 
   private start(job: Job<unknown>): void {
     job.state = 'running';
-    this.active += 1;
+    this.active[job.priority] += 1;
     void Promise.resolve()
       .then(() => job.work(job.controller.signal))
       .then(job.resolve, job.reject)
       .finally(() => {
         job.state = 'done';
         if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
-        this.active -= 1;
+        this.active[job.priority] -= 1;
         this.pump();
       });
   }

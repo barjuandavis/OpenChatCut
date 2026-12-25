@@ -5,14 +5,20 @@ import { mkdir, readFile, readdir, rename, stat, unlink, utimes, writeFile } fro
 import { randomUUID } from 'node:crypto';
 import { extname, join } from 'node:path';
 import { isSafeUploadName, resolveUploadFile, serveDiskFile, uploadDir, uploadReadDirs } from '../media-dir.ts';
-import { derivativeQueue, type DerivativeWork } from '../derivative-queue.ts';
+import { derivativeQueue, type DerivativePriority, type DerivativeWork } from '../derivative-queue.ts';
 import { handlePreviewProxy, handlePreviewProxyFile } from '../preview-proxy.ts';
 import { capturePreviewGenerationEpoch, invalidatePreviewGenerations, isPreviewGenerationCurrent } from '../preview-cache-epoch.ts';
 import { editorCredentialAuthorized } from '../editor-auth.ts';
 import { PEAKS_PER_SECOND, probe, computePeaks, buildFilmstrip, buildFrame } from './media-preview-transforms.ts';
 
 const PREVIEW_TRANSFORM_VERSION = 'preview-v3';
-const DEFAULT_PREVIEW_MAX_BYTES = 512 * 1024 * 1024;
+const DEFAULT_PREVIEW_MAX_BYTES = 10 * 1024 ** 3;
+/** Just built or served: evicting these only makes the client rebuild them. */
+const PREVIEW_RECENT_MS = 10 * 60_000;
+/** Longer than any build may run (PROXY_TIMEOUT_MS is 30 min), so an older temp
+ * was abandoned by a crash or quit, possibly in another server process. */
+const PREVIEW_TEMP_STALE_MS = 60 * 60_000;
+const PREVIEW_TEMP_NAME = /\.[0-9a-f-]{36}\.tmp\.\w+$/;
 const PREVIEW_GC_INTERVAL_MS = 5 * 60_000;
 const PREVIEW_PRUNE_DEBOUNCE_MS = 5_000;
 const activePreviewPaths = new Set<string>();
@@ -63,12 +69,13 @@ export function selectPreviewEvictions(
   entries: PreviewCacheEntry[],
   maxBytes: number,
   protectedPaths: ReadonlySet<string> = new Set(),
+  protectedSince = Infinity,
 ): string[] {
   let total = entries.reduce((sum, entry) => sum + entry.bytes, 0);
   const removed: string[] = [];
   for (const entry of [...entries].sort((a, b) => a.lastAccessedAt - b.lastAccessedAt)) {
     if (total <= maxBytes) break;
-    if (protectedPaths.has(entry.path)) continue;
+    if (protectedPaths.has(entry.path) || entry.lastAccessedAt >= protectedSince) continue;
     removed.push(entry.path);
     total -= entry.bytes;
   }
@@ -99,12 +106,27 @@ async function previewEntries(): Promise<PreviewCacheEntry[]> {
   return entries;
 }
 
-async function prunePreviewCache(protectedPaths: ReadonlySet<string> = new Set()): Promise<void> {
+async function sweepStalePreviewTemps(): Promise<void> {
+  for (const root of uploadReadDirs()) {
+    const dir = previewDir(root);
+    const names = await readdir(dir).catch(() => [] as string[]);
+    await Promise.all(names.filter((name) => PREVIEW_TEMP_NAME.test(name)).map(async (name) => {
+      const path = join(dir, name);
+      const info = await stat(path).catch(() => null);
+      if (!info || Date.now() - info.mtimeMs < PREVIEW_TEMP_STALE_MS || activePreviewPaths.has(path)) return;
+      await unlink(path).catch(() => {});
+    }));
+  }
+}
+
+export async function prunePreviewCache(): Promise<void> {
   if (pruneRunning) return;
   pruneRunning = true;
   try {
-    const protectedAll = new Set([...protectedPaths, ...activePreviewPaths]);
-    const victims = selectPreviewEvictions(await previewEntries(), previewMaxBytes(), protectedAll);
+    await sweepStalePreviewTemps();
+    const victims = selectPreviewEvictions(
+      await previewEntries(), previewMaxBytes(), activePreviewPaths, Date.now() - PREVIEW_RECENT_MS,
+    );
     await Promise.all(victims.map((path) => unlink(path).catch(() => {})));
   } finally {
     pruneRunning = false;
@@ -125,6 +147,7 @@ async function atomicPreviewBuild(path: string, build: (tmp: string) => Promise<
   const extension = extname(path);
   const tmp = `${path}.${randomUUID()}.tmp${extension}`;
   const generation = capturePreviewGenerationEpoch(path);
+  activePreviewPaths.add(tmp);
   try {
     await build(tmp);
     if (!isPreviewGenerationCurrent(generation)) throw new Error('preview source was deleted during generation');
@@ -134,6 +157,8 @@ async function atomicPreviewBuild(path: string, build: (tmp: string) => Promise<
     await unlink(tmp).catch(() => {});
     if (!isPreviewGenerationCurrent(generation)) await unlink(path).catch(() => {});
     throw error;
+  } finally {
+    activePreviewPaths.delete(tmp);
   }
 }
 
@@ -180,7 +205,7 @@ async function runDerivative<T>(
   key: string,
   work: DerivativeWork<T>,
   protectedPath = key,
-  priority: 'high' | 'low' = 'high',
+  priority: DerivativePriority = 'high',
 ): Promise<T> {
   const lease = derivativeQueue.acquire(key, async (signal) => {
     activePreviewPaths.add(protectedPath);
@@ -377,14 +402,7 @@ export function mediaPreviewPlugin(): Plugin {
     configureServer(server) {
       const logError = (message: string) => server.config.logger.error(message);
       const proxyDeps = {
-        resolve: resolveReq, cachePath: previewCachePath, atomicBuild: atomicPreviewBuild,
-        runDerivative: <T>(
-          req: IncomingMessage,
-          res: ServerResponse,
-          key: string,
-          work: DerivativeWork<T>,
-          protectedPath?: string,
-        ) => runDerivative(req, res, key, work, protectedPath, 'low'),
+        resolve: resolveReq, cachePath: previewCachePath, atomicBuild: atomicPreviewBuild, runDerivative,
         serveCached: serveCachedFile, sendJson, logError,
         handleError: (res: ServerResponse, label: string, error: unknown) => handleDerivativeError(res, logError, label, error),
       };
