@@ -22,12 +22,12 @@ human_reviewer: barjuandavis
 openai_subagents: { model: gpt-6.3-astra, reasoningEffort: low }  # All OpenAI child roles, including reviews. Never inherit lead effort.
 roles:                               # single source of truth for model routing (never put IDs in AGENTS.md)
   lead: antigravity/gemini-4-neon    #   PM / orchestrator / synthesis
-  recon:                             #   YAML list: grunt work (thought_level: low)
-    - antigravity/gemini-4-neon (thought_level: low)
+  recon:                             #   YAML list: recon / exploration (Claude Opus 5.6 high)
+    - claudeAgent/claude-opus-5-6 (effort: high)
   builder:                           #   YAML list: executors / implementation (Claude Opus 5.6 high)
     - claudeAgent/claude-opus-5-6 (effort: high)
-  reviewer_code: antigravity/gemini-4-neon (thought_level: medium)  # heavy work: independent adversarial code/guard review + 2-strikes escalation
-  reviewer_ux: antigravity/gemini-4-neon (thought_level: medium)    # heavy work: design, accessibility, and two-way UX copy review
+  reviewer_code: claudeAgent/claude-opus-5-6 (effort: high)  # independent adversarial code/guard review + 2-strikes escalation
+  reviewer_ux: claudeAgent/claude-opus-5-6 (effort: high)    # design, accessibility, and two-way UX copy review
 gate_fast_command: "npm run lint && npx tsc -b"  # fast check per commit (typecheck/lint/unit)
 gate_full_command: "npm test && npm run build"   # full suite once per wave/PR, serially (e2e/db/build)
 prototype_storage: scratch           # scratch | committed (e.g. docs/specs/)
