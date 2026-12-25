@@ -33,6 +33,13 @@ try {
   assert.equal(await rotated.grab(60), null, 'past the end is null, not an error');
   await assert.rejects(openAnalysisFrames('/media/uploads/../secret.mp4'), /src must be/);
 
+  const cancel = new AbortController();
+  const cancellable = await openAnalysisFrames('/media/uploads/slide.mp4', cancel.signal);
+  const pending = cancellable.grab(0.5);
+  cancel.abort();
+  await assert.rejects(pending, { name: 'AbortError' }, 'cancelling kills the running FFmpeg');
+  await assert.rejects(cancellable.grab(0), { name: 'AbortError' }, 'a cancelled source spawns nothing more');
+
   const doc = projectDoc(1080, 1920);
   const timeline = doc.timelines[0]!;
   timeline.fit = 'cover';

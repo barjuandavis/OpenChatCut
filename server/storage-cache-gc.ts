@@ -8,7 +8,7 @@ import { RETAINED_EXPORT_FILENAME } from './plugins/export-runtime.ts';
 import { clearUploadOwner } from './plugins/upload-route-storage.ts';
 
 const NORMALIZED_AUDIO_RE = /^normalized-[0-9a-f-]{36}\.(wav|m4a)$/i;
-const PREVIEW_DERIVATIVE_RE = /\.preview-v3-\d+-\d+\.(waveform-v2\.peaks\.json|strip\.jpg|frame-\d+\.jpg|poster\.jpg|proxy\.mp4|proxy-status\.json)$/i;
+const PREVIEW_DERIVATIVE_RE = /\.preview-v3-\d+-\d+\.(waveform-v2\.peaks\.json|strip\.jpg|frame-\d+\.jpg|poster\.jpg|(?:v\d+\.)?(?:proxy\.mp4|proxy-status\.json))$/i;
 const UPLOAD_PREFIX = '/media/uploads/';
 const DEFAULT_NORMALIZED_MIN_AGE_MS = 10 * 60 * 1000;
 const DEFAULT_TEMP_MIN_AGE_MS = 60 * 60 * 1000;
@@ -237,7 +237,8 @@ async function scanTempDirRecursive(
 
 function ownerAlive(pid: number, mtimeMs: number): boolean {
   // A restarted container reuses its pid; anything older than this process is not ours.
-  if (pid === process.pid) return mtimeMs >= performance.timeOrigin;
+  // The slack absorbs coarse file timestamps and clock adjustments around startup.
+  if (pid === process.pid) return mtimeMs >= performance.timeOrigin - 5_000;
   try {
     process.kill(pid, 0);
     return true;

@@ -180,7 +180,7 @@ export function hydrateProjectDocFromStorage<T>(value: T): T {
     if (item.transcriptRef === 'asset' || typeof item.transcriptRef === 'number') {
       const { transcriptRef, ...rest } = item;
       const transcript = transcriptRef === 'asset' ? asset?.transcript : pool[transcriptRef as number];
-      return transcript ? { ...rest, transcript } : rest;
+      return Array.isArray(transcript) ? { ...rest, transcript } : rest;
     }
     if (!Array.isArray(item.transcript) || item.transcript.length === 0) return item;
     const { transcript } = asset && matchesEntry(item.transcript, asset) ? asset : intern(item.transcript);

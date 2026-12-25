@@ -59,7 +59,7 @@ export function execAudioAssetTool(name: string, args: Args, ctx: AgentContext):
     const error = ensurePlacementTrack(draftCtx, 'audio', requestedTrack);
     if (error) return { error };
     const result = execAudioAssetTool(name, { ...args, createTrackIfMissing: false }, draftCtx);
-    ctx.commands.applyDoc(draft.getDoc());
+    if (!('error' in (result as object))) ctx.commands.applyDoc(draft.getDoc());
     return result;
   }
   if (args.track != null && !resolvedTrack) {

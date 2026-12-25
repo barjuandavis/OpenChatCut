@@ -21,10 +21,11 @@ function parsePgm(data: Buffer): TrackingFrame | null {
 }
 
 // ponytail: one seek per sample (≤151); decode in a single pass if long-GOP sources get too slow.
-function grabFrame(file: string, timeSec: number): Promise<TrackingFrame | null> {
+function grabFrame(file: string, timeSec: number, signal?: AbortSignal): Promise<TrackingFrame | null> {
   // -ss returns the first frame at or after the time; 1ms early keeps a rounded-up time on its own frame.
   const seekSec = timeSec - 0.001;
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const child = spawnMediaProcess(ffmpegBin(), [
       '-nostdin', '-hide_banner', '-loglevel', 'error', ...ffmpegThreadArgs(),
       ...(seekSec > 0 ? ['-ss', seekSec.toFixed(4)] : []),
@@ -34,34 +35,42 @@ function grabFrame(file: string, timeSec: number): Promise<TrackingFrame | null>
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks: Buffer[] = [];
     let stderr = '';
-    const timer = setTimeout(() => child.kill('SIGKILL'), FRAME_TIMEOUT_MS);
+    const kill = () => { child.kill('SIGKILL'); };
+    const timer = setTimeout(kill, FRAME_TIMEOUT_MS);
+    signal?.addEventListener('abort', kill, { once: true });
+    const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', kill); };
     child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
     child.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + String(chunk)).slice(-400); });
-    child.on('error', (error) => { clearTimeout(timer); reject(error); });
+    child.on('error', (error) => { cleanup(); reject(error); });
     child.on('close', (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(parsePgm(Buffer.concat(chunks))); // Nothing decoded = past the end.
+      cleanup();
+      if (signal?.aborted) reject(signal.reason);
+      else if (code === 0) resolve(parsePgm(Buffer.concat(chunks))); // Nothing decoded = past the end.
       else reject(new Error(`ffmpeg frame extraction failed (${code}): ${stderr}`));
     });
   });
 }
 
 /** Open a managed upload (/media/uploads/<name>) as a source of small grayscale frames. */
-export async function openAnalysisFrames(src: string): Promise<TrackingFrameSource> {
+export async function openAnalysisFrames(src: string, signal?: AbortSignal): Promise<TrackingFrameSource> {
   const { file } = await resolveUploadMedia(src);
-  const [info, first] = await Promise.all([probe(file, AbortSignal.timeout(FRAME_TIMEOUT_MS)), grabFrame(file, 0)]);
+  const timeout = AbortSignal.timeout(FRAME_TIMEOUT_MS);
+  const [info, first] = await Promise.all([
+    probe(file, signal ? AbortSignal.any([signal, timeout]) : timeout),
+    grabFrame(file, 0, signal),
+  ]);
   if (!info.width || !info.height || !first) throw new Error(`no readable video frames in ${src}`);
   // ffprobe reports the coded size; FFmpeg decodes rotated video upright.
   const rotated = (info.width > info.height) !== (first.width > first.height) && info.width !== info.height;
   return {
     videoWidth: rotated ? info.height : info.width,
     videoHeight: rotated ? info.width : info.height,
-    grab: (timeSec) => grabFrame(file, timeSec),
+    grab: (timeSec) => grabFrame(file, timeSec, signal),
   };
 }
 
 export async function analyzeMotionOnServer(request: TrackingRequest): Promise<TrackingResult> {
-  return trackFrames(await openAnalysisFrames(request.src), request);
+  return trackFrames(await openAnalysisFrames(request.src, request.signal), request);
 }
 
 export async function openReframeFrames(src: string): Promise<ReframeFrames> {

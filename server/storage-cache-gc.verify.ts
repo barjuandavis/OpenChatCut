@@ -34,6 +34,9 @@ try {
   await utimes(join(mediaDir, orphanM4a), oldTime, oldTime);
 
   await writeFile(join(previewDir, 'clip-source.mp4.preview-v3-1-1.proxy.mp4'), Buffer.alloc(500));
+  await writeFile(join(previewDir, 'clip-source.mp4.preview-v3-1-1.proxy-status.json'), Buffer.alloc(5));
+  await writeFile(join(previewDir, 'clip-source.mp4.preview-v3-1-1.v2.proxy.mp4'), Buffer.alloc(600));
+  await writeFile(join(previewDir, 'clip-source.mp4.preview-v3-1-1.v2.proxy-status.json'), Buffer.alloc(7));
   await writeFile(join(previewDir, 'active-build.tmp.mp4'), Buffer.alloc(77));
   await writeFile(join(previewDir, 'unrelated-note.txt'), Buffer.alloc(50));
 
@@ -44,22 +47,22 @@ try {
   // Without SQLite refs (null), normalized-* files are never marked for deletion.
   const withoutRefs = await inspectStorageCache({ mediaDirs: [mediaDir], tempDir, referencedUploads: null, nowMs: now });
   assert.deepEqual(withoutRefs.normalizedUnused, { files: 0, bytes: 0 });
-  assert.deepEqual(withoutRefs.preview, { files: 1, bytes: 500 });
+  assert.deepEqual(withoutRefs.preview, { files: 4, bytes: 1112 });
   assert.deepEqual(withoutRefs.temp, { files: 1, bytes: 300 });
 
   const refs = new Set([keptNormalized]);
   const summary = await inspectStorageCache({ mediaDirs: [mediaDir], tempDir, referencedUploads: refs, nowMs: now });
   assert.deepEqual(summary.normalizedUnused, { files: 2, bytes: 650 });
-  assert.deepEqual(summary.preview, { files: 1, bytes: 500 });
+  assert.deepEqual(summary.preview, { files: 4, bytes: 1112 });
   assert.deepEqual(summary.temp, { files: 1, bytes: 300 });
-  assert.equal(summary.totalReclaimableFiles, 4);
-  assert.equal(summary.totalReclaimableBytes, 1450);
+  assert.equal(summary.totalReclaimableFiles, 7);
+  assert.equal(summary.totalReclaimableBytes, 2062);
 
   const cleaned = await cleanStorageCache({ mediaDirs: [mediaDir], tempDir, referencedUploads: refs, nowMs: now });
-  assert.equal(cleaned.removedFiles, 4);
-  assert.equal(cleaned.freedBytes, 1450);
+  assert.equal(cleaned.removedFiles, 7);
+  assert.equal(cleaned.freedBytes, 2062);
   assert.deepEqual(cleaned.normalizedRemoved, { files: 2, bytes: 650 });
-  assert.deepEqual(cleaned.previewRemoved, { files: 1, bytes: 500 });
+  assert.deepEqual(cleaned.previewRemoved, { files: 4, bytes: 1112 });
   assert.deepEqual(cleaned.tempRemoved, { files: 1, bytes: 300 });
 
   // Referenced, recent unsaved normalized, user media, unrelated preview files, and recent temp files survive.
@@ -105,7 +108,9 @@ try {
   await symlink(mediaDir, join(deadBundle, 'uploads'), process.platform === 'win32' ? 'junction' : 'dir');
   const previousPidBundle = await entry(`remotion-webpack-bundle-${process.pid}-old`, { 'index.html': oldTime });
   const liveBundle = await entry(`remotion-webpack-bundle-${process.pid}-abc`, { 'index.html': oldTime });
-  await utimes(liveBundle, new Date(), new Date());
+  // Stamped just before startup by a coarse filesystem clock: still ours.
+  const startup = new Date(performance.timeOrigin - 1_000);
+  await utimes(liveBundle, startup, startup);
   const retained = join(tempDir, 'openchatcut-export-11111111-1111-4111-8111-111111111111.mp4');
   await writeFile(retained, Buffer.alloc(10));
   await utimes(retained, oldTime, oldTime);

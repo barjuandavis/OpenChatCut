@@ -179,6 +179,10 @@ const twoPools = { ...doc, timelines: [{ id: 'tl', items: [editedWords, supersed
 const twice = compactProjectDocForStorage(compactProjectDocForStorage(twoPools));
 assert.deepEqual(hydrateProjectDocFromStorage(JSON.parse(JSON.stringify(twice))), twoPools);
 
+// A corrupt or missing pool entry hydrates to no transcript, never to a non-array
+const corruptPool = { ...twoPools, transcriptPool: [{ text: 'bad' }], timelines: [{ id: 'tl', items: [{ id: 'x', transcriptRef: 0 }, { id: 'y', transcriptRef: 9 }] }] };
+assert.deepEqual((hydrateProjectDocFromStorage(corruptPool) as unknown as typeof twoPools).timelines[0]!.items, [{ id: 'x' }, { id: 'y' }]);
+
 // 12. Per-version rows use the same codec as the legacy versions array
 const versionRow = { id: 'v', name: 'Autosave', createdAt: 1, automatic: true, doc: recapDoc };
 const storedRow = JSON.stringify(compactStoredKvValue('version:p1:1-a-v', versionRow));
