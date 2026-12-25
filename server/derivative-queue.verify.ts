@@ -13,7 +13,7 @@
 //      that AbortError.
 // Both are asserted below, along with the cache/error behaviour that must not change.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -28,6 +28,8 @@ process.env.OPENCHATCUT_DATA_DIR = mkdtempSync(join(tmpdir(), 'derivative-queue-
 const { ffmpegBin } = await import('../server/media-binaries.ts');
 const { uploadDir } = await import('../server/media-dir.ts');
 const { DerivativeQueue } = await import('../server/derivative-queue.ts');
+const { readPerfSessionEvents, startPerfRecorder, stopPerfRecorder } = await import('../server/perf-store.ts');
+const { buildFilmstrip } = await import('../server/plugins/media-preview-transforms.ts');
 const {
   handleDerivativeError, isDerivativeCancellation, mediaPreviewPlugin, previewCachePath, prunePreviewCache,
 } = await import('../server/plugins/media-preview.ts');
@@ -116,6 +118,49 @@ for (const concurrency of [1, 2]) {
   finish[1]!();
   await proxies[1]!.promise;
   for (const lease of [...proxies, wave]) lease.release();
+}
+
+// ── 2d. Queued work runs poster > waveform > filmstrip, whatever the arrival order ──
+{
+  const queue = new DerivativeQueue(1);
+  const order: string[] = [];
+  const finish: Array<() => void> = [];
+  const hold = () => new Promise<void>((resolve) => { finish.push(resolve); });
+  const holders = [queue.acquire('running-wave', hold), queue.acquire('running-poster', hold, 'urgent')];
+  const queued = (['bulk', 'high', 'urgent'] as const).map((priority) => (
+    queue.acquire(`queued-${priority}`, async () => { order.push(priority); }, priority)
+  ));
+  await tick();
+  assert.deepEqual(order, [], 'every slot is taken');
+  for (const done of finish) done();
+  await Promise.all([...holders, ...queued].map((lease) => lease.promise));
+  assert.deepEqual(order, ['urgent', 'high', 'bulk']);
+  for (const lease of [...holders, ...queued]) lease.release();
+}
+
+// ── 2e. Long filmstrips block neither a waveform nor a poster ──
+{
+  const queue = new DerivativeQueue(2);
+  const finish: Array<() => void> = [];
+  const running: string[] = [];
+  const hold = (key: string, priority: 'urgent' | 'high' | 'bulk') => queue.acquire(key, () => new Promise<void>((resolve) => {
+    running.push(key);
+    finish.push(resolve);
+  }), priority);
+  const leases = [hold('strip-a', 'bulk'), hold('strip-b', 'bulk'), hold('strip-c', 'bulk')];
+  await tick();
+  assert.deepEqual(running, ['strip-a'], 'filmstrips leave one slot free');
+  leases.push(hold('wave', 'high'), hold('poster', 'urgent'));
+  await tick();
+  assert.deepEqual(running, ['strip-a', 'wave', 'poster'], 'a poster starts at once while the pool is full');
+  for (let index = 0; index < leases.length; index += 1) {
+    finish[index]!();
+    await tick();
+    await tick();
+  }
+  await Promise.all(leases.map((lease) => lease.promise));
+  assert.equal(running.length, 5, 'every filmstrip still runs');
+  for (const lease of leases) lease.release();
 }
 
 // ── 3. AbortError is a retryable "not ready", never a 500 ──
@@ -267,6 +312,27 @@ try {
   const served = await fetch(`${origin}${proxy.previewSrc}`);
   assert.equal(served.status, 200);
   assert.ok((await served.arrayBuffer()).byteLength > 0);
+
+  // A filmstrip costs one extraction and one tile process, not one process per cell,
+  // and shows the same frames as the per-cell build it replaces.
+  const recorder = startPerfRecorder()!;
+  const strip = await fetch(`${origin}/api/filmstrip?src=${encodeURIComponent('/media/uploads/verify-clip.mp4')}`);
+  assert.equal(strip.status, 200);
+  assert.equal(strip.headers.get('content-type'), 'image/jpeg');
+  await recorder.flush();
+  const spawned = (await readPerfSessionEvents(recorder.sessionId))
+    .filter((event) => event.type === 'span' && event.cat === 'process' && event.op.startsWith('ffmpeg'));
+  stopPerfRecorder();
+  assert.equal(spawned.length, 2, `a filmstrip spawned ${spawned.length} ffmpeg processes`);
+  const actual = join(uploads, 'strip-actual.jpg');
+  const expected = join(uploads, 'strip-expected.jpg');
+  await writeFile(actual, Buffer.from(await strip.arrayBuffer()));
+  await buildFilmstrip(join(uploads, 'verify-clip.mp4'), { durationMs: 1000, width: 320, height: 180, hasAudio: false }, expected, new AbortController().signal);
+  // psnr rejects inputs of different sizes, so this also pins the strip geometry.
+  const compare = spawnSync(ffmpegBin(), ['-hide_banner', '-i', actual, '-i', expected, '-lavfi', 'psnr', '-f', 'null', '-'], { encoding: 'utf8' });
+  assert.equal(compare.status, 0, compare.stderr);
+  const psnr = /average:(\S+)/.exec(compare.stderr)?.[1];
+  assert.ok(psnr === 'inf' || Number(psnr) > 35, `filmstrip cells differ from the per-cell build (PSNR ${psnr})`);
 } finally {
   server.close();
   await rm(process.env.OPENCHATCUT_DATA_DIR!, { recursive: true, force: true });

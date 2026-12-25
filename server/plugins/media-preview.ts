@@ -9,6 +9,7 @@ import { derivativeQueue, type DerivativePriority, type DerivativeWork } from '.
 import { handlePreviewProxy, handlePreviewProxyFile } from '../preview-proxy.ts';
 import { capturePreviewGenerationEpoch, invalidatePreviewGenerations, isPreviewGenerationCurrent } from '../preview-cache-epoch.ts';
 import { editorCredentialAuthorized } from '../editor-auth.ts';
+import { buildFilmstripBatched } from '../frame-grid.ts';
 import { PEAKS_PER_SECOND, probe, computePeaks, buildFilmstrip, buildFrame } from './media-preview-transforms.ts';
 
 const PREVIEW_TRANSFORM_VERSION = 'preview-v3';
@@ -301,8 +302,16 @@ async function handleFilmstrip(req: IncomingMessage, res: ServerResponse, logErr
         if (existsSync(cache)) return;
         const probeResult = await probe(hit.file, signal, `${hit.file}\0${hit.source.size}\0${hit.source.mtimeMs}`);
         if (!probeResult.width || !probeResult.height) throw new Error('not a video');
-        await atomicPreviewBuild(cache, (tmp) => buildFilmstrip(hit.file, probeResult, tmp, signal));
-      });
+        await atomicPreviewBuild(cache, async (tmp) => {
+          try {
+            await buildFilmstripBatched(hit.file, probeResult, tmp, signal);
+          } catch (error) {
+            if (signal.aborted) throw error;
+            // e.g. too little memory for the open inputs: one process per cell.
+            await buildFilmstrip(hit.file, probeResult, tmp, signal);
+          }
+        });
+      }, cache, 'bulk');
     }
     if (res.destroyed) return;
     res.statusCode = 200;
@@ -354,7 +363,7 @@ async function handleMediaPoster(req: IncomingMessage, res: ServerResponse, logE
         if (!probeResult.width || !probeResult.height) throw new Error('not a video');
         const time = Math.min(1, Math.max(0, probeResult.durationMs / 2000));
         await atomicPreviewBuild(cache, (tmp) => buildFrame(hit.file, time, tmp, signal));
-      });
+      }, cache, 'urgent');
     }
     if (res.destroyed) return;
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');

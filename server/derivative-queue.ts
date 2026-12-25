@@ -17,7 +17,9 @@ export interface DerivativeLease<T> {
 // still held and its promise is still going to reject with AbortError.
 type JobState = 'queued' | 'running' | 'cancelled' | 'done';
 
-export type DerivativePriority = 'high' | 'low';
+/** Highest first. Posters are urgent, filmstrips are bulk, proxy encodes are low. */
+const PRIORITIES = ['urgent', 'high', 'bulk', 'low'] as const;
+export type DerivativePriority = (typeof PRIORITIES)[number];
 
 interface Job<T> {
   key: string;
@@ -52,9 +54,8 @@ function cancellationError(): Error {
 export class DerivativeQueue {
   readonly concurrency: number;
   private readonly jobs = new Map<string, Job<unknown>>();
-  private readonly highPending: Job<unknown>[] = [];
-  private readonly lowPending: Job<unknown>[] = [];
-  private readonly active: Record<DerivativePriority, number> = { high: 0, low: 0 };
+  private readonly pending: Record<DerivativePriority, Job<unknown>[]> = { urgent: [], high: [], bulk: [], low: [] };
+  private readonly active: Record<DerivativePriority, number> = { urgent: 0, high: 0, bulk: 0, low: 0 };
 
   constructor(concurrency = configuredConcurrency()) {
     const normalized = Number.isFinite(concurrency) ? Math.floor(concurrency) : DEFAULT_DERIVATIVE_CONCURRENCY;
@@ -65,13 +66,11 @@ export class DerivativeQueue {
     const running = this.jobs.get(key) as Job<T> | undefined;
     if (running) {
       running.consumers += 1;
-      if (priority === 'high' && running.priority === 'low' && running.state === 'queued') {
-        const index = this.lowPending.indexOf(running as Job<unknown>);
-        if (index >= 0) {
-          this.lowPending.splice(index, 1);
-          running.priority = 'high';
-          this.highPending.push(running as Job<unknown>);
-        }
+      if (running.state === 'queued' && PRIORITIES.indexOf(priority) < PRIORITIES.indexOf(running.priority)) {
+        this.dequeue(running as Job<unknown>);
+        running.priority = priority;
+        this.pending[priority].push(running as Job<unknown>);
+        this.pump();
       }
       return this.lease(running);
     }
@@ -83,10 +82,9 @@ export class DerivativeQueue {
       work, promise, resolve, reject,
     };
     this.jobs.set(key, job as Job<unknown>);
-    if (priority === 'low') this.lowPending.push(job as Job<unknown>);
-    else this.highPending.push(job as Job<unknown>);
+    this.pending[priority].push(job as Job<unknown>);
     this.pump();
-    const queueDepth = this.highPending.length + this.lowPending.length;
+    const queueDepth = PRIORITIES.reduce((sum, lane) => sum + this.pending[lane].length, 0);
     if (queueDepth) recordPerfSample({ layer: 'server', queueDepth });
     return this.lease(job);
   }
@@ -116,19 +114,34 @@ export class DerivativeQueue {
       job.controller.abort();
       return;
     }
-    const list = job.priority === 'low' ? this.lowPending : this.highPending;
-    const index = list.indexOf(job);
-    if (index >= 0) list.splice(index, 1);
+    this.dequeue(job);
     job.state = 'done';
     if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
     job.reject(cancellationError());
   }
 
-  private pump(): void {
-    // Separate lanes, so a long proxy encode can never hold up a poster,
+  private dequeue(job: Job<unknown>): void {
+    const list = this.pending[job.priority];
+    const index = list.indexOf(job);
+    if (index >= 0) list.splice(index, 1);
+  }
+
+  private hasSlot(priority: DerivativePriority): boolean {
+    // Proxies use a separate slot, so a long encode can never hold up a poster,
     // filmstrip or waveform, even at concurrency 1.
-    while (this.active.high < this.concurrency && this.highPending.length) this.start(this.highPending.shift()!);
-    while (this.active.low < LOW_PRIORITY_CONCURRENCY && this.lowPending.length) this.start(this.lowPending.shift()!);
+    if (priority === 'low') return this.active.low < LOW_PRIORITY_CONCURRENCY;
+    const shared = this.active.urgent + this.active.high + this.active.bulk;
+    // Running jobs are not preempted. One extra slot lets a sub-second poster start
+    // while long jobs fill the pool; filmstrips never take every slot from waveforms.
+    if (priority === 'urgent') return shared < this.concurrency + 1;
+    if (priority === 'bulk' && this.active.bulk >= Math.max(1, this.concurrency - 1)) return false;
+    return shared < this.concurrency;
+  }
+
+  private pump(): void {
+    for (const priority of PRIORITIES) {
+      while (this.pending[priority].length && this.hasSlot(priority)) this.start(this.pending[priority].shift()!);
+    }
   }
 
   private start(job: Job<unknown>): void {

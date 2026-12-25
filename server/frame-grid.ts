@@ -10,7 +10,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ffmpegBin } from './media-binaries.ts';
-import { ffmpegThreadArgs, spawnMediaProcess } from './media-process.ts';
+import { ffmpegThreadArgs, ffmpegThreadCount, spawnMediaProcess } from './media-process.ts';
+import { runPreviewProcess } from './preview-proxy.ts';
 
 export { ffmpegBin } from './media-binaries.ts';
 
@@ -337,6 +338,54 @@ export async function tileContactSheet(cells: GridCell[], opts: TileOptions = {}
     return await readFile(sheet);
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// Same cell geometry as buildFilmstrip (plugins/media-preview-transforms.ts), its fallback.
+const STRIP_HEIGHT = 44;
+const MAX_STRIP_WIDTH = 2048;
+const STRIP_TIMEOUT_MS = 5 * 60_000;
+/** Decoded pixels open at once: 16 inputs at 1080p, 4 at 4K, about 1.3 GB peak either way. */
+const STRIP_BATCH_PIXELS = 16 * 1920 * 1080;
+
+/**
+ * Timeline filmstrip from batched seeks: each ffmpeg process opens the source once per
+ * cell with its own fast `-ss`, so every cell is frame-accurate and no unneeded footage
+ * is read. Software decode on purpose: a hardware session per input took 9 GB at 1080p.
+ */
+export async function buildFilmstripBatched(
+  file: string,
+  source: { durationMs: number; width: number; height: number },
+  out: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const seconds = Math.max(0.001, source.durationMs / 1000);
+  const aspect = source.width > 0 && source.height > 0 ? source.width / source.height : 16 / 9;
+  const cellWidth = Math.max(24, Math.min(160, Math.round(STRIP_HEIGHT * aspect))) & ~1;
+  const count = Math.min(Math.max(8, Math.min(32, Math.round(seconds / 8))), Math.floor(MAX_STRIP_WIDTH / cellWidth));
+  const batch = Math.max(1, Math.floor(STRIP_BATCH_PIXELS / Math.max(1, source.width * source.height)));
+  const threads = String(Math.min(8, ffmpegThreadCount()));
+  const base = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+  const work = await mkdtemp(join(tmpdir(), 'cc-strip-'));
+  try {
+    for (let first = 0; first < count; first += batch) {
+      const times = Array.from({ length: Math.min(batch, count - first) }, (_, i) => ((first + i + 0.5) / count) * seconds);
+      const cells = times.map((_, i) => `[${i}:V:0]trim=end_frame=1,scale=${cellWidth}:${STRIP_HEIGHT}:force_original_aspect_ratio=increase,crop=${cellWidth}:${STRIP_HEIGHT},setsar=1[c${i}]`);
+      await runPreviewProcess(ffmpegBin(), [
+        ...base,
+        ...times.flatMap((time) => ['-threads', threads, '-ss', String(time), '-i', file]),
+        '-filter_complex', `${cells.join(';')};${times.map((_, i) => `[c${i}]`).join('')}concat=n=${times.length}`,
+        '-fps_mode', 'passthrough', '-q:v', '5', '-start_number', String(first), join(work, 'f-%03d.jpg'),
+      ], signal, STRIP_TIMEOUT_MS);
+    }
+    // Cells past the last video frame (longer audio, final partial frame) repeat it, so
+    // the strip always spans the full duration.
+    await runPreviewProcess(ffmpegBin(), [
+      ...base, '-i', join(work, 'f-%03d.jpg'),
+      '-vf', `tpad=stop=${count}:stop_mode=clone,tile=${count}x1`, '-frames:v', '1', '-q:v', '6', out,
+    ], signal, STRIP_TIMEOUT_MS);
+  } finally {
+    await rm(work, { recursive: true, force: true });
   }
 }
 
