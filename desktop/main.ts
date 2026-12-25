@@ -75,7 +75,6 @@ import {
 import { runDesktopSmokeProbe } from './smoke-probe.ts';
 import { exitSmoke, installSmokeWatchdog } from './smoke-lifecycle.ts';
 import { runtimeProfile } from '../server/runtime-profile.ts';
-import { localized } from '../server/ui-locale.ts';
 import { closeSqliteProjectStore } from '../server/storage/sqlite-store.ts';
 import { restartStorage } from './storage-restart-lifecycle.ts';
 import { onAcceptedShutdown } from './storage-restart.ts';
@@ -492,18 +491,16 @@ async function boot(): Promise<void> {
   });
   installPromptClose(win, {
     isRestarting: () => storageRestarts > 0,
+    onCancel: () => {
+      quitting = false;
+      quitReason = 'app-quit';
+    },
     confirmDiscard: async () => {
       const { response } = await dialog.showMessageBox(win, {
         type: 'warning',
-        message: localized({ en: 'Your latest changes are not saved yet', zh: '最近的修改尚未保存' }),
-        detail: localized({
-          en: 'OpenChatCut could not finish saving this project. If you close now, those changes are lost.',
-          zh: 'OpenChatCut 未能完成此工程的保存。现在关闭将丢失这些修改。',
-        }),
-        buttons: [
-          localized({ en: 'Keep editing', zh: '继续编辑' }),
-          localized({ en: 'Close without saving', zh: '不保存并关闭' }),
-        ],
+        message: 'Your latest changes are not saved yet',
+        detail: 'OpenChatCut could not finish saving this project. If you close now, those changes are lost.',
+        buttons: ['Keep editing', 'Close without saving'],
         defaultId: 0,
         cancelId: 0,
         noLink: true,

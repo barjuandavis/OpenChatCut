@@ -14,6 +14,8 @@ interface PromptCloseOptions {
   isRestarting: () => boolean;
   /** Still unsaved after SAVE_WAIT_MS: true closes anyway and loses those edits. */
   confirmDiscard: () => Promise<boolean>;
+  /** Called when the user cancels the close (re-opens the window or keeps editing). */
+  onCancel?: () => void;
   platform?: NodeJS.Platform;
 }
 
@@ -36,15 +38,23 @@ export function installPromptClose(win: BrowserWindow, options: PromptCloseOptio
       setTimeout(() => {
         if (win.isDestroyed()) return;
         // Launching the app again shows the window: the user wants it back.
-        if (win.isVisible()) deadline = 0;
-        else win.close();
+        if (win.isVisible()) {
+          deadline = 0;
+          options.onCancel?.();
+        } else {
+          win.close();
+        }
       }, RETRY_MS);
       return;
     }
     deadline = 0;
     win.show();
     void options.confirmDiscard().then((discard) => {
-      if (discard && !win.isDestroyed()) win.destroy();
+      if (discard) {
+        if (!win.isDestroyed()) win.destroy();
+      } else {
+        options.onCancel?.();
+      }
     });
   });
 }

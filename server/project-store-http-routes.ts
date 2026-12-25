@@ -114,7 +114,11 @@ async function handleGet(
   if (!req.url?.startsWith('/entry?')) return false;
   const key = entryKey(req);
   if (!key) throw new Error('invalid entry key');
-  await splitLegacyVersions(key);
+  try {
+    await splitLegacyVersions(key);
+  } catch (err) {
+    console.warn('[project-store] legacy version split skipped:', err);
+  }
   sendProjectStoreJson(res, 200, await operations.getEntry(key));
   return true;
 }

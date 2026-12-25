@@ -50,7 +50,11 @@ async function dispatchProjectStoreRequest(request: ProjectStoreRequest): Promis
     case 'keys':
       return { keys: await listStoredKeys() };
     case 'entry':
-      await splitLegacyVersions(request.key);
+      try {
+        await splitLegacyVersions(request.key);
+      } catch (err) {
+        console.warn('[project-store] legacy version split skipped:', err);
+      }
       return getStoredEntry(request.key);
     case 'merge':
       return mergeProjectStore(request.entries);
