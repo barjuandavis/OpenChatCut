@@ -156,6 +156,15 @@ export function indexStoreKey(key: string, value: unknown): void {
   }
 }
 
+/** Stored chat/project keys that were never indexed (e.g. imported from the JSON store). */
+export function unindexedStoreKeys(): string[] {
+  const rows = openSearchConnection()?.prepare(
+    `SELECT k FROM kv WHERE (k LIKE 'chat:%' OR k LIKE 'project:%')
+     AND k NOT IN (SELECT k FROM ${STATE_TABLE})`,
+  ).all() as Array<{ k: string }> | undefined;
+  return rows?.map((row) => row.k) ?? [];
+}
+
 /** Drop every search row of a store key (delete/purge paths). */
 export function removeStoreKey(key: string): void {
   const db = openSearchConnection();

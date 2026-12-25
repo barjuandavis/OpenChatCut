@@ -229,6 +229,28 @@ export async function sqliteReadEntry(key: string): Promise<StoredEntryValue> {
   return { found: true, value };
 }
 
+/**
+ * The raw JSON text of each element of a stored array, one at a time; nothing when the row
+ * is absent or not an array. SQLite slices the row, so a huge one is never parsed whole here.
+ * The cursor has its own connection: one left open on the main connection between event-loop
+ * turns would pin a stale snapshot there and make its writes fail as busy.
+ */
+export function* sqliteArrayElements(key: string): Generator<string> {
+  requireDatabase();
+  const reader = new DatabaseSync(storePath(), { readOnly: true });
+  try {
+    const rows = reader.prepare(`
+      SELECT CASE WHEN e.type IN ('true', 'false') THEN e.type
+        WHEN e.type IN ('object', 'array') THEN e.value
+        ELSE json_quote(e.value) END AS v
+      FROM kv, json_each(kv.v) e WHERE kv.k = ? AND substr(kv.v, 1, 1) = '['
+    `).iterate(key) as Iterable<{ v: string }>;
+    for (const row of rows) yield row.v;
+  } finally {
+    reader.close();
+  }
+}
+
 /** Single key write (equivalent of writeStoredEntry). */
 export async function sqliteWriteEntry(key: string, value: unknown): Promise<void> {
   requireDatabase()

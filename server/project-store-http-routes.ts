@@ -5,6 +5,7 @@ import {
   isProjectStoreRequest,
 } from '../shared/project-store-validation.ts';
 import { normalizePerfRoute } from '../shared/perf-profiler.ts';
+import { mergeProjectStore, splitLegacyVersions } from './project-store-bulk.ts';
 import { timePerfSpan, type TimedPerfSpan } from './perf-store.ts';
 import type {
   ProjectStoreMutationResponse,
@@ -24,7 +25,6 @@ export interface ProjectStoreHttpOperations {
   ): Promise<ProjectDocumentMutationResponse>;
   deleteEntry(key: string): Promise<void>;
   getEntry(key: string): Promise<ProjectStoreResponse>;
-  mergeEntries(entries: Record<string, unknown>): Promise<{ entries: Record<string, unknown> }>;
   purgeProject(projectId: string): Promise<void>;
   readSnapshot(prefix?: string, projectId?: string): Promise<ProjectStoreResponse>;
   listKeys?(): Promise<{ keys: string[] }>;
@@ -114,6 +114,7 @@ async function handleGet(
   if (!req.url?.startsWith('/entry?')) return false;
   const key = entryKey(req);
   if (!key) throw new Error('invalid entry key');
+  await splitLegacyVersions(key);
   sendProjectStoreJson(res, 200, await operations.getEntry(key));
   return true;
 }
@@ -177,16 +178,10 @@ async function handleAgentSessionRotate(
   sendProjectStoreJson(res, 200, await operations.rotateAgentSession(body.projectId));
 }
 
-async function handleMerge(
-  req: IncomingMessage,
-  res: ServerResponse,
-  operations: ProjectStoreHttpOperations,
-): Promise<void> {
+async function handleMerge(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const body = await readBody(req);
   if (!isProjectStoreEntries(body.entries)) throw new Error('invalid project store entries');
-  const merged = await operations.mergeEntries(body.entries);
-  const projects = merged.entries.projects;
-  sendProjectStoreJson(res, 200, { version: 1, entries: projects === undefined ? {} : { projects } });
+  sendProjectStoreJson(res, 200, await mergeProjectStore(body.entries));
 }
 
 async function handleProjectPurge(
@@ -213,7 +208,7 @@ async function handlePost(
   else if (req.url === '/agent-runtime/lease') await handleAgentRunLease(req, res, operations);
   else if (req.url === '/export-recovery/lease') await handleExportRecoveryLease(req, res, operations);
   else if (req.url === '/agent-session/rotate') await handleAgentSessionRotate(req, res, operations);
-  else if (req.url === '/merge') await handleMerge(req, res, operations);
+  else if (req.url === '/merge') await handleMerge(req, res);
   else if (req.url === '/project/purge') await handleProjectPurge(req, res, operations);
   else if (req.url === '/semantic-vectors/upsert') await handleSemanticVectors(req, res, operations, 'semantic-vectors-upsert');
   else if (req.url === '/semantic-vectors/search') await handleSemanticVectors(req, res, operations, 'semantic-vectors-search');

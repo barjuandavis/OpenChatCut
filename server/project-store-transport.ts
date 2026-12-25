@@ -4,6 +4,7 @@ import type {
 } from '../shared/project-store-transport.ts';
 import { isProjectStoreRequest } from '../shared/project-store-validation.ts';
 import { timePerfSpan } from './perf-store.ts';
+import { mergeProjectStore, splitLegacyVersions } from './project-store-bulk.ts';
 import { projectStoreEntryOp } from './project-store-http-routes.ts';
 import {
   clearSemanticVectors,
@@ -17,7 +18,6 @@ import {
   deleteStoredEntry,
   getStoredEntry,
   listStoredKeys,
-  mergeStoredEntries,
   readStore,
   rotateAgentSession,
   setStoredEntry,
@@ -50,15 +50,10 @@ async function dispatchProjectStoreRequest(request: ProjectStoreRequest): Promis
     case 'keys':
       return { keys: await listStoredKeys() };
     case 'entry':
+      await splitLegacyVersions(request.key);
       return getStoredEntry(request.key);
-    case 'merge': {
-      const merged = await mergeStoredEntries(request.entries);
-      const projects = merged.entries.projects;
-      return {
-        version: 1,
-        entries: projects === undefined ? {} : { projects },
-      };
-    }
+    case 'merge':
+      return mergeProjectStore(request.entries);
     case 'agent-runtime-write':
       return writeAgentRuntime(request);
     case 'project-document-write':

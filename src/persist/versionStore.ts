@@ -41,17 +41,26 @@ function toValidVersion(v: unknown): ProjectVersion | null {
   };
 }
 
+/** The store splits a legacy array into rows when it is read, so list keys again afterwards.
+ * `legacy` is whatever stayed behind: unreadable entries, or everything without a server. */
+async function readVersionKeys(projectId: string): Promise<{ keys: Set<string>; legacy: unknown }> {
+  const legacyKey = legacyVersionsKey(projectId);
+  const keys = new Set(await idbKeys());
+  if (!keys.has(legacyKey)) return { keys, legacy: undefined };
+  const legacy = await idbGet<unknown>(legacyKey);
+  return { keys: new Set(await idbKeys()), legacy };
+}
+
 /** Raw snapshots for conservative media-reference collection, including unreadable versions.
  * Unlike the display list, this read does not swallow storage errors. */
 export async function loadRawVersions(projectId: string): Promise<unknown[]> {
-  const keys = new Set(await idbKeys());
+  const { keys, legacy } = await readVersionKeys(projectId);
   const raw: unknown[] = [];
   for (const row of versionRows(keys, projectId)) {
     const entry = await idbGet<unknown>(row.key);
     if (entry !== undefined) raw.push(entry);
   }
-  if (!keys.has(legacyVersionsKey(projectId))) return raw;
-  const legacy = await idbGet<unknown>(legacyVersionsKey(projectId));
+  if (legacy === undefined) return raw;
   if (!Array.isArray(legacy)) return [...raw, legacy];
   // An interrupted split leaves a snapshot in both places; the row wins.
   return [...raw, ...legacy.filter((entry) => {
@@ -97,9 +106,8 @@ function serializeMutation<T>(projectId: string, operation: () => Promise<T>): P
 /** The project's rows, after splitting a legacy array into them. Rows land before
  * the legacy row shrinks, so an interruption duplicates snapshots, never drops one. */
 async function splitVersionRows(projectId: string): Promise<VersionRow[]> {
-  const keys = new Set(await idbKeys());
+  const { keys, legacy } = await readVersionKeys(projectId);
   const legacyKey = legacyVersionsKey(projectId);
-  const legacy = keys.has(legacyKey) ? await idbGet<unknown>(legacyKey) : undefined;
   if (Array.isArray(legacy)) {
     // Entries this build cannot parse (usually from a newer build) stay put verbatim.
     const kept: unknown[] = [];
