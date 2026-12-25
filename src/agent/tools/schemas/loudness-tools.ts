@@ -32,7 +32,7 @@ export const LOUDNESS_TOOL_SCHEMAS: AgentToolSchema[] = [
   {
     name: 'measure_loudness',
     description:
-      'Read-only broadcast loudness measurement (ITU-R BS.1770 / EBU R128 via FFmpeg ebur128) for audio and video clips or library assets. Returns integrated LUFS, LRA (LU), true peak (dBTP), and max momentary/short-term LUFS without mutating the timeline. Omit itemId/assetId/src to measure all audio and video clips on the active timeline.',
+      'Read-only broadcast loudness measurement (ITU-R BS.1770 / EBU R128 via FFmpeg ebur128) for audio and video clips or library assets. Returns integrated LUFS, LRA (LU), true peak (dBTP), and max momentary/short-term LUFS without mutating the timeline. A null field means not measurable (no audio, silence, or a window too short: 0.4s for integrated, 3s for LRA/short-term). Omit itemId/assetId/src to measure all audio and video clips on the active timeline.',
     input_schema: {
       type: 'object',
       properties: {

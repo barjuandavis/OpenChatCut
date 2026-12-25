@@ -10,6 +10,8 @@ import { previewCachePath } from './plugins/media-preview.ts';
 
 const EBUR128_TIMEOUT_MS = 5 * 60_000;
 const INVALID_LUFS_FLOOR = -100;
+/** BS.1770 absolute gate: FFmpeg prints exactly this when no block passed it (silence or < 400 ms). */
+const ABSOLUTE_GATE_LUFS = -70;
 
 export interface LoudnessMeasurement {
   hasAudio: boolean;
@@ -107,12 +109,16 @@ export function createEbur128Accumulator(): Ebur128Accumulator {
       }
     },
     finish() {
+      // FFmpeg prints placeholders, not measurements, for windows it cannot measure:
+      // -70 LUFS when nothing passes the gate, 0 LUFS range bounds under 3 s.
+      const hasIntegrated = integratedLufs !== null && integratedLufs > ABSOLUTE_GATE_LUFS;
+      const hasRange = lraLowLufs !== 0 || lraHighLufs !== 0;
       return {
-        integratedLufs: integratedLufs !== null && integratedLufs > INVALID_LUFS_FLOOR ? round1(integratedLufs) : null,
-        thresholdLufs: thresholdLufs !== null && thresholdLufs > INVALID_LUFS_FLOOR ? round1(thresholdLufs) : null,
-        lraLu: lraLu !== null ? round1(lraLu) : null,
-        lraLowLufs: lraLowLufs !== null && lraLowLufs > INVALID_LUFS_FLOOR ? round1(lraLowLufs) : null,
-        lraHighLufs: lraHighLufs !== null && lraHighLufs > INVALID_LUFS_FLOOR ? round1(lraHighLufs) : null,
+        integratedLufs: hasIntegrated && integratedLufs !== null ? round1(integratedLufs) : null,
+        thresholdLufs: hasIntegrated && thresholdLufs !== null ? round1(thresholdLufs) : null,
+        lraLu: hasRange && lraLu !== null ? round1(lraLu) : null,
+        lraLowLufs: hasRange && lraLowLufs !== null ? round1(lraLowLufs) : null,
+        lraHighLufs: hasRange && lraHighLufs !== null ? round1(lraHighLufs) : null,
         truePeakDbtp: truePeakDbtp !== null && truePeakDbtp > INVALID_LUFS_FLOOR ? round1(truePeakDbtp) : null,
         momentaryMaxLufs: momentaryMax !== null ? round1(momentaryMax) : null,
         shortTermMaxLufs: shortTermMax !== null ? round1(shortTermMax) : null,

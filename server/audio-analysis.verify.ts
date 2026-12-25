@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { parseEbur128Output } from './audio-analysis.ts';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { measureLoudnessFile, parseEbur128Output } from './audio-analysis.ts';
+import { ffmpegBin } from './media-binaries.ts';
 import { execLoudnessToolWithDeps, sliceWaveformWindow } from '../src/agent/tools/loudness-tools.ts';
 import { detectSilenceSpansFromWaveform, execSilenceToolWithDeps } from '../src/agent/tools/silence-tools.ts';
 import type { AgentContext } from '../src/agent/context.ts';
@@ -138,5 +143,40 @@ assert.equal(dryRunRes.ok, true);
 assert.equal(dryRunRes.dryRun, true);
 assert.equal(dryRunRes.mode, 'waveform_envelope');
 assert.equal(dryRunRes.wouldEdit.length, 1);
+
+// 5. Real FFmpeg: a 1 kHz stereo sine at -23 dBFS reads -23 LUFS (EBU Tech 3341) from audio and video files
+const dir = mkdtempSync(join(tmpdir(), 'occ-loudness-'));
+try {
+  const fixture = (name: string, ...args: string[]): string => {
+    const file = join(dir, name);
+    const made = spawnSync(ffmpegBin(), ['-nostdin', '-v', 'error', ...args, file], { encoding: 'utf8' });
+    assert.equal(made.status, 0, made.stderr);
+    return file;
+  };
+  const sine = '0.070795*sin(2*PI*1000*t)';
+  const tone = ['-f', 'lavfi', '-i', `aevalsrc='${sine}|${sine}':s=48000:d=4`];
+  const picture = ['-f', 'lavfi', '-i', 'color=s=64x64:r=10:d=4'];
+  const wav = fixture('tone.wav', ...tone);
+  for (const file of [wav, fixture('tone.mp4', ...picture, ...tone, '-c:a', 'aac')]) {
+    const measured = await measureLoudnessFile(file);
+    for (const key of ['integratedLufs', 'momentaryMaxLufs', 'shortTermMaxLufs'] as const) {
+      assert.ok(Math.abs(measured[key]! + 23) <= 0.2, `${file} ${key}: ${measured[key]}`);
+    }
+    assert.ok(Math.abs(measured.truePeakDbtp! + 23) <= 1.5, `${file} true peak: ${measured.truePeakDbtp}`);
+    assert.ok(measured.lraLu! <= 0.2);
+  }
+  assert.equal((await measureLoudnessFile(fixture('mute.mp4', ...picture))).hasAudio, false);
+
+  // Unmeasurable windows report null, never FFmpeg's -70 / 0 LUFS placeholders
+  const tooShort = await measureLoudnessFile(wav, { durationSec: 0.2 });
+  assert.equal(tooShort.integratedLufs, null);
+  assert.equal(tooShort.thresholdLufs, null);
+  assert.ok(tooShort.truePeakDbtp !== null, 'true peak is still measurable');
+  const underRangeWindow = await measureLoudnessFile(wav, { durationSec: 2 });
+  assert.equal(underRangeWindow.integratedLufs, -23);
+  assert.deepEqual([underRangeWindow.lraLu, underRangeWindow.lraLowLufs, underRangeWindow.lraHighLufs], [null, null, null]);
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
 
 console.log('audio-analysis verify: all assertions passed');

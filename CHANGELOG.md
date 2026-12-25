@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Gemini transcription no longer fails on long recordings while Google answers `503 service_unavailable`: a recording over 2 minutes is then sent in pieces cut at pauses, with word times kept (without speaker labels). External agents can wait up to 10 minutes for a transcription.
 - A failed cloud transcription now says why (refused key, unknown model, rejected request, overloaded provider, no connection) with the HTTP status, instead of always pointing at the settings and audio format.
 - `manage_transcript`, `edit_gap` and `clean_script` accept `itemId` without `track` in projects that have no audio track.
+- `measure_loudness` returns `null` instead of FFmpeg's placeholder values (`-70` LUFS, `0` LUFS range bounds) when a clip is silent or too short to measure.
 
 ## [0.2.17] - 2026-10-15
 
