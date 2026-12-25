@@ -16,6 +16,7 @@ import {
 } from 'electron';
 import { buildTextContextMenuTemplate } from './context-menu.ts';
 import { startEmbeddedServer } from './embedded-server.ts';
+import { markMainMilestone, startMainProfiler } from './perf-main.ts';
 import { createTransparentMovProxy, importLocalMedia } from '../server/local-media-import.ts';
 import {
   createLocalMediaImportHandler,
@@ -361,6 +362,7 @@ async function boot(): Promise<void> {
   const t0 = Date.now();
   await app.whenReady();
   const tReady = Date.now();
+  markMainMilestone('app_ready');
   const devOrigin = resolveDesktopDevOrigin({
     configuredDevUrl: process.env.CC_DESKTOP_DEV_URL,
     packaged: app.isPackaged,
@@ -391,6 +393,7 @@ async function boot(): Promise<void> {
     runtimePrepPromise,
   ]);
   const tServices = Date.now();
+  markMainMilestone('embedded_server_ready');
   registerDesktopHandlers(origin);
   installProjectStoreIpc(origin);
   installEditorAuthIpc(origin);
@@ -465,6 +468,8 @@ async function boot(): Promise<void> {
       backgroundThrottling: false,
     },
   });
+  markMainMilestone('window_created');
+  win.webContents.once('did-finish-load', () => markMainMilestone('did_finish_load'));
   if (shouldShowOnReady) {
     win.once('ready-to-show', () => {
       if (!win.isDestroyed() && !win.isVisible()) win.show();
@@ -598,6 +603,7 @@ if (SMOKE) {
 }
 
 if (hasSingleInstanceLock) {
+  startMainProfiler();
   boot().catch((err) => {
     const detail = err instanceof Error ? err.message : String(err);
     recordLifecycle('boot-failed', detail);

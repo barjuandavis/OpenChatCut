@@ -5,6 +5,7 @@
 // Getter reads keystore immediately - the next request will take effect after the setting panel is saved, no need to restart.
 import type { Plugin } from "vite";
 import { crossOriginIsolationPlugin } from "./cross-origin-isolation.ts";
+import { perfProfilerPlugin } from './perf-profiler.ts';
 import { storageLifecyclePlugin } from './storage-lifecycle.ts';
 import { projectStorePlugin } from "./project-store-plugin.ts";
 import { projectPosterPlugin } from "./project-poster.ts";
@@ -65,6 +66,7 @@ import { systemFontsPlugin } from './system-fonts.ts';
 export function serverPlugins(options: { projectStoreHttp?: boolean } = {}): Plugin[] {
   installSystemProxy();
   return [
+    perfProfilerPlugin(), // First: it times every middleware mounted after it.
     requestShapeGatePlugin(),
     systemFontsPlugin(),
     crossOriginIsolationPlugin(),

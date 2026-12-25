@@ -10,6 +10,8 @@ import {
   type StdioPipe,
 } from 'node:child_process';
 import { availableParallelism, constants, setPriority } from 'node:os';
+import { basename } from 'node:path';
+import { recordPerfSample, recordPerfSpan } from './perf-store.ts';
 
 const activeMediaProcesses = new Set<ChildProcess>();
 let mediaStartsPaused = false;
@@ -74,9 +76,18 @@ export function spawnMediaProcess(
   options: SpawnOptions = {},
 ): ChildProcess {
   if (mediaStartsPaused) throw new Error(localized({ en: 'New media processing is paused while restarting for storage migration.', zh: '存储迁移重启中，已暂停新的媒体处理。' }));
+  const started = performance.now();
   const child = spawn(command, args, withWindowsHide(options));
   activeMediaProcesses.add(child);
-  child.once('close', () => activeMediaProcesses.delete(child));
+  recordPerfSample({ layer: 'server', activeFfmpeg: activeMediaProcesses.size });
+  child.once('close', (exitCode, signal) => {
+    activeMediaProcesses.delete(child);
+    recordPerfSpan({
+      layer: 'server', cat: 'process', op: basename(command).replace(/\.exe$/i, ''),
+      durMs: performance.now() - started, ok: exitCode === 0,
+      meta: { exitCode, signal, stillActive: activeMediaProcesses.size },
+    });
+  });
   child.once('error', () => activeMediaProcesses.delete(child));
   if (child.pid !== undefined) {
     try {

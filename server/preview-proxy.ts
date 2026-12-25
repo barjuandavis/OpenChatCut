@@ -4,6 +4,7 @@ import { readFile, unlink, writeFile } from 'node:fs/promises';
 import type { DerivativePriority } from './derivative-queue.ts';
 import { ffmpegBin, ffprobeBin } from './media-binaries.ts';
 import { ffmpegThreadArgs, spawnMediaProcess } from './media-process.ts';
+import { recordPerfSpan } from './perf-store.ts';
 
 const PROBE_TIMEOUT_MS = 60_000;
 const PROXY_TIMEOUT_MS = 30 * 60_000;
@@ -232,11 +233,18 @@ async function buildProxy(
   const ready = { status: 'ready', reason, previewSrc: proxyFileUrl(src) } as const;
   if (existsSync(proxyPath)) return ready;
   await unlink(statusPath).catch(() => {});
+  const started = performance.now();
+  const record = (ok: boolean) => recordPerfSpan({
+    layer: 'server', cat: 'proxy', op: 'proxy.build', durMs: performance.now() - started, ok,
+    meta: { reason, sourceMB: Math.round(hit.source.size / 1e6), cancelled: signal.aborted },
+  });
   try {
     await deps.atomicBuild(proxyPath, (tmp) => buildPreviewProxy(hit.file, tmp, signal));
     await unlink(statusPath).catch(() => {});
+    record(true);
     return ready;
   } catch (error) {
+    record(false);
     if (signal.aborted) throw error;
     const message = error instanceof Error ? error.message : String(error);
     await deps.atomicBuild(statusPath, (tmp) => writeFile(tmp, JSON.stringify({ reason, error: message })));
@@ -262,7 +270,16 @@ export async function handlePreviewProxy(
     // not needed must not wait minutes behind another clip's transcode.
     const { source, reason, proxy } = await deps.runDerivative(
       req, res, `${proxyPath}#${force ? 'force' : 'inspect'}`,
-      (signal) => inspectProxy(hit, src, force, proxyPath, statusPath, signal), proxyPath, 'high',
+      async (signal) => {
+        const started = performance.now();
+        const inspected = await inspectProxy(hit, src, force, proxyPath, statusPath, signal);
+        recordPerfSpan({
+          layer: 'server', cat: 'proxy', op: 'proxy.inspect', durMs: performance.now() - started, ok: true,
+          // ready = cache hit, not-needed = skipped, miss = a build follows.
+          meta: { result: inspected.proxy?.status ?? 'miss', reason: inspected.reason, force },
+        });
+        return inspected;
+      }, proxyPath, 'high',
     );
     if (res.destroyed) return; // left while sharing the probe: nobody to build for
     const payload: ProxyPayload = {

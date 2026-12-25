@@ -11,6 +11,7 @@ import {
 } from '../media-acceleration.ts';
 import { ensureRemotionBinaries } from '../../desktop/remotion-binaries.ts';
 import { ffmpegBin } from '../media-binaries.ts';
+import { timePerfSpan } from '../perf-store.ts';
 import {
   createExportFailure,
   exportFailureFrom,
@@ -93,12 +94,15 @@ export async function renderExportPlan(
   signal?.throwIfAborted();
   const retimed = plan.retimeFps ? `${filepath}.retimed.${plan.media.ext}` : null;
   let failureStage: ExportFailureStage = 'render';
+  const perfSpan = (op: string) => ({
+    cat: 'export', op, minMs: 0, meta: { codec: plan.media.codec, frames: plan.totalFrames, scale: plan.scale ?? null },
+  });
   try {
     update({ phase: 'preparing', progress: 4, processedFrames: 0, totalFrames: plan.totalFrames });
     await mkdir(dirname(filepath), { recursive: true });
     signal?.throwIfAborted();
     update({ phase: 'rendering', progress: 8 });
-    const rendered = await renderTimeline({
+    const rendered = await timePerfSpan(perfSpan('export.render'), async () => renderTimeline({
       state: plan.state,
       project: plan.project,
       timelineId: plan.timelineId,
@@ -110,23 +114,24 @@ export async function renderExportPlan(
       ...await h264RenderOptions(plan.media.codec, plan.encoder),
       onProgress: createRenderProgress(update, plan.totalFrames, plan.retimeFps ? 84 : 90),
       signal,
-    }) as Partial<H264EncoderOutcome>;
+    })) as Partial<H264EncoderOutcome>;
     signal?.throwIfAborted();
     let outcome = rendered.encoder ? { encoder: rendered.encoder, ...(rendered.encoderFallbackReason ? { encoderFallbackReason: rendered.encoderFallbackReason } : {}) } : undefined;
     if (retimed && plan.retimeFps) {
       failureStage = 'encode';
       update({ phase: 'finalizing', progress: 93, processedFrames: plan.totalFrames });
       const outputSize = exportOutputSize(plan.state, plan.scale);
-      outcome = finalH264EncoderOutcome(outcome, await retimeFps(
+      const targetFps = plan.retimeFps;
+      outcome = finalH264EncoderOutcome(outcome, await timePerfSpan(perfSpan('export.retime'), () => retimeFps(
         filepath,
         retimed,
-        plan.retimeFps,
+        targetFps,
         plan.media.codec as 'h264' | 'vp8',
-        plan.videoBitrate ?? resolveH264TargetBitrate({ ...outputSize, fps: plan.retimeFps }),
+        plan.videoBitrate ?? resolveH264TargetBitrate({ ...outputSize, fps: targetFps }),
         outputSize,
         signal,
         plan.encoder,
-      ));
+      )));
       signal?.throwIfAborted();
       await unlink(filepath).catch(() => {});
       await rename(retimed, filepath);

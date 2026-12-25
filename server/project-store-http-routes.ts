@@ -4,6 +4,8 @@ import {
   isProjectStoreKey,
   isProjectStoreRequest,
 } from '../shared/project-store-validation.ts';
+import { normalizePerfRoute } from '../shared/perf-profiler.ts';
+import { timePerfSpan, type TimedPerfSpan } from './perf-store.ts';
 import type {
   ProjectStoreMutationResponse,
   ProjectDocumentMutationResponse,
@@ -68,7 +70,15 @@ export function sendProjectStoreJson(res: ServerResponse, status: number, body: 
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Cache-Control', 'no-store');
-  res.end(JSON.stringify(body));
+  const text = JSON.stringify(body) ?? '';
+  // Node would derive the same header; setting it lets the profiler read the size.
+  res.setHeader('Content-Length', Buffer.byteLength(text));
+  res.end(text);
+}
+
+/** Profiler label of a single-entry operation, e.g. `set:version`; never the full key. */
+export function projectStoreEntryOp(operation: string, key: string): string {
+  return `${operation}:${key.split(':', 1)[0]}`;
 }
 
 function entryKey(req: IncomingMessage): string | null {
@@ -217,6 +227,7 @@ async function handleEntryMutation(
   req: IncomingMessage,
   res: ServerResponse,
   operations: ProjectStoreHttpOperations,
+  span: TimedPerfSpan,
 ): Promise<boolean> {
   if (req.method === 'PUT' && req.url === '/entry') {
     const body = await readBody(req);
@@ -224,6 +235,7 @@ async function handleEntryMutation(
     if (isProjectDocumentKey(body.key)) {
       throw new Error('project document writes require authoritative ownership');
     }
+    span.op = projectStoreEntryOp('set', body.key);
     await operations.setEntry(body.key, body.value);
     sendProjectStoreJson(res, 200, { ok: true });
     return true;
@@ -257,8 +269,24 @@ export async function routeProjectStoreRequest(
   res: ServerResponse,
   operations: ProjectStoreHttpOperations,
 ): Promise<void> {
-  if (await handleGet(req, res, operations)) return;
-  if (await handlePost(req, res, operations)) return;
-  if (await handleEntryMutation(req, res, operations)) return;
-  sendProjectStoreJson(res, 405, { error: 'method not allowed' });
+  const span = projectStorePerfSpan(req);
+  await timePerfSpan(span, async () => {
+    const answered = await handleGet(req, res, operations)
+      || await handlePost(req, res, operations)
+      || await handleEntryMutation(req, res, operations, span);
+    if (!answered) sendProjectStoreJson(res, 405, { error: 'method not allowed' });
+    const bytes = Number(req.method === 'GET' ? res.getHeader('Content-Length') : req.headers['content-length']);
+    span.meta = { bytes };
+  });
+}
+
+/** Same operation names as the desktop IPC transport (project-store-transport.ts). */
+function projectStorePerfSpan(req: IncomingMessage): TimedPerfSpan {
+  const url = new URL(req.url || '/', 'http://localhost');
+  const key = url.searchParams.get('key');
+  const path = normalizePerfRoute(url.pathname).slice(1).replaceAll('/', '-');
+  const op = path === 'entry' && key
+    ? projectStoreEntryOp(req.method === 'DELETE' ? 'delete' : 'entry', key)
+    : path || 'snapshot';
+  return { cat: 'project-store', op, minMs: op === 'project-document-write' ? 0 : undefined };
 }

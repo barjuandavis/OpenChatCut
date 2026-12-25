@@ -3,6 +3,8 @@ import type {
   ProjectStoreResponse,
 } from '../shared/project-store-transport.ts';
 import { isProjectStoreRequest } from '../shared/project-store-validation.ts';
+import { timePerfSpan } from './perf-store.ts';
+import { projectStoreEntryOp } from './project-store-http-routes.ts';
 import {
   clearSemanticVectors,
   pruneSemanticVectors,
@@ -27,7 +29,21 @@ export async function executeProjectStoreRequest(
   value: unknown,
 ): Promise<ProjectStoreResponse> {
   if (!isProjectStoreRequest(value)) throw new Error('invalid project store request');
-  const request: ProjectStoreRequest = value;
+  return timePerfSpan(projectStorePerfSpan(value), () => dispatchProjectStoreRequest(value));
+}
+
+/** The label matches the HTTP transport's: operation, plus the entry namespace for single keys. */
+function projectStorePerfSpan(request: ProjectStoreRequest) {
+  const { operation } = request;
+  const single = operation === 'entry' || operation === 'set' || operation === 'delete';
+  return {
+    cat: 'project-store',
+    op: single ? projectStoreEntryOp(operation, request.key) : operation,
+    minMs: operation === 'project-document-write' ? 0 : undefined,
+  };
+}
+
+async function dispatchProjectStoreRequest(request: ProjectStoreRequest): Promise<ProjectStoreResponse> {
   switch (request.operation) {
     case 'snapshot':
       return readStore(request.prefix, request.projectId);

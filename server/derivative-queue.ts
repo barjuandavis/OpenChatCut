@@ -1,3 +1,5 @@
+import { recordPerfSample, recordPerfSpan } from './perf-store.ts';
+
 const DEFAULT_DERIVATIVE_CONCURRENCY = 2;
 export const MAX_DERIVATIVE_CONCURRENCY = 4;
 /** Preview proxies encode for minutes; they get one slot of their own. */
@@ -21,6 +23,7 @@ interface Job<T> {
   key: string;
   priority: DerivativePriority;
   state: JobState;
+  queuedAt: number;
   consumers: number;
   controller: AbortController;
   work: DerivativeWork<T>;
@@ -33,6 +36,11 @@ function configuredConcurrency(value = process.env.OPENCHATCUT_DERIVATIVE_CONCUR
   const parsed = Number.parseInt(value ?? '', 10);
   if (!Number.isFinite(parsed)) return DEFAULT_DERIVATIVE_CONCURRENCY;
   return Math.max(1, Math.min(MAX_DERIVATIVE_CONCURRENCY, parsed));
+}
+
+/** Profiler label from the cache path (media-preview.ts previewCachePath), never the file name. */
+function derivativeKind(key: string): string {
+  return /[.:]preview-v\d+-\d+-\d+[.:](?:v\d+\.)?([a-z]+)/.exec(key)?.[1] ?? 'other';
 }
 
 function cancellationError(): Error {
@@ -71,13 +79,15 @@ export class DerivativeQueue {
     let reject!: (error: unknown) => void;
     const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
     const job: Job<T> = {
-      key, priority, state: 'queued', consumers: 1, controller: new AbortController(),
+      key, priority, state: 'queued', queuedAt: performance.now(), consumers: 1, controller: new AbortController(),
       work, promise, resolve, reject,
     };
     this.jobs.set(key, job as Job<unknown>);
     if (priority === 'low') this.lowPending.push(job as Job<unknown>);
     else this.highPending.push(job as Job<unknown>);
     this.pump();
+    const queueDepth = this.highPending.length + this.lowPending.length;
+    if (queueDepth) recordPerfSample({ layer: 'server', queueDepth });
     return this.lease(job);
   }
 
@@ -124,10 +134,20 @@ export class DerivativeQueue {
   private start(job: Job<unknown>): void {
     job.state = 'running';
     this.active[job.priority] += 1;
+    const started = performance.now();
+    let ok = true;
     void Promise.resolve()
       .then(() => job.work(job.controller.signal))
-      .then(job.resolve, job.reject)
+      .then(job.resolve, (error: unknown) => { ok = false; job.reject(error); })
       .finally(() => {
+        const durMs = performance.now() - started;
+        const waitMs = started - job.queuedAt;
+        if (!ok || durMs + waitMs >= 10) {
+          recordPerfSpan({
+            layer: 'server', cat: 'derivative', op: derivativeKind(job.key), durMs, waitMs, ok,
+            meta: { lane: job.priority, cancelled: job.controller.signal.aborted },
+          });
+        }
         job.state = 'done';
         if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
         this.active[job.priority] -= 1;

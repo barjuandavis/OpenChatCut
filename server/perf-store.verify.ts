@@ -1,0 +1,180 @@
+// Runnable check: `npx tsx server/perf-store.verify.ts`.
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { ViteDevServer } from 'vite';
+import type { PerfEvent } from '../shared/perf-profiler.ts';
+
+// The profile directory comes from the runtime profile, resolved when perf-store loads.
+const root = mkdtempSync(join(tmpdir(), 'occ-perf-store-'));
+process.env.OPENCHATCUT_DATA_DIR = root;
+delete process.env.OPENCHATCUT_PROFILER;
+delete process.env.OPENCHATCUT_EDITOR_URL;
+const store = await import('./perf-store.ts');
+const { perfProfilerPlugin } = await import('./plugins/perf-profiler.ts');
+const { createMiniConnect } = await import('../desktop/mini-connect.ts');
+
+const lines = (path: string) => readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as PerfEvent);
+const span = (durMs: number, ok = true) => ({ layer: 'server' as const, cat: 'c', op: 'op', durMs, ok });
+
+try {
+  const dir = store.perfProfileDir();
+  assert.equal(dir, join(root, 'profiles'));
+
+  // Kill switch, and nothing recorded before a host starts a session.
+  for (const value of ['0', 'false', 'OFF']) assert.equal(store.perfProfilerEnabled(value), false);
+  for (const value of [undefined, '', '1']) assert.equal(store.perfProfilerEnabled(value), true);
+  process.env.OPENCHATCUT_PROFILER = '0';
+  assert.equal(store.startPerfRecorder(), null);
+  store.recordPerfSpan(span(500));
+  assert.equal(store.recordPerfStall({ layer: 'main', kind: 'user_mark' }), null);
+  assert.equal(store.ingestPerfEvents([{ type: 'span' }]), 0);
+  assert.equal(await store.timePerfSpan({ cat: 'c', op: 'op' }, async () => 7), 7);
+  delete process.env.OPENCHATCUT_PROFILER;
+  store.recordPerfSpan(span(500));
+  assert.equal(existsSync(dir), false, 'a disabled or unstarted profiler never touches the disk');
+
+  // Buffered: in memory first, on disk after the timer.
+  const recorder = store.startPerfRecorder({ appVersion: '9.9.9' })!;
+  assert.equal(store.startPerfRecorder(), recorder, 'the desktop main process and its server share a session');
+  const path = join(dir, `session-${recorder.sessionId}.ndjson`);
+  assert.match(path, /session-\d{8}-\d{6}-\d+\.ndjson$/);
+  store.recordPerfSpan({ ...span(12.3456), waitMs: 1.26, meta: { apiKey: 'leak', bytes: 1 } });
+  assert.equal(existsSync(path), false, 'recording does no synchronous I/O');
+  await delay(2_600);
+  const written = lines(path);
+  assert.deepEqual(written.map((event) => event.type), ['meta', 'span']);
+  assert.deepEqual(written[1], { ...written[1], durMs: 12.3, waitMs: 1.3, meta: { bytes: 1 } });
+  assert.equal(readFileSync(path, 'utf8').includes('leak'), false);
+
+  // timePerfSpan: fast successes are noise, failures and refined labels are kept.
+  await store.timePerfSpan({ cat: 't', op: 'fast' }, async () => {});
+  await assert.rejects(store.timePerfSpan({ cat: 't', op: 'fails' }, async () => { throw new Error('x'); }), /x/);
+  const refined = { cat: 't', op: 'before', minMs: 0 };
+  await store.timePerfSpan(refined, async () => { refined.op = 'after'; });
+  const timed = (await store.readPerfSessionEvents(recorder.sessionId)).flatMap((event) => event.type === 'span' && event.cat === 't' ? [[event.op, event.ok]] : []);
+  assert.deepEqual(timed, [['fails', false], ['after', true]]);
+
+  // Untrusted events: rebuilt from known fields, clamped into the session, bad ones refused.
+  const before = (await store.readPerfSessionEvents(recorder.sessionId)).length;
+  assert.equal(store.ingestPerfEvents([
+    null, 5, [], {}, { type: 'span', t: 1 }, { type: 'stall', t: 1, layer: 'renderer', kind: 'nope' },
+    { type: 'span', t: 1, layer: 'evil', cat: 'c', op: 'o', durMs: 1, ok: true },
+    { type: 'meta', t: 1, event: 'end' },
+    { type: 'span', t: 1, layer: 'renderer', cat: 'fetch', op: '/a?token=s3cr3t', durMs: 5, ok: true, extra: 'x', meta: { token: 's3cr3t' } },
+    { type: 'sample', t: 9e15, layer: 'renderer', fps: 30, jsHeapMB: 'x' },
+    { type: 'meta', t: Date.now(), event: 'project', projectId: 'p1', sessionId: 'spoofed' },
+  ]), 3);
+  const [fetched, sample, project] = (await store.readPerfSessionEvents(recorder.sessionId)).slice(before);
+  assert.deepEqual(fetched, { type: 'span', t: recorder.startedAt, layer: 'renderer', cat: 'fetch', op: '/a', durMs: 5, ok: true });
+  assert.ok(sample?.type === 'sample' && sample.fps === 30 && sample.jsHeapMB === undefined && sample.t <= Date.now());
+  assert.ok(project?.type === 'meta' && project.sessionId === recorder.sessionId);
+
+  // HTTP API through the real middleware chain.
+  const app = createMiniConnect((error) => { throw error; });
+  const server = createServer((req, res) => app.handle(req, res));
+  const configure = perfProfilerPlugin().configureServer as (server: ViteDevServer) => void;
+  configure({ middlewares: app, httpServer: server } as unknown as ViteDevServer);
+  app.use('/api/slow', async (_req, res) => { await delay(30); res.end('slow'); });
+  app.use('/api/fast', (_req, res) => { res.end('fast'); });
+  app.use('/api/external-agent', async (_req, res) => { await delay(30); res.end('poll'); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  const origin = `http://127.0.0.1:${port}`;
+  const post = (route: string, body: string, from = origin) => fetch(`${origin}/api/perf/${route}`, {
+    method: 'POST', headers: { Origin: from }, body,
+  });
+  for (const route of ['/api/slow/42?token=abc', '/api/fast', '/api/external-agent/poll?x=1', '/missing']) await (await fetch(origin + route)).text();
+
+  assert.equal((await post('mark', '{}', 'https://evil.example')).status, 403);
+  assert.equal((await fetch(`${origin}/api/perf/mark`, { method: 'POST', body: '{}' })).status, 403, 'writes need an Origin');
+  const rebound = request({ host: '127.0.0.1', port, path: '/api/perf/sessions', headers: { Host: 'evil.example' } }).end();
+  const [reboundResponse] = await once(rebound, 'response');
+  reboundResponse.resume();
+  assert.equal(reboundResponse.statusCode, 403, 'DNS rebinding is refused');
+  assert.equal((await post('ingest', 'not json')).status, 400);
+  assert.equal((await post('ingest', '{"events":1}')).status, 400);
+  assert.equal((await post('ingest', JSON.stringify({ events: [], pad: 'x'.repeat(600_000) }))).status, 413);
+  const ingested = await (await post('ingest', JSON.stringify({ events: [{ type: 'stall', t: Date.now(), layer: 'renderer', kind: 'longtask', durMs: 80 }] }))).json();
+  assert.deepEqual(ingested, { ok: true, accepted: 1 });
+  const { mark } = await (await post('mark', JSON.stringify({ note: ' laggy ', meta: { frame: 3, token: 'x' } }))).json() as { mark: { t: number } };
+  assert.deepEqual(mark, { type: 'stall', t: mark.t, layer: 'renderer', kind: 'user_mark', note: 'laggy', meta: { frame: 3 } });
+  assert.equal(lines(path).at(-1)?.type, 'stall', 'a mark is on disk before the response');
+
+  const get = async (route: string) => (await fetch(`${origin}/api/perf/${route}`)).json() as Promise<any>;
+  const summary = await get('summary');
+  const http = summary.hotspots.filter((spot: { cat: string }) => spot.cat === 'http');
+  assert.deepEqual(http.map((spot: { op: string }) => spot.op).sort(), ['GET /api/slow/:id', 'GET /missing'],
+    'slow and failed requests only; never long polls or the profiler itself');
+  assert.equal(summary.marks.length, 1);
+  const listing = await get('sessions');
+  assert.equal(listing.currentSessionId, recorder.sessionId);
+  assert.equal(listing.enabled, true);
+  assert.deepEqual(
+    [listing.sessions[0].markCount, listing.sessions[0].stallCount, listing.sessions[0].projectIds], [1, 1, ['p1']]);
+  const window = await get('window?markIndex=0&windowSec=2');
+  assert.equal(window.centerTs, mark.t);
+  assert.ok(window.events.some((event: PerfEvent) => event.type === 'stall' && event.kind === 'user_mark'));
+  for (const [route, status] of [
+    ['window?markIndex=9', 404], ['window?aroundTs=abc', 400], ['summary?sessionId=../../x', 404],
+    ['export?format=nope', 400], ['nope', 404],
+  ] as const) assert.equal((await fetch(`${origin}/api/perf/${route}`)).status, status, route);
+  assert.ok((await get('export?format=perfetto')).traceEvents.length > 0);
+  assert.match(await (await fetch(`${origin}/api/perf/export?format=markdown`)).text(), /^# OpenChatCut performance session/);
+  const ndjson = await fetch(`${origin}/api/perf/export?format=ndjson`);
+  assert.match(ndjson.headers.get('content-disposition') ?? '', /attachment; filename="openchatcut-perf-.*\.ndjson"/);
+  assert.equal(JSON.parse((await ndjson.text()).split('\n')[0]!).event, 'start');
+
+  // Closing the host ends the session synchronously; it stays readable afterwards.
+  server.closeAllConnections();
+  server.close();
+  await once(server, 'close');
+  assert.equal(store.getPerfRecorder(), null);
+  const last = lines(path).at(-1);
+  assert.ok(last?.type === 'meta' && last.event === 'end');
+  assert.equal((await store.getPerfSessionSummary())?.sessionId, recorder.sessionId, 'defaults to the newest session offline');
+
+  // Soft cap: past it only fast successful spans are dropped.
+  const capped = new store.PerfRecorder({ dir: join(root, 'cap'), pid: 1, softCapBytes: 1_000 });
+  assert.equal(store.SESSION_SOFT_CAP_BYTES, 20 * 1024 * 1024);
+  const at = { type: 'span', t: Date.now(), layer: 'server', cat: 'c' } as const;
+  for (let i = 0; i < 200; i += 1) capped.append({ ...at, op: 'noise', durMs: 99, ok: true });
+  capped.append({ ...at, op: 'slow', durMs: 100, ok: true });
+  capped.append({ ...at, op: 'failed', durMs: 1, ok: false });
+  capped.append({ type: 'stall', t: Date.now(), layer: 'renderer', kind: 'user_mark' });
+  capped.append({ type: 'meta', t: Date.now(), sessionId: capped.sessionId, event: 'project', projectId: 'p' });
+  await capped.flush();
+  const kept = await store.readPerfSessionEvents(capped.sessionId, join(root, 'cap'));
+  const noise = kept.filter((event) => event.type === 'span' && event.op === 'noise').length;
+  assert.ok(noise > 0 && noise < 20, `cap reached after ~1 KB, kept ${noise} noise spans`);
+  assert.deepEqual(kept.slice(-4).map((event) => event.type === 'span' ? event.op : event.type), ['slow', 'failed', 'stall', 'meta']);
+
+  // A torn last line (crash mid-write) does not hide the session.
+  await writeFile(join(root, 'cap', 'session-20200101-000000-1.ndjson'), `${JSON.stringify({ ...at, op: 'x', durMs: 1, ok: true })}\n{"type":"sp`);
+  assert.equal((await store.readPerfSessionEvents('20200101-000000-1', join(root, 'cap'))).length, 1);
+
+  // Retention: newest 20 including the running one, then total size; other files are not ours.
+  const old = join(root, 'old');
+  await mkdir(old);
+  const name = (i: number) => `session-202601${String(i).padStart(2, '0')}-000000-1.ndjson`;
+  for (let i = 1; i <= 25; i += 1) await writeFile(join(old, name(i)), 'x'.repeat(100));
+  await writeFile(join(old, 'notes.txt'), 'keep');
+  await store.prunePerfSessions(old, '20260101-000000-1');
+  const names = await readdir(old);
+  assert.equal(names.filter((file) => file.endsWith('.ndjson')).length, store.MAX_SESSION_FILES);
+  assert.ok(names.includes(name(1)) && names.includes(name(25)) && !names.includes(name(6)) && names.includes(name(7)));
+  assert.ok(names.includes('notes.txt'));
+  await store.prunePerfSessions(old, undefined, 350);
+  assert.deepEqual((await readdir(old)).sort(), ['notes.txt', name(23), name(24), name(25)]);
+
+  console.log('perf-store.verify: kill switch, buffering, ingest, HTTP API, soft cap and retention ok');
+} finally {
+  store.stopPerfRecorder();
+  await rm(root, { recursive: true, force: true });
+}
