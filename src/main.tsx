@@ -6,6 +6,7 @@ import { TranscriptWindowRoot } from './media/TranscriptWindowRoot';
 import { loadProjectFonts } from './fonts/googleFonts';
 import { hydratePlugins } from './plugins/store';
 import { initSkins } from './skins';
+import { startRendererProfiler } from './perf/renderer-profiler';
 import { ensureLocaleDict, getLocale, prefetchLocaleDicts } from './i18n/locale';
 
 // Kick the active locale's dictionary off FIRST so its fetch overlaps the setup
@@ -26,6 +27,8 @@ void hydratePlugins().catch(() => {});
 const root = document.getElementById('root');
 if (!root) throw new Error('no #root');
 const isTranscriptWindow = new URLSearchParams(window.location.search).has('transcript-window');
+// The transcript window would mix its own frame rate into the editor's session.
+if (!isTranscriptWindow) startRendererProfiler();
 void localeReady.then(() => {
   createRoot(root).render(
     <StrictMode>

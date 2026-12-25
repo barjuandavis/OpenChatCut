@@ -7,6 +7,7 @@ import {
 } from './app/appShell';
 import { AppSplash, DashboardRoute, EditorRoute } from './app/AppViews';
 import { useInferenceWarmup } from './hooks/useInferenceWarmup';
+import { useLagMarkShortcut } from './hooks/useLagMarkShortcut';
 import { useUiScaleShortcuts } from './hooks/useUiScaleShortcuts';
 
 export default function App() {
@@ -16,6 +17,7 @@ export default function App() {
   // No warmup where the editor can't open (insecure context, see editorAccess).
   useInferenceWarmup(route.name === 'editor' && window.isSecureContext);
   useUiScaleShortcuts();
+  useLagMarkShortcut();
   const { projects, refresh } = useProjects();
 
   if (!projects) return <AppSplash text={t('Loading…')} />;

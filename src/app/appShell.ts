@@ -18,6 +18,7 @@ import {
 import type { ProjectMeta } from '../persist/projectStoreCoordinators';
 import { kvRemoteMode } from '../persist/sharedKv';
 import { projectStoreWriteCredential } from '../persist/projectStoreTransport';
+import { startRendererSpan } from '../perf/renderer-profiler';
 
 export type AppRoute = { name: 'dashboard' } | { name: 'editor'; id: string };
 
@@ -240,7 +241,11 @@ export function useProjects(): {
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const refresh = useCallback(async () => { setProjects(await listProjects()); }, []);
   useEffect(() => {
-    void loadInitialProjects().then(setProjects);
+    const endSpan = startRendererSpan('project', 'list');
+    void loadInitialProjects().then((list) => {
+      endSpan(true, { projectCount: list.length });
+      setProjects(list);
+    });
   }, []);
   return { projects, refresh };
 }

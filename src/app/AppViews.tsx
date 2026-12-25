@@ -4,7 +4,9 @@ import type { ProjectDoc } from '../editor/types';
 import { useT } from '../i18n/locale';
 import { loadProjectForEditing, renameProject } from '../persist/projectStore';
 import type { ProjectMeta } from '../persist/projectStoreCoordinators';
+import { recordRendererProject, startRendererSpan } from '../perf/renderer-profiler';
 import { theme } from '../theme';
+import { AppToastHost } from '../ui/AppToastHost';
 import { emptyProjectDoc, navigateTo, type AppRoute } from './appShell';
 import { editorAccess } from './editorAccess';
 import { EditorErrorBoundary, SecureContextRequiredView } from './EditorGuards';
@@ -32,15 +34,26 @@ interface EditorLoaderProps {
 
 type EditorLoadState =
   | { kind: 'loading' }
-  | { kind: 'ready'; doc: ProjectDoc }
+  | { kind: 'ready'; doc: ProjectDoc; onReady: () => void }
   | { kind: 'unreadable' };
+
+/** Sits next to the lazy Editor, so its effect runs once the editor itself has mounted. */
+function EditorReady({ onReady }: { onReady: () => void }) {
+  useEffect(() => { onReady(); }, [onReady]);
+  return null;
+}
 
 function EditorLoader({ meta, onHome, onRename }: EditorLoaderProps) {
   const t = useT();
   const [load, setLoad] = useState<EditorLoadState>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    recordRendererProject(meta.id);
+    return () => recordRendererProject(null);
+  }, [meta.id]);
+  useEffect(() => {
     let alive = true;
+    const endSpan = startRendererSpan('project', 'open');
     setLoad({ kind: 'loading' });
     // Fetch the lazy Editor bundle concurrently with project hydration instead of waiting for a waterfall.
     void loadEditorChunk();
@@ -48,9 +61,12 @@ function EditorLoader({ meta, onHome, onRename }: EditorLoaderProps) {
       if (!alive) return;
       // "missing" opens a legitimately empty project; "unreadable" must block
       // the editor — opening it empty would let autosave overwrite real data.
-      if (result.status === 'ok') setLoad({ kind: 'ready', doc: result.doc });
-      else if (result.status === 'missing') setLoad({ kind: 'ready', doc: emptyProjectDoc() });
-      else setLoad({ kind: 'unreadable' });
+      if (result.status === 'ok') setLoad({ kind: 'ready', doc: result.doc, onReady: endSpan });
+      else if (result.status === 'missing') setLoad({ kind: 'ready', doc: emptyProjectDoc(), onReady: endSpan });
+      else {
+        endSpan(false);
+        setLoad({ kind: 'unreadable' });
+      }
     });
     return () => { alive = false; };
   }, [meta.id, attempt]);
@@ -96,6 +112,7 @@ function EditorLoader({ meta, onHome, onRename }: EditorLoaderProps) {
     <EditorErrorBoundary translate={t} onHome={onHome}>
       <Suspense fallback={<AppSplash text={t('Loading editor…')} />}>
         <Editor initial={load.doc} project={meta} onHome={onHome} onRename={onRename} />
+        <EditorReady onReady={load.onReady} />
       </Suspense>
     </EditorErrorBoundary>
   );
@@ -149,5 +166,10 @@ export function DashboardRoute({
     return () => clearTimeout(timer);
   }, []);
   const actions = useDashboardActions(refresh);
-  return <Dashboard projects={projects} {...actions} />;
+  return (
+    <>
+      <Dashboard projects={projects} {...actions} />
+      <AppToastHost />
+    </>
+  );
 }
