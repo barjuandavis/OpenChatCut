@@ -1,6 +1,8 @@
 import type { AgentContext } from '../context';
 import type { AudioAsset } from '../../audio/library';
+import { makeDraft } from '../../editor/store';
 import { defaultTrackId, resolveTrackId, trackAlias } from '../../editor/types';
+import { ensurePlacementTrack } from './track-tools';
 
 export { AUDIO_ASSET_TOOL_NAMES } from './schemas/audio-asset-tools';
 
@@ -38,6 +40,9 @@ export function execAudioAssetTool(name: string, args: Args, ctx: AgentContext):
       seconds: Math.round(asset.durationInFrames / (ctx.getState().fps || 30)),
     }));
   }
+  if (args.createTrackIfMissing !== undefined && typeof args.createTrackIfMissing !== 'boolean') {
+    return { error: 'createTrackIfMissing must be a boolean' };
+  }
   const q = String(args.audioName ?? '').trim().toLowerCase();
   if (!q) return { error: 'audioName is required; call list_audio to choose an asset' };
   const asset = choices.find((candidate) => candidate.id.toLowerCase() === q)
@@ -47,6 +52,16 @@ export function execAudioAssetTool(name: string, args: Args, ctx: AgentContext):
   const state = ctx.getState();
   const requestedTrack = args.track ?? 'A1';
   const resolvedTrack = resolveTrackId(state, requestedTrack, 'audio');
+  if (args.createTrackIfMissing && !resolvedTrack) {
+    // Tracks and clip land in a private draft, then publish as one undoable step.
+    const draft = makeDraft(ctx.getDoc());
+    const draftCtx = { ...ctx, commands: draft.commands, getState: draft.getState, getDoc: draft.getDoc };
+    const error = ensurePlacementTrack(draftCtx, 'audio', requestedTrack);
+    if (error) return { error };
+    const result = execAudioAssetTool(name, { ...args, createTrackIfMissing: false }, draftCtx);
+    ctx.commands.applyDoc(draft.getDoc());
+    return result;
+  }
   if (args.track != null && !resolvedTrack) {
     return {
       error: `audio track "${String(args.track)}" does not exist yet. Create it first with edit_track action=create json={"trackType":"audio","name":"${String(args.track)}"} (or omit track to place on the default audio track).`,

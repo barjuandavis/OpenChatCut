@@ -1,6 +1,5 @@
 export { EDIT_ITEM_TOOL_SCHEMAS, EDIT_ITEM_TOOL_NAMES } from './schemas/edit-item-tools';
 import type { AgentContext } from '../context';
-import { resolveTrackId, timelineTrackIds, trackKind } from '../../editor/types';
 import { GENERIC_ITEM_KINDS } from './edit-item-generic';
 import { makeDraft } from '../../editor/store';
 import type { DraftEngine } from '../../editor/store';
@@ -9,6 +8,7 @@ import type { EditItemOperation } from './edit-item-batch';
 import { commitPlan } from './edit-item-commit';
 import type { Args, OpResult } from './edit-item-shared';
 import { validateAdd, validateDelete, validateUpdate } from './edit-item-validate';
+import { ensurePlacementTrack } from './track-tools';
 
 interface EditItemDraft {
   engine: DraftEngine;
@@ -42,19 +42,20 @@ export async function execEditItemTool(
       };
     },
     validate: (draft, operation) => {
-      const { bucket, entry } = operation;
-      if (args.createTrackIfMissing === true && bucket === 'adds' && GENERIC_ITEM_KINDS.has(String(entry.type))) {
-        const state = draft.engine.getState();
-        const kind = entry.type === 'audio' ? 'audio' : 'video';
-        const prefix = kind === 'audio' ? 'A' : 'V';
-        const ref = entry.track ?? entry.trackId ?? prefix + '1';
-        if (!resolveTrackId(state, ref, kind)) {
-          const count = timelineTrackIds(state).filter((id) => trackKind(state, id) === kind).length;
-          if (String(ref).trim().toUpperCase() !== prefix + (count + 1)) return { error: `expected an existing ${kind} track or ${prefix}${count + 1}` };
-          draft.engine.commands.createTrack(kind);
-        }
+      if (operation.bucket !== 'adds' || !GENERIC_ITEM_KINDS.has(String(operation.entry.type))) {
+        return validateOperation(draft, operation);
       }
-      return validateOperation(draft, operation);
+      // The per-entry flag wins over the batch-level default; validators never see it.
+      const { createTrackIfMissing = args.createTrackIfMissing, ...entry } = operation.entry;
+      if (createTrackIfMissing !== undefined && typeof createTrackIfMissing !== 'boolean') {
+        return { error: 'createTrackIfMissing must be a boolean' };
+      }
+      if (createTrackIfMissing) {
+        const kind = entry.type === 'audio' ? 'audio' : 'video';
+        const error = ensurePlacementTrack(draft.context, kind, entry.track ?? entry.trackId ?? (kind === 'audio' ? 'A1' : 'V1'));
+        if (error) return { error };
+      }
+      return validateOperation(draft, { ...operation, entry });
     },
     apply: (draft, plan) => commitPlan(draft.context, plan, ripple),
     publish: (draft) => ctx.commands.applyDoc(draft.engine.getDoc()),

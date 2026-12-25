@@ -126,10 +126,15 @@ export function captionBoxStyle(preset: CaptionStyle, active: boolean, wholeLine
   const borderWidth = nonNegativeNumber(preset.boxBorderWidth);
   const boxShadow = shadowWithBlurSize(preset.boxShadow, preset.boxShadowSize, '0 4px 12px #00000088');
   const hasConfiguredBox = Boolean(background || borderWidth || boxShadow !== 'none');
+  // Each axis keeps its legacy default until it is configured.
+  const [defaultY, defaultX] = !hasConfiguredBox ? ['0', '0'] : wholeLine ? ['0.1em', '0.42em'] : ['0', '.14em'];
+  const paddingAxis = (value: number | undefined, fallback: string) => (
+    Number.isFinite(value) ? `${nonNegativeNumber(value)}px` : fallback
+  );
   const hasCustomPadding = preset.boxPaddingX !== undefined || preset.boxPaddingY !== undefined;
-  const padding = hasCustomPadding
-    ? `${nonNegativeNumber(preset.boxPaddingY, wholeLine ? 4 : 0)}px ${nonNegativeNumber(preset.boxPaddingX, wholeLine ? 16 : 6)}px`
-    : (wholeLine ? (hasConfiguredBox ? '0.1em 0.42em' : 0) : (hasConfiguredBox ? '0 .14em' : 0));
+  const padding = hasConfiguredBox || hasCustomPadding
+    ? `${paddingAxis(preset.boxPaddingY, defaultY!)} ${paddingAxis(preset.boxPaddingX, defaultX!)}`
+    : 0;
   return {
     background: background ? colorWithOpacity(background, preset.backgroundOpacity) : 'transparent',
     border: visible && borderWidth > 0

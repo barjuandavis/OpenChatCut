@@ -63,6 +63,22 @@ assert.deepEqual(
   execAudioAssetTool('add_audio', { audioName: 'asset_voice', track: 'A9' }, ctx),
   { error: 'audio track "A9" does not exist yet. Create it first with edit_track action=create json={"trackType":"audio","name":"A9"} (or omit track to place on the default audio track).' },
 );
+{
+  // createTrackIfMissing: opt-in, and tracks + clip are one undoable dispatch.
+  const trackDraft = makeDraft(doc);
+  const trackCtx: AgentContext = { ...ctx, commands: trackDraft.commands, getState: trackDraft.getState, getDoc: trackDraft.getDoc };
+  const place = (extra: Record<string, unknown>) =>
+    execAudioAssetTool('add_audio', { audioName: 'asset_voice', ...extra }, trackCtx) as { ok?: boolean; error?: string; track?: string; trackId?: string };
+  assert.match(place({ track: 'A2', createTrackIfMissing: false }).error!, /does not exist yet/);
+  assert.match(place({ track: 'A2', createTrackIfMissing: 'true' }).error!, /must be a boolean/);
+  assert.match(place({ track: 'A99', createTrackIfMissing: true }).error!, /cannot create audio track/);
+  assert.equal(trackDraft.takeActions().length, 0, 'rejected calls leave the project untouched');
+  const placed = place({ track: 'A2', createTrackIfMissing: true });
+  assert.equal(placed.ok, true);
+  assert.equal(placed.track, 'A2');
+  assert.equal(trackDraft.getState().items[0]?.track, placed.trackId);
+  assert.equal(trackDraft.takeActions().length, 1, 'track creation and placement are one undoable dispatch');
+}
 const added = execAudioAssetTool('add_audio', {
   audioName: 'asset_voice',
   track: 'A1',

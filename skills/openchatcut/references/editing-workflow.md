@@ -46,9 +46,9 @@ argument.
 - Keep generation and other immediate side effects outside a proposal unless
   the exposed tool explicitly supports the draft session.
 - A new project has V1 only. Pass `createTrackIfMissing: true` on `edit_item`
-  to auto-create A1 (or the next audio/video track alias) in the same atomic
-  batch, or create tracks explicitly with `edit_track` `action: "create"`,
-  `json: {"trackType":"audio"}`.
+  (whole batch or one `adds` entry) or `add_audio` to auto-create A1, A2, V2,
+  etc. in the same atomic step, or create tracks explicitly with `edit_track`
+  `action: "create"`, `json: {"trackType":"audio"}`.
 - To swap a clip's media in place without creating a new project, use
   `edit_item` `updates: [{ operation: "relink_media", itemId, assetId }]` (or
   `src`). It keeps the clip's track, start, and duration and rejects shorter

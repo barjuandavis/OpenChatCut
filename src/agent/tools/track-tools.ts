@@ -50,6 +50,32 @@ async function waitForTracks(ctx: AgentContext, ids: TrackId[]): Promise<Timelin
   return ctx.getState();
 }
 
+// ponytail: fixed cap so a mistyped alias (A99) cannot flood the timeline; raise it if real projects need more.
+const MAX_AUTO_CREATED_TRACKS = 8;
+
+/**
+ * createTrackIfMissing: make `ref` resolvable, creating every lane up to that alias
+ * (A2 on a V1-only project creates A1 and A2). Call it on a private draft so the
+ * tracks publish together with the clip. Returns an error message, or null.
+ */
+export function ensurePlacementTrack(
+  { commands, getState }: Pick<AgentContext, 'commands' | 'getState'>,
+  kind: 'audio' | 'video',
+  ref: unknown,
+): string | null {
+  const state = getState();
+  if (resolveTrackId(state, ref, kind)) return null;
+  const prefix = kind === 'audio' ? 'A' : 'V';
+  const alias = new RegExp(`^${prefix}([1-9]\\d*)$`).exec(String(ref).trim().toUpperCase());
+  const count = timelineTrackIds(state).filter((id) => trackKind(state, id) === kind).length;
+  const missing = alias ? Number(alias[1]) - count : 0;
+  if (missing < 1 || missing > MAX_AUTO_CREATED_TRACKS) {
+    return `cannot create ${kind} track "${String(ref)}": use an existing track or an alias from ${prefix}${count + 1} to ${prefix}${count + MAX_AUTO_CREATED_TRACKS}`;
+  }
+  for (let index = 0; index < missing; index += 1) commands.createTrack(kind);
+  return null;
+}
+
 export async function execTrackTool(name: string, args: Args, ctx: AgentContext): Promise<unknown> {
   if (name !== 'edit_track') return { error: `unknown tool ${name}` };
   const state = ctx.getState();

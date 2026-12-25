@@ -104,6 +104,7 @@ export const CORE_TOOL_SCHEMAS: AgentToolSchema[] = [
         track: { type: 'string', description: 'Current audio-track alias or stable id (default A1).' },
         startFrame: { type: 'number', description: 'Optional exact start frame; omit to append.' },
         ripple: { type: 'boolean', description: 'Insert-edit: push same-track clips at/after startFrame right to make room.' },
+        createTrackIfMissing: { type: 'boolean', description: 'Defaults to false. Create the requested audio track (and any lower missing alias) in the same step instead of failing.' },
       },
       required: ['audioName'],
     },

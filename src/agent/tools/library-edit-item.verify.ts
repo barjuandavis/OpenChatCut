@@ -88,6 +88,62 @@ function ctxOf(draft: ReturnType<typeof makeDraft>): AgentContext {
   assert.ok(resolveTrackId(ctx.getState(), 'V2'));
 }
 
+// Per-entry createTrackIfMissing covers every placement path and fills alias gaps.
+{
+  const poolAsset = (kind: 'audio' | 'video') => ({
+    id: `pool_${kind}`, name: kind, kind, src: `/media/uploads/${kind}.mp4`, durationInFrames: 30,
+  });
+  const sound = `library:sound:${SOUND_EFFECTS[0]!.id}`;
+  const graphic = `library:motion-graphic:${TEMPLATES[0]!.id}`;
+  const cases: Array<[string, Record<string, unknown>, 'audio' | 'video']> = [
+    ['library audio', { type: 'audio', assetId: sound }, 'audio'],
+    ['pool audio', { type: 'audio', assetId: 'pool_audio' }, 'audio'],
+    ['pool video', { type: 'video', assetId: 'pool_video' }, 'video'],
+    ['library motion graphic', { type: 'motion-graphic', assetId: graphic }, 'video'],
+    ['text', { type: 'text', text: 'Hook' }, 'video'],
+    ['solid', { type: 'solid' }, 'video'],
+  ];
+  for (const [label, entry, kind] of cases) {
+    // Only the other family exists, so both the default lane and the alias are missing.
+    const only = kind === 'audio' ? 'V1' : 'A1';
+    const setup = () => ctxOf(makeDraft({
+      ...base,
+      assets: [poolAsset('audio'), poolAsset('video')],
+      timelines: [{ ...tl, items: [], tracks: { [only]: { kind: kind === 'audio' ? 'video' : 'audio' } }, trackOrder: [only] }],
+    }));
+    const add = async (ctx: AgentContext, extra: Record<string, unknown>, top: Record<string, unknown> = {}) =>
+      await execEditItemTool('edit_item', { adds: [{ ...entry, ...extra }], ...top }, ctx) as { ok: boolean; error: string };
+    const prefix = kind === 'audio' ? 'A' : 'V';
+
+    const strict = setup();
+    const before = structuredClone(strict.getDoc());
+    assert.match((await add(strict, {})).error, new RegExp(`no ${kind} track`), `${label}: strict by default`);
+    assert.match(
+      (await add(strict, { createTrackIfMissing: false }, { createTrackIfMissing: true })).error,
+      new RegExp(`no ${kind} track`),
+      `${label}: entry flag overrides the batch flag`,
+    );
+    assert.match((await add(strict, { createTrackIfMissing: 'yes' })).error, /adds\[0\]: createTrackIfMissing must be a boolean/);
+    assert.match((await add(strict, { track: `${prefix}99`, createTrackIfMissing: true })).error, /cannot create/);
+    assert.match((await add(strict, { track: 'track_gone', createTrackIfMissing: true })).error, /cannot create/);
+    assert.deepStrictEqual(strict.getDoc(), before, `${label}: failures publish nothing`);
+
+    const fallback = setup();
+    assert.ok((await add(fallback, { createTrackIfMissing: true })).ok, `${label}: default lane`);
+    assert.equal(fallback.getState().items[0]?.track, resolveTrackId(fallback.getState(), `${prefix}1`, kind));
+
+    const gap = setup();
+    assert.ok((await add(gap, { track: `${prefix}2`, createTrackIfMissing: true })).ok, `${label}: alias with a gap`);
+    const second = resolveTrackId(gap.getState(), `${prefix}2`, kind);
+    assert.ok(second && resolveTrackId(gap.getState(), `${prefix}1`, kind));
+    assert.equal(gap.getState().items[0]?.track, second, `${label}: placed on the requested lane`);
+  }
+  const rejected = await execEditItemTool('edit_item', {
+    adds: [{ type: 'effect', targetItemId: 'v_a', assetId: 'builtin:fx-bloom', createTrackIfMissing: true }],
+  }, ctxOf(makeDraft(base))) as { error: string };
+  assert.match(rejected.error, /unknown field "createTrackIfMissing"/, 'effects have no track to create');
+}
+
 // ── 1. catalog sizes ───────────────────────────────────────────────────────
 assert.ok(FX_IDS.length >= 20, `fx catalog too small: ${FX_IDS.length}`);
 assert.ok(LUT_IDS.length >= 4, `lut catalog too small: ${LUT_IDS.length}`);

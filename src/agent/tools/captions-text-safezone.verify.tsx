@@ -80,6 +80,13 @@ assert.equal(boxCss.padding, '8px 20px');
 
 const legacyBoxCss = captionBoxStyle(CAPTION_STYLE_BY_ID['black-bar'], true, true);
 assert.equal(legacyBoxCss.padding, '0.1em 0.42em');
+assert.equal(captionBoxStyle(CAPTION_STYLE_BY_ID.tiktok, true).padding, '0 .14em');
+assert.equal(captionBoxStyle(CAPTION_STYLE_BY_ID.plain, true).padding, 0);
+assert.equal(
+  captionBoxStyle({ ...CAPTION_STYLE_BY_ID['black-bar'], boxPaddingX: 20 }, true, true).padding,
+  '0.1em 20px',
+  'configuring one axis keeps the other axis default',
+);
 
 // 3. Independent exit animation
 const page: CaptionPage = { start: 1000, end: 2000, words: [] };
