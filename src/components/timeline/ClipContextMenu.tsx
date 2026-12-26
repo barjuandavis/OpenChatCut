@@ -205,7 +205,7 @@ export function ClipContextMenu({ item, transitions, x, y, playhead, commands, t
   };
 
   return (
-    <div ref={ref} style={style}>
+    <div ref={ref} style={style} role="menu" aria-label={t('Clip menu')}>
       <Item label={t('Add comment')} icon="clipboard" onClick={run(() => onAddComment(item, reviewFrame, x, y))} />
       <Sep />
       <Item
@@ -329,7 +329,7 @@ function Item({ label, icon, shortcut, disabled, danger, pro, chevron, onClick }
   label: string; icon: IconName; shortcut?: string; disabled?: boolean; danger?: boolean; pro?: boolean; chevron?: boolean; onClick?: () => void;
 }) {
   return (
-    <button disabled={disabled} onClick={onClick}
+    <button role="menuitem" disabled={disabled} onClick={onClick}
       style={{
         display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left', background: 'none', border: 'none',
         borderRadius: 6, padding: '7px 9px', fontSize: 12.5, cursor: disabled ? 'default' : 'pointer',

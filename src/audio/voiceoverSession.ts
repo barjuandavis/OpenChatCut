@@ -9,10 +9,11 @@ export type VoiceoverEvent =
   | 'start' | 'punch' | 'stop' | 'cancel' | 'saved' | 'tooShort' | 'fail' | 'retry' | 'discard' | 'retake';
 
 const TRANSITIONS: Record<VoiceoverPhase, Partial<Record<VoiceoverEvent, VoiceoverPhase>>> = {
-  idle: { start: 'countdown', retake: 'idle' },
+  idle: { start: 'countdown' },
   countdown: { punch: 'recording', cancel: 'idle' },
   recording: { stop: 'saving', cancel: 'idle' },
   saving: { saved: 'saved', tooShort: 'idle', fail: 'failed' },
+  // Only the take just saved can be retaken: once a new one starts, the earlier take is safe.
   saved: { start: 'countdown', retake: 'idle' },
   // An unsaved take is only left by saving it or by an explicit discard.
   failed: { retry: 'saving', discard: 'idle' },
@@ -25,6 +26,39 @@ export function nextVoiceoverPhase(phase: VoiceoverPhase, event: VoiceoverEvent)
 
 export function isCapturing(phase: VoiceoverPhase): boolean {
   return phase === 'countdown' || phase === 'recording';
+}
+
+/** A voice was recorded and the project does not have it yet: leaving now would lose it. */
+export function isUnsavedPhase(phase: VoiceoverPhase): boolean {
+  return phase === 'recording' || phase === 'saving' || phase === 'failed';
+}
+
+export function canRetake(phase: VoiceoverPhase, hasLastTake: boolean): boolean {
+  return hasLastTake && nextVoiceoverPhase(phase, 'retake') !== null;
+}
+
+/** What to tell the user about a take that was saved, but not quite as expected. */
+export function savedTakeNotices(take: { micLost: boolean; placed: boolean; enhanceFailed: boolean }): string[] {
+  return [
+    ...(take.micLost ? ['Microphone disconnected. The take up to that point was saved.'] : []),
+    ...(take.placed ? [] : ['You switched timelines while recording, so this take is in the media library.']),
+    ...(take.enhanceFailed ? ['Voice enhancement did not work this time. The original recording was saved.'] : []),
+  ];
+}
+
+// ── keyboard ──────────────────────────────────────────────────────────────
+/** What has focus: a number field, other text entry, something Space presses, another control, or nothing. */
+export type KeyFocus = 'number' | 'text' | 'press' | 'control' | null;
+
+/** What Space, R or Esc does while the dialog is open; null leaves the key to whatever has focus. */
+export function voiceoverKey(key: string, at: { overlayOpen: boolean; inside: boolean; focus: KeyFocus }): 'toggle' | 'escape' | null {
+  if (at.overlayOpen) return null;
+  const typing = at.focus === 'number' || at.focus === 'text';
+  // In our own number field Esc undoes the typing; it must never discard a recording.
+  if (key === 'Escape') return (at.inside ? at.focus === 'number' : typing) ? null : 'escape';
+  if (key !== ' ' && key.toLowerCase() !== 'r') return null;
+  if (typing || (!at.inside && at.focus)) return null;
+  return key === ' ' && at.focus === 'press' ? null : 'toggle';
 }
 
 // ── preferences ───────────────────────────────────────────────────────────
@@ -169,7 +203,8 @@ export function micConstraints(deviceId: string, echoReduction: boolean): MediaS
       ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
       echoCancellation: echoReduction,
       noiseSuppression: echoReduction,
-      autoGainControl: echoReduction,
+      // Automatic gain would work against the Input volume control.
+      autoGainControl: false,
     },
   };
 }
@@ -183,9 +218,16 @@ export function micProblem(errorName: string | undefined): MicProblem {
 }
 
 const METER_FLOOR_DB = -60;
+/** Full scale, less a hair for rounding: louder than this is cut off in the recording. */
+export const CLIPPING_PEAK = 0.99;
 
 /** Linear peak (1 = full scale) to meter position 0..1 on a dB scale. */
 export function meterPosition(peak: number): number {
   if (!(peak > 0)) return 0;
   return Math.max(0, Math.min(1, 1 - (20 * Math.log10(peak)) / METER_FLOOR_DB));
+}
+
+/** The level a meter position stands for, in dB. */
+export function meterDb(position: number): number {
+  return Math.round((1 - position) * METER_FLOOR_DB) || 0;
 }

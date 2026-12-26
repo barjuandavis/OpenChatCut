@@ -7,6 +7,7 @@ import { fetchCopilotModels, fetchCopilotStatus } from '../agent/copilot/client'
 import { fetchClaudeCodeModels, fetchClaudeCodeStatus } from '../agent/claude-code/client';
 import { fetchAntigravityModels, fetchAntigravityStatus } from '../agent/antigravity/client';
 import { applyAgentModelStatus, applyAntigravityAgentStatus, applyClaudeCodeAgentStatus, applyCodexAgentStatus, applyCopilotAgentStatus, selectAgentModel, getActiveAgentModelChoice, getAgentModelSnapshot } from '../agent/model-selection';
+import { hasUnsavedTake } from '../audio/unsavedTake';
 import { loadAgentModelPref } from '../persist/sessionPrefs';
 import type { ProjectDoc, TimelineState } from '../editor/types';
 import {
@@ -209,7 +210,14 @@ export async function syncAgentBackends(isActive: () => boolean): Promise<void> 
 export function useAppRoute(): AppRoute {
   const [route, setRoute] = useState<AppRoute>(parseHash());
   useEffect(() => {
-    const onHash = () => setRoute(parseHash());
+    const onHash = (event: HashChangeEvent) => {
+      // Browser Back skips the editor's own leave guard.
+      if (hasUnsavedTake() && !window.confirm(t('Your voiceover take is not saved yet. Leave and lose it?'))) {
+        window.history.pushState(null, '', event.oldURL);
+        return;
+      }
+      setRoute(parseHash());
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);

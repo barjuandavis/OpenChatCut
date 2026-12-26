@@ -38,18 +38,27 @@ export async function openMic(options: {
   deviceId: string;
   echoReduction: boolean;
   gainPercent: number;
-  /** The device disappeared (unplugged, permission revoked). */
+  /** The device disappeared (unplugged, permission revoked) or the recorder broke. Called at most once. */
   onLost: () => void;
 }): Promise<MicCapture> {
   const stream = await openStream(options.deviceId, options.echoReduction);
   const track = stream.getAudioTracks()[0];
-  let context: AudioContext;
+  let context: AudioContext | null = null;
   try {
     context = new AudioContext({ latencyHint: 'interactive' });
+    return captureFrom(stream, track, context, options);
   } catch (error) {
-    track?.stop();
+    // Nobody holds a capture to close: release the microphone here.
+    stream.getTracks().forEach((entry) => entry.stop());
+    void context?.close().catch(() => undefined);
     throw error;
   }
+}
+
+function captureFrom(
+  stream: MediaStream, track: MediaStreamTrack | undefined, context: AudioContext,
+  options: { gainPercent: number; onLost: () => void },
+): MicCapture {
   const gain = new GainNode(context, {
     gain: options.gainPercent / 100, channelCount: 1, channelCountMode: 'explicit',
   });
@@ -59,12 +68,23 @@ export async function openMic(options: {
   gain.connect(analyser);
   gain.connect(output);
   const samples = new Float32Array(analyser.fftSize);
+  let over = false;
+  const lose = () => {
+    if (over) return;
+    over = true;
+    options.onLost();
+  };
   // Not fired by our own track.stop(), only when the device goes away.
-  track?.addEventListener('ended', options.onLost);
+  track?.addEventListener('ended', lose);
 
+  /** The recorder that should be running; null once we asked it to stop. */
   let recorder: MediaRecorder | null = null;
   let finished: Promise<Blob> = Promise.resolve(new Blob());
-  const endRecording = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); };
+  const endRecording = () => {
+    const active = recorder;
+    recorder = null;
+    if (active && active.state !== 'inactive') active.stop();
+  };
 
   return {
     label: track?.label ?? '',
@@ -91,13 +111,18 @@ export async function openMic(options: {
       const active = new MediaRecorder(output.stream, { audioBitsPerSecond: 256_000 });
       finished = new Promise((resolve) => {
         active.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-        active.onstop = () => resolve(new Blob(chunks, { type: active.mimeType || 'audio/webm' }));
+        active.onstop = () => {
+          resolve(new Blob(chunks, { type: active.mimeType || 'audio/webm' }));
+          if (recorder === active) lose();
+        };
       });
+      active.onerror = lose;
       recorder = active;
       active.start();
     },
     stop: () => { endRecording(); return finished; },
     close: () => {
+      over = true;
       endRecording();
       stream.getTracks().forEach((entry) => entry.stop());
       void context.close();
@@ -117,9 +142,9 @@ export async function takeToWav(recording: Blob): Promise<{ wav: Blob; seconds: 
   return { wav: encodeWavMono(downsampleMono(audio, TAKE_SAMPLE_RATE), TAKE_SAMPLE_RATE), seconds: audio.duration };
 }
 
-/** Local clean-up on this computer; throws when it is not possible. */
+/** Local clean-up on this computer; throws when it is not possible or takes too long. */
 export async function enhanceTake(wav: Blob): Promise<Blob> {
-  const response = await fetch('/api/enhance-voiceover', { method: 'POST', body: wav });
+  const response = await fetch('/api/enhance-voiceover', { method: 'POST', body: wav, signal: AbortSignal.timeout(120_000) });
   const enhanced = response.ok ? await response.blob() : null;
   if (!enhanced?.size) throw new Error(`enhance-voiceover HTTP ${response.status}`);
   return enhanced;

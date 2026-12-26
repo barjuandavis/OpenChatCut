@@ -4,9 +4,10 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { PlayerRef } from '@remotion/player';
 import { enhanceTake, openMic, takeToWav, type MicCapture } from '../../audio/micCapture';
+import { setUnsavedTake } from '../../audio/unsavedTake';
 import {
-  countdownNumber, inputDevices, isCapturing, micProblem, nextTakeName, nextVoiceoverPhase, pickInputDevice,
-  pickVoiceoverTrack, preRollPlan, punchInFrame, punchInReached, voiceoverPrefs, DEFAULT_VOICEOVER_PREFS,
+  canRetake, countdownNumber, inputDevices, isCapturing, isUnsavedPhase, micProblem, nextTakeName, nextVoiceoverPhase, pickInputDevice,
+  pickVoiceoverTrack, preRollPlan, punchInFrame, punchInReached, savedTakeNotices, voiceoverPrefs, DEFAULT_VOICEOVER_PREFS,
   type InputDevice, type MicProblem, type PreRollPlan, type VoiceoverEvent, type VoiceoverPhase, type VoiceoverPrefs,
 } from '../../audio/voiceoverSession';
 import type { EditorCommands } from '../../editor/store';
@@ -14,6 +15,7 @@ import type { TimelineState } from '../../editor/types';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useT } from '../../i18n/locale';
 import { saveTimelineView } from '../../persist/sessionPrefs';
+import { showAppToast } from '../../ui/appToast';
 import type { TimelineProps, VoiceoverMarker, VoiceoverTake } from './timelineTypes';
 
 const CLOCK_MS = 16;
@@ -39,7 +41,7 @@ interface Run {
   release: () => void;
 }
 
-interface PendingTake { recording: Blob; punchIn: number; timelineId?: string }
+interface PendingTake { recording: Blob; punchIn: number; timelineId?: string; micLost: boolean }
 
 export interface VoiceoverSessionOptions {
   state: TimelineState;
@@ -68,12 +70,14 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
     const next = nextVoiceoverPhase(phaseRef.current, event);
     if (!next) return false;
     phaseRef.current = next;
+    setUnsavedTake(isUnsavedPhase(next));
     setPhase(next);
     return true;
   };
 
   const [count, setCount] = useState(0);
   const [elapsed, setElapsed] = useState(0);
+  const [enhancing, setEnhancing] = useState(false);
   const [notice, setNotice] = useState<VoiceoverNotice | null>(null);
   const [lastTake, setLastTake] = useState<VoiceoverTake | null>(null);
   const runRef = useRef<Run | null>(null);
@@ -115,6 +119,8 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
       if (!current) { capture.close(); return; }
       opened = capture;
       micRef.current = capture;
+      // The slider may have moved while the device was opening.
+      capture.setGain(live.current.gainPercent);
       setMic({ status: 'ready', label: capture.label });
       void refreshDevices();
     }, (error: unknown) => {
@@ -212,6 +218,8 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
     const capture = micRef.current;
     if (!capture || mic.status !== 'ready' || !move('start')) return;
     capture.resume();
+    // From here on a discard is about the new take; the one before it stays.
+    setLastTake(null);
     setNotice(null);
     setElapsed(0);
     pendingSeekRef.current = null;
@@ -254,7 +262,7 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
     setNotice(wasRecording ? { text: t('Recording discarded.') } : null);
   };
 
-  const stop = () => {
+  const stop = (lost = false) => {
     const run = runRef.current;
     if (!run || !move('stop')) return;
     const recording = micRef.current?.stop();
@@ -266,9 +274,17 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
     });
     endRun();
     void (async () => {
-      pendingRef.current = { recording: await recording ?? new Blob(), punchIn: run.punchIn, timelineId: run.timelineId };
+      pendingRef.current = { recording: await recording ?? new Blob(), punchIn: run.punchIn, timelineId: run.timelineId, micLost: lost };
       await live.current.save();
     })();
+  };
+
+  /** Closing takes the dialog's own message away, so say it in a toast instead. */
+  const finish = (text: string) => {
+    if (closeWhenSavedRef.current) {
+      if (text) showAppToast(text, { ms: 6000 });
+      options.onClose();
+    } else if (text) setNotice({ text });
   };
 
   const save = async () => {
@@ -281,15 +297,18 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
         options.onMarkerChange(null);
         options.seekFrame(pending.punchIn);
         move('tooShort');
-        setNotice({ text: t('That take was too short, so nothing was added.') });
-        if (closeWhenSavedRef.current) options.onClose();
+        finish(t('That take was too short, so nothing was added.'));
         return;
       }
       let audio = wav;
       let enhanceFailed = false;
       if (prefs.enhance) {
+        setEnhancing(true);
         try { audio = await enhanceTake(wav); } catch { enhanceFailed = true; }
+        setEnhancing(false);
       }
+      // The editor is gone: there is no project left to add this to.
+      if (!aliveRef.current) return;
       const name = `${nextTakeName((live.current.assets ?? []).map((asset) => asset.name))}.wav`;
       const take = await live.current.onRecord(new File([audio], name, { type: 'audio/wav' }), {
         startFrame: pending.punchIn, timelineId: pending.timelineId,
@@ -300,9 +319,7 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
       setLastTake(take);
       options.onMarkerChange(null);
       move('saved');
-      if (!take.placed) setNotice({ text: t('You switched timelines while recording, so this take is in the media library.') });
-      else if (enhanceFailed) setNotice({ text: t('Voice enhancement did not work this time. The original recording was saved.') });
-      if (closeWhenSavedRef.current) options.onClose();
+      finish(savedTakeNotices({ micLost: pending.micLost, placed: take.placed, enhanceFailed }).map((text) => t(text)).join(' '));
     } catch {
       closeWhenSavedRef.current = false;
       move('fail');
@@ -355,14 +372,17 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
     else close();
   };
   const micLost = () => {
-    if (phaseRef.current === 'recording') stop();
-    else cancel();
+    if (phaseRef.current === 'recording') stop(true);
+    else if (phaseRef.current === 'countdown') {
+      cancel();
+      setNotice({ text: t('Microphone disconnected, so the countdown was cancelled.'), error: true });
+    }
     retryMic();
   };
 
   // Timers, device events and awaited work always call the latest render's version.
   const latest = {
-    tick, save, micLost, endRun, cancel, stop, total, assets: state.assets, onRecord: options.onRecord, seekFrame: options.seekFrame,
+    tick, save, micLost, endRun, cancel, stop, total, gainPercent: prefs.gainPercent, assets: state.assets, onRecord: options.onRecord, seekFrame: options.seekFrame,
   };
   const live = useRef(latest);
   live.current = latest;
@@ -393,14 +413,17 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      setUnsavedTake(false);
       live.current.endRun();
       onMarkerChange(null);
     };
   }, [onMarkerChange]);
 
   return {
-    phase, count, elapsed, notice, prefs, setPrefs, mic, micRef, devices, selectedDevice: wantedDevice,
-    canRetake: !!lastTake && (phase === 'saved' || phase === 'idle'),
+    phase, count, elapsed, enhancing, notice, prefs, setPrefs, mic, micRef, devices, selectedDevice: wantedDevice,
+    canRetake: canRetake(phase, !!lastTake),
+    /** The saved take is on a timeline, not only in the media library. */
+    savedToTimeline: lastTake?.placed !== false,
     retryMic, toggle, close, escape, retrySave, discardUnsaved, discardAndRetake,
   };
 }

@@ -1,6 +1,10 @@
 .cc-voiceover {
+  --cc-voiceover-ok: var(--cc-success);
+  --cc-voiceover-warn: var(--cc-gold);
+  --cc-voiceover-unlit: var(--cc-border);
   position: fixed;
-  z-index: 180;
+  /* Below every modal: media cleanup (120), export (140), settings (200). */
+  z-index: 95;
   width: 328px;
   max-height: calc(100vh - 16px);
   box-sizing: border-box;
@@ -18,6 +22,12 @@
   font-size: 12px;
   line-height: 1.4;
 }
+/* The light skin's green and gold are too pale to read on its panel. */
+html[data-cc-skin='latte'] .cc-voiceover {
+  --cc-voiceover-ok: color-mix(in srgb, var(--cc-success) 60%, var(--cc-text-strong));
+  --cc-voiceover-warn: color-mix(in srgb, var(--cc-gold) 60%, var(--cc-text-strong));
+  --cc-voiceover-unlit: color-mix(in srgb, var(--cc-border) 40%, var(--cc-panel));
+}
 .cc-voiceover:focus { outline: none; }
 .cc-voiceover p { margin: 0; }
 .cc-voiceover button { font: inherit; }
@@ -31,14 +41,13 @@
   padding: 8px 8px 8px 16px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   background: var(--cc-panel);
   cursor: grab;
   touch-action: none;
   user-select: none;
 }
 .cc-voiceover > header:active { cursor: grabbing; }
-.cc-voiceover h2 { margin: 0; color: var(--cc-text-strong); font-size: 13px; font-weight: 600; }
+.cc-voiceover h2 { margin: 0 auto 0 0; color: var(--cc-text-strong); font-size: 13px; font-weight: 600; }
 .cc-voiceover-close, .cc-voiceover-sound {
   width: 28px;
   height: 28px;
@@ -107,27 +116,31 @@
   font-variant-numeric: tabular-nums;
 }
 [data-phase='recording'] .cc-voiceover-hero p { color: var(--cc-danger); }
-[data-phase='saved'] .cc-voiceover-hero p { color: var(--cc-success); }
+[data-phase='saved'] .cc-voiceover-hero p { color: var(--cc-voiceover-ok); }
 @keyframes cc-voiceover-in { from { transform: scale(0.8); opacity: 0.4; } }
 @keyframes cc-voiceover-ring { to { transform: scale(1.22); opacity: 0; } }
 
 /* Level: green up to -12 dB, amber up to -3 dB, red above. One gradient, cut into segments. */
 .cc-voiceover-meter {
   --level: 0%;
-  --cc-voiceover-scale: linear-gradient(90deg, var(--cc-success) 80%, var(--cc-gold) 80% 95%, var(--cc-danger) 95%);
   position: relative;
   height: 12px;
   flex-shrink: 0;
-  background: var(--cc-border);
+  background: var(--cc-voiceover-unlit);
   mask: repeating-linear-gradient(90deg, black 0 calc(100% / 36 - 2px), transparent calc(100% / 36 - 2px) calc(100% / 36));
 }
 .cc-voiceover-meter::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: var(--cc-voiceover-scale);
+  background: linear-gradient(90deg, var(--cc-voiceover-ok) 80%, var(--cc-voiceover-warn) 80% 95%, var(--cc-danger) 95%);
   clip-path: inset(0 calc(100% - var(--level)) 0 0);
 }
+
+.cc-voiceover-scale { position: relative; height: 18px; color: var(--cc-text-muted); font-size: 10px; line-height: 14px; font-variant-numeric: tabular-nums; }
+.cc-voiceover-scale span { position: absolute; top: 4px; transform: translateX(-50%); white-space: nowrap; }
+.cc-voiceover-scale span::before { content: ''; position: absolute; top: -3px; left: 50%; width: 1px; height: 4px; background: currentColor; }
+.cc-voiceover-scale strong { position: absolute; top: 4px; left: 0; color: var(--cc-danger); font-size: 11px; font-weight: 600; }
 
 /* Messages */
 .cc-voiceover-notice { color: var(--cc-text); }
@@ -135,7 +148,7 @@
 .cc-voiceover-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .cc-voiceover-mic-status { display: flex; align-items: center; gap: 6px; color: var(--cc-text-muted); }
 .cc-voiceover-mic-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--cc-text-dim); }
-.cc-voiceover-mic-status.is-ready::before { background: var(--cc-success); }
+.cc-voiceover-mic-status.is-ready::before { background: var(--cc-voiceover-ok); }
 .cc-voiceover-actions { display: flex; gap: 8px; }
 .cc-voiceover-actions button, .cc-voiceover-problem button {
   height: 28px;
@@ -200,7 +213,11 @@
   transition: background 150ms ease-out, color 150ms ease-out;
 }
 .cc-voiceover-countdown > div button:not(:disabled):hover { color: var(--cc-text); }
-.cc-voiceover-countdown > div button[aria-pressed='true'] { color: var(--cc-text-strong); background: var(--cc-hover); }
+.cc-voiceover-countdown > div button[aria-pressed='true'] {
+  color: var(--cc-text-strong);
+  background: var(--cc-hover);
+  box-shadow: inset 0 0 0 1px var(--cc-text-muted);
+}
 .cc-voiceover-countdown button:disabled { opacity: 0.6; }
 .cc-voiceover > footer { color: var(--cc-text-muted); font-size: 11px; }
 

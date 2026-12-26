@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import type { TimelineItem, TimelineState } from '../editor/types';
 import {
-  DEFAULT_VOICEOVER_PREFS, PUNCH_IN_GRACE_MS, countdownNumber, formatElapsed, inputDevices,
-  meterPosition, micConstraints, micProblem, nextTakeName, nextVoiceoverPhase, pickInputDevice, pickVoiceoverTrack,
-  preRollPlan, punchInFrame, punchInReached, voiceoverPrefs,
+  DEFAULT_VOICEOVER_PREFS, PUNCH_IN_GRACE_MS, canRetake, countdownNumber, formatElapsed, inputDevices,
+  isUnsavedPhase, meterDb, meterPosition, micConstraints, micProblem, nextTakeName, nextVoiceoverPhase, pickInputDevice, pickVoiceoverTrack,
+  preRollPlan, punchInFrame, punchInReached, savedTakeNotices, voiceoverKey, voiceoverPrefs,
 } from './voiceoverSession';
 
 // Pre-roll: the picture reaches the punch-in exactly when the countdown ends.
@@ -64,7 +64,7 @@ assert.equal(pickInputDevice(null, 'usb'), 'usb', 'before the first listing, try
 assert.deepEqual(micConstraints('usb', false).audio, {
   deviceId: { exact: 'usb' }, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
 });
-assert.deepEqual(micConstraints('', true).audio, { echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+assert.deepEqual(micConstraints('', true).audio, { echoCancellation: true, noiseSuppression: true, autoGainControl: false }, 'automatic gain never fights the Input volume control');
 assert.deepEqual(
   ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'NotSupportedError', undefined].map(micProblem),
   ['denied', 'missing', 'busy', 'unsupported', 'busy'],
@@ -84,6 +84,41 @@ assert.equal(run('start', 'punch', 'stop', 'fail', 'retry', 'saved'), 'saved');
 assert.equal(run('stop'), 'idle');
 assert.equal(run('start', 'start'), 'countdown');
 
+// Discard & Retake: only for the take just saved, never for an earlier one.
+assert.equal(canRetake(run('start', 'punch', 'stop', 'saved'), true), true);
+assert.equal(canRetake('saved', false), false);
+for (const second of [['start'], ['start', 'cancel'], ['start', 'punch'], ['start', 'punch', 'cancel'], ['start', 'punch', 'stop'],
+  ['start', 'punch', 'stop', 'tooShort'], ['start', 'punch', 'stop', 'fail'], ['start', 'punch', 'stop', 'fail', 'discard']] as const) {
+  const phase = run('start', 'punch', 'stop', 'saved', ...second);
+  assert.equal(canRetake(phase, true), false, `take 1 is safe after ${second.join(' > ')}`);
+  assert.equal(nextVoiceoverPhase(phase, 'retake'), null);
+}
+assert.deepEqual((['idle', 'countdown', 'recording', 'saving', 'saved', 'failed'] as const).filter(isUnsavedPhase),
+  ['recording', 'saving', 'failed'], 'leaving the editor is guarded exactly while a take could be lost');
+
+// What a saved take still has to say.
+assert.deepEqual(savedTakeNotices({ micLost: false, placed: true, enhanceFailed: false }), []);
+assert.deepEqual(savedTakeNotices({ micLost: true, placed: true, enhanceFailed: false }),
+  ['Microphone disconnected. The take up to that point was saved.']);
+assert.equal(savedTakeNotices({ micLost: true, placed: false, enhanceFailed: true }).length, 3, 'no message hides another');
+
+// Keys: Space, R and Esc yield to other dialogs, text entry and outside controls.
+const free = { overlayOpen: false, inside: false, focus: null } as const;
+for (const key of [' ', 'r', 'R']) {
+  assert.equal(voiceoverKey(key, free), 'toggle');
+  assert.equal(voiceoverKey(key, { ...free, inside: true }), 'toggle');
+  assert.equal(voiceoverKey(key, { ...free, inside: true, focus: 'control' }), 'toggle', 'our own slider does not use these keys');
+  for (const focus of ['number', 'text', 'press', 'control'] as const) assert.equal(voiceoverKey(key, { ...free, focus }), null);
+  for (const focus of ['number', 'text'] as const) assert.equal(voiceoverKey(key, { ...free, inside: true, focus }), null);
+}
+assert.equal(voiceoverKey(' ', { ...free, inside: true, focus: 'press' }), null, 'Space presses the focused button');
+assert.equal(voiceoverKey('r', { ...free, inside: true, focus: 'press' }), 'toggle');
+assert.equal(voiceoverKey('Escape', free), 'escape');
+assert.equal(voiceoverKey('Escape', { ...free, inside: true, focus: 'number' }), null, 'Esc in the gain field never discards a take');
+assert.equal(voiceoverKey('Escape', { ...free, focus: 'text' }), null);
+for (const key of [' ', 'r', 'Escape']) assert.equal(voiceoverKey(key, { ...free, inside: true, overlayOpen: true }), null);
+assert.equal(voiceoverKey('s', free), null);
+
 // Preferences survive junk.
 assert.deepEqual(voiceoverPrefs(null), DEFAULT_VOICEOVER_PREFS);
 assert.deepEqual(voiceoverPrefs({ gainPercent: 900, preRollSec: 4, enhance: 'yes', position: { x: 1 } }), {
@@ -98,6 +133,7 @@ assert.equal(formatElapsed(3725.9), '01:02:05');
 assert.equal(meterPosition(0), 0);
 assert.equal(meterPosition(1), 1);
 assert.equal(meterPosition(4), 1);
+assert.deepEqual([1, 0.8, 0].map(meterDb), [0, -12, -60]);
 assert.ok(Math.abs(meterPosition(0.001)) < 1e-9);
 assert.ok(Math.abs(meterPosition(10 ** (-12 / 20)) - 0.8) < 1e-9);
 

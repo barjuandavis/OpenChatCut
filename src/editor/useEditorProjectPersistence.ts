@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { PlayerRef } from '@remotion/player';
 import { enqueueVisualAnalysis } from '../agent/progress/visual-analysis-jobs';
+import { hasUnsavedTake } from '../audio/unsavedTake';
 import { useT } from '../i18n/locale';
 import { pendingAutosaveAfterObservation, recoverFailedAutosave } from '../persist/autosaveRecovery';
 import { acknowledgeIngestedGenerationResults, resumeOpenGenerationJobs } from '../persist/jobRegistryStore';
@@ -159,6 +160,10 @@ function useEditorAutosave(
     return () => clearTimeout(timer);
   }, [doc, enqueuePendingSave, projectId, unsavedRef]);
   const flushBeforeLeave = useCallback(async (): Promise<boolean> => {
+    if (hasUnsavedTake()) {
+      showAppToast(t('Your voiceover take is not saved yet. Save or discard it before leaving this project.'), { error: true });
+      return false;
+    }
     enqueuePendingSave();
     const result = await flushProjectSaves(projectId);
     if (!result.ok) {
@@ -187,7 +192,7 @@ function useBrowserSaveGuards(projectId: string, enqueuePendingSave: () => unkno
     };
     const blockUnfinishedSave = (event: BeforeUnloadEvent): void => {
       enqueuePendingSave();
-      if (!hasPendingProjectSaves(projectId) && !hasProjectSaveFailure(projectId)) return;
+      if (!hasUnsavedTake() && !hasPendingProjectSaves(projectId) && !hasProjectSaveFailure(projectId)) return;
       event.preventDefault();
       event.returnValue = '';
     };

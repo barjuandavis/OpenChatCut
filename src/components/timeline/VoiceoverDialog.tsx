@@ -4,8 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type R
 import { createPortal } from 'react-dom';
 import type { MicCapture } from '../../audio/micCapture';
 import {
-  MAX_GAIN_PERCENT, PRE_ROLL_CHOICES, clampGainPercent, formatElapsed, isCapturing, meterPosition,
-  type MicProblem, type VoiceoverPhase,
+  CLIPPING_PEAK, MAX_GAIN_PERCENT, PRE_ROLL_CHOICES, clampGainPercent, formatElapsed, isCapturing, meterDb, meterPosition,
+  voiceoverKey, type KeyFocus, type MicProblem, type VoiceoverPhase,
 } from '../../audio/voiceoverSession';
 import { useT } from '../../i18n/locale';
 import { Icon } from '../icons';
@@ -14,6 +14,8 @@ import './voiceover.css';
 
 const EDGE = 8;
 const METER_SEGMENTS = 36;
+/** Clipping lasts milliseconds; keep the warning up long enough to be read. */
+const CLIP_HOLD_MS = 2000;
 
 const MIC_PROBLEMS: Record<MicProblem, string> = {
   denied: 'Microphone access is blocked. Allow it for this app in your browser or system settings, then try again.',
@@ -22,38 +24,64 @@ const MIC_PROBLEMS: Record<MicProblem, string> = {
   unsupported: 'This browser cannot record audio. Open the editor in a current Chrome, Edge or Firefox.',
 };
 
-function statusText(t: ReturnType<typeof useT>, phase: VoiceoverPhase, count: number): string {
+type Session = ReturnType<typeof useVoiceoverSession>;
+
+function statusText(t: ReturnType<typeof useT>, { phase, count, enhancing, savedToTimeline, mic }: Session): string {
   if (phase === 'countdown') return t('Starting in {n}…', { n: count });
   if (phase === 'recording') return t('Recording…');
-  if (phase === 'saving') return t('Saving…');
-  if (phase === 'saved') return t('Saved to timeline');
+  if (phase === 'saving') return enhancing ? t('Enhancing voice…') : t('Saving…');
+  if (phase === 'saved') return savedToTimeline ? t('Saved to timeline') : t('Saved to media library');
   if (phase === 'failed') return t('Not saved yet');
-  return t('Recording not started');
+  return mic.status === 'ready' ? t('Ready to record') : t('Waiting for the microphone');
+}
+
+function footerText(t: ReturnType<typeof useT>, phase: VoiceoverPhase, micReady: boolean): string {
+  if (phase === 'countdown') return t('Esc to cancel');
+  if (phase === 'recording') return t('Space or R to stop and save, Esc to discard, X button to save and close');
+  if (phase === 'saving') return t('Esc closes this window once the take is saved');
+  if (phase === 'failed') return t('Save or discard this take before recording again');
+  return micReady ? t('Space or R to record, Esc to close') : t('Esc to close');
 }
 
 /** Paints straight to the element: 60 level changes a second are not React state. */
 function LevelMeter({ micRef }: { micRef: RefObject<MicCapture | null> }) {
   const t = useT();
   const meterRef = useRef<HTMLDivElement>(null);
+  const [tooLoud, setTooLoud] = useState(false);
   useEffect(() => {
     let raf = 0;
+    let loudUntil = 0;
     let shown = 0;
     let frame = 0;
     const paint = () => {
       raf = requestAnimationFrame(paint);
       // Jump up at once, fall back slowly, like a studio meter.
-      shown = Math.max(meterPosition(micRef.current?.readPeak() ?? 0), shown - 0.02);
+      const peak = micRef.current?.readPeak() ?? 0;
+      const now = performance.now();
+      if (peak >= CLIPPING_PEAK) loudUntil = now + CLIP_HOLD_MS;
+      setTooLoud(now < loudUntil);
+      shown = Math.max(meterPosition(peak), shown - 0.02);
       const lit = Math.round(shown * METER_SEGMENTS) / METER_SEGMENTS;
       const meter = meterRef.current;
       meter?.style.setProperty('--level', `${lit * 100}%`);
-      if (frame++ % 20 === 0) meter?.setAttribute('aria-valuenow', String(Math.round(lit * 100)));
+      if (frame++ % 20 !== 0) return;
+      meter?.setAttribute('aria-valuenow', String(Math.round(lit * 100)));
+      const level = lit ? t('{n} dB', { n: meterDb(lit) }) : t('No signal');
+      meter?.setAttribute('aria-valuetext', now < loudUntil ? `${level}, ${t('Too loud')}` : level);
     };
     raf = requestAnimationFrame(paint);
     return () => cancelAnimationFrame(raf);
-  }, [micRef]);
+  }, [micRef, t]);
   return (
-    <div ref={meterRef} className="cc-voiceover-meter" role="meter" aria-label={t('Input level')}
-      aria-valuemin={0} aria-valuemax={100} aria-valuenow={0} />
+    <div className="cc-voiceover-level">
+      <div ref={meterRef} className="cc-voiceover-meter" role="meter" aria-label={t('Input level')}
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={0} aria-valuetext={t('No signal')} />
+      {/* The meter's own value text carries this for screen readers; a live region would talk into the take. */}
+      <div className="cc-voiceover-scale" aria-hidden>
+        {tooLoud && <strong>{t('Too loud')}</strong>}
+        {[-12, -3].map((db) => <span key={db} style={{ left: `${meterPosition(10 ** (db / 20)) * 100}%` }}>{t('{n} dB', { n: db })}</span>)}
+      </div>
+    </div>
   );
 }
 
@@ -79,10 +107,13 @@ function GainControl({ value, onChange }: { value: number; onChange: (percent: n
   const t = useT();
   // What is being typed; the field may be empty for a moment without the gain jumping.
   const [draft, setDraft] = useState<string | null>(null);
+  const beforeEditRef = useRef(value);
+  // Back to the dialog itself, so the next Space records.
+  const leave = (field: HTMLElement) => field.closest<HTMLElement>('.cc-voiceover')?.focus({ preventScroll: true });
   return (
     <div className="cc-voiceover-gain">
       <label htmlFor="cc-voiceover-gain">{t('Input volume')}</label>
-      <input id="cc-voiceover-gain" type="range" min={0} max={MAX_GAIN_PERCENT} step={1} value={value}
+      <input id="cc-voiceover-gain" type="range" min={0} max={MAX_GAIN_PERCENT} step={1} value={value} aria-valuetext={`${value}%`}
         onChange={(event) => onChange(clampGainPercent(event.target.valueAsNumber))} />
       <span className="cc-voiceover-number">
         <input type="number" min={0} max={MAX_GAIN_PERCENT} step={1} aria-label={t('Input volume in percent')}
@@ -91,8 +122,14 @@ function GainControl({ value, onChange }: { value: number; onChange: (percent: n
             setDraft(event.target.value);
             if (Number.isFinite(event.target.valueAsNumber)) onChange(clampGainPercent(event.target.valueAsNumber));
           }}
+          onFocus={() => { beforeEditRef.current = value; }}
           onBlur={() => setDraft(null)}
-          onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+            event.stopPropagation();
+            if (event.key === 'Escape') onChange(beforeEditRef.current);
+            leave(event.currentTarget);
+          }} />
         %
       </span>
     </div>
@@ -110,9 +147,25 @@ function Toggle({ label, help, checked, disabled, onChange }: {
   );
 }
 
-/** Typing, or a control that needs its own keys. A slider or checkbox is neither. */
-function takesText(target: Element | null): boolean {
-  return !!target?.closest('textarea, select, [contenteditable="true"], input:not([type="range"]):not([type="checkbox"])');
+function keyFocus(target: Element | null): KeyFocus {
+  if (target?.closest('input[type="number"]')) return 'number';
+  if (target?.closest('textarea, select, [contenteditable]:not([contenteditable="false"]), input:not([type="range"], [type="checkbox"], [type="radio"], [type="button"])')) return 'text';
+  if (target?.closest('button, a, summary, input:not([type="range"]), [role="button"], [role="checkbox"], [role="switch"], [role="tab"], [role="option"]')) return 'press';
+  return target?.closest('input, [role="slider"]') ? 'control' : null;
+}
+
+/** Another dialog or menu is open, so Space, R and Esc belong to it. */
+function overlayOpen(panel: HTMLElement | null): boolean {
+  const selector = '[aria-modal="true"], [role="dialog"], [role="menu"], .cc-track-create-menu, .cc-caption-style-menu';
+  if ([...document.querySelectorAll(selector)].some((element) => element !== panel && element.checkVisibility())) return true;
+  // Settings, version history and others have no dialog role, but like every modal
+  // here they lay a fixed backdrop over the whole window, its corner included.
+  for (let element = document.elementFromPoint(1, 1); element; element = element.parentElement) {
+    if (getComputedStyle(element).position !== 'fixed') continue;
+    const { width, height } = element.getBoundingClientRect();
+    if (width >= window.innerWidth && height >= window.innerHeight) return true;
+  }
+  return false;
 }
 
 export function VoiceoverDialog({ anchorRef, closeRef, ...options }: VoiceoverSessionOptions & {
@@ -140,14 +193,22 @@ export function VoiceoverDialog({ anchorRef, closeRef, ...options }: VoiceoverSe
       y: Math.max(EDGE, Math.min(y, window.innerHeight - (panel?.offsetHeight ?? 0) - EDGE)),
     };
   };
-  useLayoutEffect(() => {
+  /** Beside the timeline when the chat column is wide enough, so nothing of it is covered; else above it. */
+  const defaultPlace = () => {
     const anchor = anchorRef.current?.getBoundingClientRect();
     const { offsetWidth: width = 0, offsetHeight: height = 0 } = panelRef.current ?? {};
     const left = anchor?.left ?? 0;
-    // Beside the timeline when the chat column is wide enough, so nothing of it is covered; else above it.
-    const place = prefs.position ?? (left >= width + 2 * EDGE
+    return left >= width + 2 * EDGE
       ? { x: left - width - EDGE, y: window.innerHeight }
-      : { x: left + EDGE, y: (anchor?.top ?? window.innerHeight) - height - EDGE });
+      : { x: left + EDGE, y: (anchor?.top ?? window.innerHeight) - height - EDGE };
+  };
+  const resetPosition = () => {
+    const place = defaultPlace();
+    setPosition(clampToWindow(place.x, place.y));
+    setPrefs({ position: null });
+  };
+  useLayoutEffect(() => {
+    const place = prefs.position ?? defaultPlace();
     setPosition(clampToWindow(place.x, place.y));
     panelRef.current?.focus({ preventScroll: true });
     // Stay on screen when the window shrinks or a message makes the panel taller.
@@ -180,19 +241,16 @@ export function VoiceoverDialog({ anchorRef, closeRef, ...options }: VoiceoverSe
   const onKeyRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   onKeyRef.current = (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key !== 'Escape' && event.key !== ' ' && event.key.toLowerCase() !== 'r') return;
     const target = event.target instanceof Element ? event.target : null;
-    const inside = !!target && !!panelRef.current?.contains(target);
-    if (!inside && (takesText(target) || target?.closest('[aria-modal="true"]'))) return;
-    const isEscape = event.key === 'Escape';
-    const isSpace = event.key === ' ';
-    if (!isEscape && !isSpace && event.key.toLowerCase() !== 'r') return;
-    if (!isEscape && takesText(target)) return;
-    // Space on a focused button or checkbox presses that control.
-    if (isSpace && inside && target?.closest('button, input[type="checkbox"]')) return;
+    const action = voiceoverKey(event.key, {
+      overlayOpen: overlayOpen(panelRef.current), inside: !!panelRef.current?.contains(target), focus: keyFocus(target),
+    });
+    if (!action) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
-    if (isEscape) session.escape();
+    if (action === 'escape') session.escape();
     else session.toggle();
   };
   useEffect(() => {
@@ -200,14 +258,22 @@ export function VoiceoverDialog({ anchorRef, closeRef, ...options }: VoiceoverSe
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
+  // A focused button that was disabled or removed drops focus on the page: keep it in the dialog.
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    const lost = !active || active === document.body || (active.matches(':disabled') && panelRef.current?.contains(active));
+    if (lost && !overlayOpen(panelRef.current)) panelRef.current?.focus({ preventScroll: true });
+  }, [phase, session.canRetake, mic.status, prefs.position]);
   /** After a mouse click the next Space should record, not press the same control again. */
   const releaseFocus = (target: EventTarget) => {
-    if (pointerUsedRef.current && !takesText(target as Element)) panelRef.current?.focus({ preventScroll: true });
+    const focus = keyFocus(target as Element);
+    if (pointerUsedRef.current && focus !== 'number' && focus !== 'text') panelRef.current?.focus({ preventScroll: true });
   };
 
   const micLabel = mic.status === 'ready' ? mic.label : '';
   const recordLabel = phase === 'recording' ? t('Stop recording')
     : phase === 'countdown' ? t('Cancel countdown') : t('Start recording');
+  const closeLabel = phase === 'recording' ? t('Stop, save and close') : t('Close');
 
   return createPortal(
     <div
@@ -219,7 +285,12 @@ export function VoiceoverDialog({ anchorRef, closeRef, ...options }: VoiceoverSe
     >
       <header onPointerDown={startDrag} onPointerMove={drag} onPointerUp={endDrag} onPointerCancel={() => { dragRef.current = null; }}>
         <h2>{t('Voiceover')}</h2>
-        <button type="button" className="cc-voiceover-close" aria-label={t('Close')} title={t('Close')} onClick={session.close}>
+        {prefs.position && (
+          <button type="button" className="cc-voiceover-close" aria-label={t('Reset position')} title={t('Reset position')} onClick={resetPosition}>
+            <Icon name="layoutPanel" size={15} />
+          </button>
+        )}
+        <button type="button" className="cc-voiceover-close" aria-label={closeLabel} title={closeLabel} onClick={session.close}>
           <Icon name="x" size={15} />
         </button>
       </header>
@@ -234,7 +305,7 @@ export function VoiceoverDialog({ anchorRef, closeRef, ...options }: VoiceoverSe
         </button>
         <div>
           <output className="cc-voiceover-time" aria-label={t('Recorded time')} aria-live="off">{formatElapsed(session.elapsed)}</output>
-          <p role="status">{statusText(t, phase, session.count)}</p>
+          <p role="status">{statusText(t, session)}</p>
         </div>
       </div>
       <LevelMeter micRef={session.micRef} />
@@ -290,9 +361,7 @@ export function VoiceoverDialog({ anchorRef, closeRef, ...options }: VoiceoverSe
         </button>
       </div>
 
-      <footer>{capturing
-        ? (phase === 'recording' ? t('Space or R to stop, Esc to discard') : t('Esc to cancel'))
-        : phase === 'failed' ? t('Save or discard this take before recording again') : t('Space or R to record, Esc to close')}</footer>
+      <footer>{footerText(t, phase, mic.status === 'ready')}</footer>
     </div>,
     document.body,
   );

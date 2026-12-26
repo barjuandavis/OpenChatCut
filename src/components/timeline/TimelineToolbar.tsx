@@ -191,7 +191,8 @@ export function TimelineToolbar({
         <ToolSep />
         <span className="cc-mic-group">
           <TB icon="mic" active={voiceoverOpen}
-            title={recording ? t('Stop and save the voiceover') : t('Record voiceover (microphone → audio track)')}
+            title={recording ? t('Stop, save and close')
+              : voiceoverOpen ? t('Close voiceover dialog') : t('Record voiceover (microphone → audio track)')}
             disabled={!canRecord} onClick={onToggleVoiceover} />
         </span>
         {recording && <span title={t('Recording')} style={{ width: 8, height: 8, borderRadius: '50%', background: theme.danger, animation: 'cc-rec-pulse 1.2s ease-out infinite', flexShrink: 0 }} />}
