@@ -4,6 +4,7 @@
 // SQLite is the sole persistent backend; original JSON files remain backups.
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { setImmediate as nextTick } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { projectIdFromProjectStoreKey } from '../../shared/project-store-validation.ts';
 import { compactStoredKvValue, hydrateStoredKvValue } from '../../shared/project-storage-codec.ts';
@@ -125,7 +126,7 @@ const decode = (key: string, raw: string): unknown => hydrateStoredKvValue(key, 
 
 function maybeCompactLegacyRow(db: DatabaseSync, key: string, raw: string, hydrated: unknown): void {
   if (raw.length < AUTO_COMPACT_MIN_RAW_BYTES) return;
-  if (!key.startsWith('project:') && !key.startsWith('versions:') && !key.startsWith('external-proposal:')) return;
+  if (!/^(?:project|versions|external-proposal|export-recovery):/.test(key)) return;
   try {
     const compacted = encode(key, hydrated);
     if (compacted.length * 2 <= raw.length) {
@@ -189,18 +190,25 @@ export async function sqliteReadAll(): Promise<Record<string, unknown>> {
   return entries;
 }
 
-/** Prefix-filtered snapshot without reading or parsing unrelated rows. */
-export async function sqliteReadByPrefix(prefix: string, projectId?: string): Promise<Record<string, unknown>> {
-  const db = requireDatabase();
+/** Stored keys under a prefix, optionally only those of at least `minBytes`; reads no values. */
+export function sqliteKeysByPrefix(prefix: string, minBytes = 0): string[] {
   const escaped = prefix.replace(/[\\%_]/g, '\\$&');
-  const rows = projectId
-    ? db.prepare("SELECT k, v FROM kv WHERE k LIKE ? ESCAPE '\\' AND json_extract(v, '$.projectId') = ?").all(`${escaped}%`, projectId) as Array<{ k: string; v: string }>
-    : db.prepare("SELECT k, v FROM kv WHERE k LIKE ? ESCAPE '\\'").all(`${escaped}%`) as Array<{ k: string; v: string }>;
+  const rows = requireDatabase()
+    .prepare("SELECT k FROM kv WHERE k LIKE ? ESCAPE '\\' AND octet_length(v) >= ?")
+    .all(`${escaped}%`, minBytes) as Array<{ k: string }>;
+  return rows.map((row) => row.k);
+}
+
+/** Prefix-filtered snapshot without reading or parsing unrelated rows. The project filter parses
+ * each candidate, matching or not, so the event loop runs between rows. */
+export async function sqliteReadByPrefix(prefix: string, projectId?: string): Promise<Record<string, unknown>> {
   const entries: Record<string, unknown> = {};
-  for (const row of rows) {
-    const value = decode(row.k, row.v);
-    maybeCompactLegacyRow(db, row.k, row.v, value);
-    entries[row.k] = value;
+  for (const key of sqliteKeysByPrefix(prefix)) {
+    await nextTick();
+    if (projectId && !requireDatabase()
+      .prepare("SELECT 1 FROM kv WHERE k = ? AND json_extract(v, '$.projectId') = ?").get(key, projectId)) continue;
+    const entry = await sqliteReadEntry(key);
+    if (entry.found) entries[key] = entry.value;
   }
   return entries;
 }

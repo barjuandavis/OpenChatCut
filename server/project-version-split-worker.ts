@@ -1,5 +1,6 @@
 // Splits a legacy `versions:<projectId>` array into one row per snapshot. Small arrays are split
-// in-process; project-store-bulk.ts runs this same file as a worker thread for large ones.
+// in-process; project-store-bulk.ts runs this same file as a worker thread for large ones, and
+// to compact oversized rows.
 import { setImmediate as nextTick } from 'node:timers/promises';
 import { isMainThread, workerData } from 'node:worker_threads';
 import { isProjectStoreRecord } from '../shared/project-store-validation.ts';
@@ -11,6 +12,7 @@ import {
   sqliteArrayElements,
   sqliteDeleteEntry,
   sqliteHasEntry,
+  sqliteReadEntry,
   sqliteWriteEntry,
 } from './storage/sqlite-store.ts';
 
@@ -48,14 +50,24 @@ export async function splitVersionArray(key: string): Promise<void> {
   else await sqliteWriteEntry(key, kept);
 }
 
-async function runAsWorker(key: string): Promise<void> {
+export type StoreWorkerJob = { splitVersionsKey: string } | { compactKeys: string[] };
+
+async function runAsWorker(job: StoreWorkerJob): Promise<void> {
   await initializeSqliteProjectStore();
   try {
-    await splitVersionArray(key);
+    if ('splitVersionsKey' in job) await splitVersionArray(job.splitVersionsKey);
+    else for (const key of job.compactKeys) {
+      // Reading a row stored before its compact form existed rewrites it.
+      try {
+        await sqliteReadEntry(key);
+      } catch (err) {
+        console.warn(`[project-store] ${key} not compacted:`, err);
+      }
+    }
   } finally {
     closeSqliteProjectStore();
   }
 }
 
 // A rejection is unhandled on purpose: it reaches the parent as the worker's 'error' event.
-if (!isMainThread && typeof workerData?.splitVersionsKey === 'string') void runAsWorker(workerData.splitVersionsKey);
+if (!isMainThread && (workerData?.splitVersionsKey || workerData?.compactKeys)) void runAsWorker(workerData as StoreWorkerJob);

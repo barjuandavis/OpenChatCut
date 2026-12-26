@@ -189,4 +189,48 @@ const storedRow = JSON.stringify(compactStoredKvValue('version:p1:1-a-v', versio
 assert.ok(storedRow.length < transcriptBytes * 1.2);
 assert.deepEqual(hydrateStoredKvValue('version:p1:1-a-v', JSON.parse(storedRow)), versionRow);
 
+// 13. Export-recovery records hold one timeline's state: same codec, nothing else changes
+const exportRecord = {
+  version: 1, renderId: 'r', projectId: 'p1', stage: 'polling',
+  state: { fps: 30, assets: recapDoc.assets, items: recapDoc.timelines[0]!.items, tracks: [] },
+};
+const storedExport = JSON.stringify(compactStoredKvValue('export-recovery:r', exportRecord));
+assert.ok(storedExport.length < transcriptBytes * 1.2);
+assert.deepEqual(hydrateStoredKvValue('export-recovery:r', JSON.parse(storedExport)), exportRecord);
+assert.deepEqual(hydrateStoredKvValue('export-recovery:r', JSON.parse(JSON.stringify(exportRecord))), exportRecord);
+const withoutAssets = { ...exportRecord, state: { items: twoPools.timelines[0]!.items } };
+assert.deepEqual(hydrateStoredKvValue('export-recovery:r', JSON.parse(JSON.stringify(
+  compactStoredKvValue('export-recovery:r', withoutAssets),
+))), withoutAssets, 'a state without assets does not gain any');
+const retired = { version: 1, renderId: 'r', projectId: 'p1', stage: 'retired', updatedAt: 1 };
+assert.strictEqual(compactStoredKvValue('export-recovery:r', retired), retired);
+
+// 14. Each distinct transcript is stringified once per pass, not once per earlier distinct one:
+// clips with their own mid-transcript edit agree on length and on the first and last word.
+let serialized = 0;
+const counted = sharedWords.map((w, i) => (i === 0 ? { ...w, toJSON() { serialized += 1; return w; } } : w));
+const edits = Array.from({ length: 60 }, (_, n) => counted.map((w, i) => (i === 100 ? { ...w, text: `edit_${n % 50}` } : w)));
+const manyEdits = {
+  ...doc,
+  assets: [{ ...doc.assets[0]!, transcript: counted }],
+  timelines: [{ id: 'tl', items: [...edits, edits[0]!, counted].map((transcript, i) => ({ id: `e${i}`, sourceAssetId: 'asset_1', transcript })) }],
+};
+const manyCompact = compactProjectDocForStorage(manyEdits) as unknown as {
+  transcriptPool: unknown[]; timelines: Array<{ items: Array<{ transcript?: unknown; transcriptRef?: unknown }> }>;
+};
+assert.equal(serialized, 61, 'one pass over 60 distinct arrays and their asset');
+const manyItems = manyCompact.timelines[0]!.items;
+assert.equal(manyCompact.transcriptPool.length, 10, 'edits held by two clips are pooled');
+assert.deepEqual(manyItems.map((item) => item.transcriptRef), manyItems.map((_, i) => (
+  i === 61 ? 'asset' : i === 60 ? 0 : i % 50 < 10 ? i % 50 : undefined
+)));
+assert.deepEqual(manyItems.slice(10, 50).map((item) => item.transcript), edits.slice(10, 50), 'a unique edit stays inline');
+serialized = 0;
+hydrateProjectDocFromStorage(manyEdits);
+assert.equal(serialized, 61, 'hydration has the same bound');
+assert.deepEqual(
+  hydrateProjectDocFromStorage(JSON.parse(JSON.stringify(manyCompact))),
+  JSON.parse(JSON.stringify(manyEdits)),
+);
+
 console.log('project-storage-codec.verify.ts passed');

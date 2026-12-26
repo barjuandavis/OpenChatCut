@@ -18,64 +18,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function sameWordBoundary(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (!isRecord(a) || !isRecord(b)) return false;
-  return a.text === b.text && a.start === b.start && a.end === b.end && a.id === b.id;
-}
-
-function sameTranscript(
-  candidate: unknown[],
-  reference: unknown[],
-  getReferenceJson: () => string,
-): boolean {
-  if (candidate === reference) return true;
-  if (candidate.length !== reference.length) return false;
-  if (candidate.length === 0) return true;
-  if (!sameWordBoundary(candidate[0], reference[0])) return false;
-  if (candidate.length > 1 && !sameWordBoundary(candidate[candidate.length - 1], reference[reference.length - 1])) {
-    return false;
-  }
-  return JSON.stringify(candidate) === getReferenceJson();
-}
-
 interface TranscriptEntry {
   readonly transcript: unknown[];
-  json: string | null;
   uses: number;
   poolIndex: number | null;
 }
 
-const transcriptEntry = (transcript: unknown[]): TranscriptEntry => (
-  { transcript, json: null, uses: 0, poolIndex: null }
-);
-
-const matchesEntry = (candidate: unknown[], entry: TranscriptEntry): boolean => (
-  sameTranscript(candidate, entry.transcript, () => (entry.json ??= JSON.stringify(entry.transcript)))
-);
-
-function buildAssetTranscriptMap(
-  assets: unknown[],
-  requireNonEmpty: boolean,
-): Map<string, TranscriptEntry> {
-  const map = new Map<string, TranscriptEntry>();
+/** Transcripts by asset id. */
+function buildAssetTranscriptMap(assets: unknown[]): Map<string, unknown[]> {
+  const map = new Map<string, unknown[]>();
   for (const asset of assets) {
     if (!isRecord(asset) || typeof asset.id !== 'string' || !Array.isArray(asset.transcript)) continue;
-    if (requireNonEmpty && asset.transcript.length === 0) continue;
-    map.set(asset.id, transcriptEntry(asset.transcript));
+    map.set(asset.id, asset.transcript);
   }
   return map;
 }
 
-/** Groups equal transcripts by content; array identity short-circuits repeat lookups. */
+/** Groups equal transcripts by content. Each distinct array is stringified once, however many
+ * clips hold it or differ from it: this runs on the UI thread for every autosave. */
 function createTranscriptInterner(): (transcript: unknown[]) => TranscriptEntry {
-  const entries: TranscriptEntry[] = [];
   const byIdentity = new Map<unknown[], TranscriptEntry>();
+  const byContent = new Map<string, TranscriptEntry>();
   return (transcript) => {
-    let entry = byIdentity.get(transcript)
-      ?? entries.find((known) => matchesEntry(transcript, known));
-    if (!entry) entries.push(entry = transcriptEntry(transcript));
-    byIdentity.set(transcript, entry);
+    let entry = byIdentity.get(transcript);
+    if (!entry) {
+      const json = JSON.stringify(transcript);
+      entry = byContent.get(json);
+      if (!entry) byContent.set(json, entry = { transcript, uses: 0, poolIndex: null });
+      byIdentity.set(transcript, entry);
+    }
     return entry;
   };
 }
@@ -130,14 +101,14 @@ export function compactProjectDocForStorage<T>(value: T): T {
   if (!isSupportedProjectDoc(value)) {
     return value;
   }
-  const assetMap = buildAssetTranscriptMap(value.assets, true);
+  const assetMap = buildAssetTranscriptMap(value.assets);
   const intern = createTranscriptInterner();
   // First pass marks asset matches and counts how many clips share the rest.
   const shared = new Map<Record<string, unknown>, TranscriptEntry | 'asset'>();
   mapTimelineItems(value.timelines, (item) => {
     if (!Array.isArray(item.transcript) || item.transcript.length === 0) return item;
     const asset = typeof item.sourceAssetId === 'string' ? assetMap.get(item.sourceAssetId) : undefined;
-    if (asset && matchesEntry(item.transcript, asset)) {
+    if (asset && (asset === item.transcript || intern(asset) === intern(item.transcript))) {
       shared.set(item, 'asset');
       return item;
     }
@@ -171,7 +142,7 @@ export function hydrateProjectDocFromStorage<T>(value: T): T {
   if (!isSupportedProjectDoc(value)) {
     return value;
   }
-  const assetMap = buildAssetTranscriptMap(value.assets, false);
+  const assetMap = buildAssetTranscriptMap(value.assets);
   const intern = createTranscriptInterner();
   const { transcriptPool, ...doc } = value;
   const pool: unknown[] = Array.isArray(transcriptPool) ? transcriptPool : [];
@@ -179,11 +150,13 @@ export function hydrateProjectDocFromStorage<T>(value: T): T {
     const asset = typeof item.sourceAssetId === 'string' ? assetMap.get(item.sourceAssetId) : undefined;
     if (item.transcriptRef === 'asset' || typeof item.transcriptRef === 'number') {
       const { transcriptRef, ...rest } = item;
-      const transcript = transcriptRef === 'asset' ? asset?.transcript : pool[transcriptRef as number];
+      const transcript = transcriptRef === 'asset' ? asset : pool[transcriptRef as number];
       return Array.isArray(transcript) ? { ...rest, transcript } : rest;
     }
     if (!Array.isArray(item.transcript) || item.transcript.length === 0) return item;
-    const { transcript } = asset && matchesEntry(item.transcript, asset) ? asset : intern(item.transcript);
+    if (item.transcript === asset) return item;
+    const entry = intern(item.transcript);
+    const transcript = asset && intern(asset) === entry ? asset : entry.transcript;
     return transcript === item.transcript ? item : { ...item, transcript };
   });
   if (timelines === value.timelines && transcriptPool === undefined) return value;
@@ -279,12 +252,34 @@ function transformProposalEnvelope(value: unknown, transformDoc: <T>(doc: T) => 
   return transformProposal(value, transformDoc);
 }
 
+/** An export-recovery record carries one timeline's state: treat it as a one-timeline document. */
+function transformExportRecovery(value: unknown, transformDoc: <T>(doc: T) => T): unknown {
+  if (!isRecord(value) || !isRecord(value.state) || !Array.isArray(value.state.items)) return value;
+  const { transcriptPool, ...state } = value.state;
+  const doc: Record<string, unknown> & { timelines: Array<{ items: unknown }> } = {
+    assets: Array.isArray(state.assets) ? state.assets : [],
+    timelines: [{ items: state.items }],
+    ...(transcriptPool === undefined ? {} : { transcriptPool }),
+  };
+  const next = transformDoc(doc);
+  if (next === doc) return value;
+  return {
+    ...value,
+    state: {
+      ...state,
+      items: next.timelines[0]!.items,
+      ...(next.transcriptPool === undefined ? {} : { transcriptPool: next.transcriptPool }),
+    },
+  };
+}
+
 /** Compact a project-store KV value before JSON serialization or IndexedDB writes. */
 export function compactStoredKvValue(key: string, value: unknown): unknown {
   if (key.startsWith('project:')) return compactProjectDocForStorage(value);
   if (key.startsWith('version:')) return transformVersion(value, compactProjectDocForStorage);
   if (key.startsWith('versions:')) return transformVersions(value, compactProjectDocForStorage);
   if (key.startsWith('external-proposal:')) return transformExternalProposal(value, compactProjectDocForStorage);
+  if (key.startsWith('export-recovery:')) return transformExportRecovery(value, compactProjectDocForStorage);
   if (key.startsWith('proposal:') || key.startsWith('agent-session-proposal:')) {
     return transformProposalEnvelope(value, compactProjectDocForStorage);
   }
@@ -297,6 +292,7 @@ export function hydrateStoredKvValue(key: string, value: unknown): unknown {
   if (key.startsWith('version:')) return transformVersion(value, hydrateProjectDocFromStorage);
   if (key.startsWith('versions:')) return transformVersions(value, hydrateProjectDocFromStorage);
   if (key.startsWith('external-proposal:')) return transformExternalProposal(value, hydrateProjectDocFromStorage);
+  if (key.startsWith('export-recovery:')) return transformExportRecovery(value, hydrateProjectDocFromStorage);
   if (key.startsWith('proposal:') || key.startsWith('agent-session-proposal:')) {
     return transformProposalEnvelope(value, hydrateProjectDocFromStorage);
   }

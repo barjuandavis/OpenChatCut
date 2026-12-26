@@ -29,6 +29,7 @@ import {
   searchSemanticVectors,
   upsertSemanticVectors,
 } from '../storage/semantic-vectors.ts';
+import { readProjectSnapshot } from '../project-store-bulk.ts';
 import { searchContent } from '../storage/fulltext-search.ts';
 import { hybridSearch } from '../storage/hybrid-search.ts';
 import { AgentSessionClearBlockedError } from './project-store-agent-session.ts';
@@ -41,7 +42,6 @@ import {
   getStoredEntry,
   listStoredKeys,
   mergeStoredEntries,
-  readStore,
   rotateAgentSession as rotateAgentSessionStore,
   setStoredEntry,
   updateStoredAgentRunLease,
@@ -58,7 +58,7 @@ const HTTP_OPERATIONS = {
     return deleteStoredEntry(`project:${projectId}`);
   },
   mergeEntries: mergeStoredEntries,
-  readSnapshot: readStore,
+  readSnapshot: readProjectSnapshot,
   listKeys: async () => ({ keys: await listStoredKeys() }),
   rotateAgentSession: async (projectId: string) => {
     const result = await rotateAgentSessionStore(projectId);

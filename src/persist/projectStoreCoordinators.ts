@@ -1,4 +1,5 @@
 import type { ProjectDoc } from '../editor/types';
+import { compactProjectDocForStorage, hydrateProjectDocFromStorage } from '../../shared/project-storage-codec';
 
 export interface ProjectMeta {
   id: string;
@@ -47,11 +48,14 @@ type PersistProjectSnapshot = (
   snapshot: ProjectDoc,
 ) => Promise<{ saved: boolean; indexUpdated: boolean }>;
 
+/** Clone the compact form, so clips with equal transcripts share one array in the snapshot. What
+ * leaves the renderer (contextBridge, then IPC) is copied word by word for every distinct array. */
 function immutableProjectSnapshot(doc: ProjectDoc): ProjectDoc {
+  const compact = compactProjectDocForStorage(doc);
   try {
-    return structuredClone(doc);
+    return hydrateProjectDocFromStorage(structuredClone(compact));
   } catch {
-    return JSON.parse(JSON.stringify(doc)) as ProjectDoc;
+    return hydrateProjectDocFromStorage(JSON.parse(JSON.stringify(compact)) as ProjectDoc);
   }
 }
 

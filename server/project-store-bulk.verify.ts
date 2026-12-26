@@ -12,7 +12,7 @@ const root = mkdtempSync(join(tmpdir(), 'occ-store-bulk-'));
 const restoreHome = isolateVerifyHome(root);
 // Runtime profile is cached at module load; import only after HOME isolation.
 const { executeProjectStoreRequest } = await import('./project-store-transport.ts');
-const { VERSION_SPLIT_WORKER_BYTES } = await import('./project-store-bulk.ts');
+const { COMPACT_WORKER_BYTES, VERSION_SPLIT_WORKER_BYTES } = await import('./project-store-bulk.ts');
 const { revisionOf } = await import('../src/agent/external-edit-session.ts');
 const { runProjectMigrations } = await import('../src/persist/migrations/index.ts');
 const { getStoredEntry, listStoredKeys, mergeStoredEntries } = await import('./plugins/project-store.ts');
@@ -162,6 +162,50 @@ try {
   for (let i = 0; i < canonical.length; i += 1) hash = Math.imul(hash ^ canonical.charCodeAt(i), 0x01000193);
   assert.equal(saved.currentRevision, `v${normalized.version}-${(hash >>> 0).toString(16).padStart(8, '0')}`);
   assert.equal(revisionOf(runProjectMigrations((await getStoredEntry('project:talk')).value)!.doc), saved.currentRevision);
+
+  // Opening a project filters the export-recovery rows of every project. Rows stored before they
+  // had a compact form are shrunk by the worker first, so the filter never parses one here.
+  const longTalk = Array.from({ length: 4_000 }, (_, i) => ({ id: `w${i}`, text: `word${i}`, start: i, end: i + 1 }));
+  const recovery = (projectId: string) => ({
+    version: 1, renderId: projectId, projectId, stage: 'polling',
+    state: {
+      assets: [{ id: 'a', transcript: longTalk }],
+      items: Array.from({ length: 60 }, (_, i) => ({ id: `c${i}`, sourceAssetId: 'a', transcript: longTalk })),
+    },
+  });
+  const small = { version: 1, renderId: 'tiny', projectId: 'mine', stage: 'retired' };
+  setRaw({
+    'export-recovery:mine': JSON.stringify(recovery('mine')),
+    'export-recovery:other': JSON.stringify(recovery('other')),
+    'export-recovery:tiny': JSON.stringify(small),
+    'export:unrelated': '{not json',
+  });
+  assert.ok(rows()['export-recovery:other']!.length > COMPACT_WORKER_BYTES);
+  const opening = executeProjectStoreRequest({ operation: 'snapshot', prefix: 'export-recovery:', projectId: 'mine' });
+  assert.ok(await ticksDuring(opening) >= 3, 'the loop runs between rows');
+  assert.deepEqual(await opening, {
+    version: 1, entries: { 'export-recovery:mine': recovery('mine'), 'export-recovery:tiny': small },
+  });
+  assert.ok(rows()['export-recovery:other']!.length < COMPACT_WORKER_BYTES / 20, 'other projects\' rows are compacted too');
+  assert.deepEqual((await getStoredEntry('export-recovery:other')).value, recovery('other'));
+  raw.exec('DELETE FROM writes');
+  await executeProjectStoreRequest({ operation: 'snapshot', prefix: 'export-recovery:', projectId: 'other' });
+  assert.deepEqual(writtenKeys(), [], 'a compacted row is not rewritten');
+
+  // A second request arriving meanwhile waits for the same worker instead of parsing the rows here.
+  setRaw({ 'export-recovery:busy': JSON.stringify(recovery('busy')) });
+  const first = executeProjectStoreRequest({ operation: 'snapshot', prefix: 'export-recovery:', projectId: 'mine' });
+  await executeProjectStoreRequest({ operation: 'snapshot', prefix: 'export-recovery:', projectId: 'mine' });
+  assert.ok(rows()['export-recovery:busy']!.length < COMPACT_WORKER_BYTES / 20, 'an overlapping request waits for the compaction');
+  await first;
+
+  // One unreadable row does not keep the worker from compacting the rows after it.
+  setRaw({
+    'export-recovery:a-bad': '{not json'.padEnd(COMPACT_WORKER_BYTES),
+    'export-recovery:b-good': JSON.stringify(recovery('good')),
+  });
+  await assert.rejects(executeProjectStoreRequest({ operation: 'snapshot', prefix: 'export-recovery:', projectId: 'mine' }), /malformed JSON/);
+  assert.ok(rows()['export-recovery:b-good']!.length < COMPACT_WORKER_BYTES / 20, 'rows after a bad one are compacted');
 
   // Anything that is not an array is left exactly as it was.
   await sqliteWriteEntry('versions:r', { not: 'an array' });
