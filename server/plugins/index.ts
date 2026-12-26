@@ -30,6 +30,7 @@ import { sceneDetectionPlugin } from "./scene-detection.ts";
 import { autoGradePlugin } from "./auto-grade.ts";
 import { mediaPreviewPlugin } from "./media-preview.ts";
 import { isolateVoicePlugin } from "./isolate-voice.ts";
+import { voiceoverEnhancePlugin } from "./voiceover-enhance.ts";
 import { normalizeMediaPlugin } from "./normalize-media.ts";
 import { probeMediaPlugin } from "./probe-media.ts";
 import { imageGenerationPlugin } from "./image.ts";
@@ -112,6 +113,7 @@ export function serverPlugins(options: { projectStoreHttp?: boolean } = {}): Plu
     autoGradePlugin(),
     mediaPreviewPlugin(),
     isolateVoicePlugin(),
+    voiceoverEnhancePlugin(),
     normalizeMediaPlugin(),
     probeMediaPlugin(),
     imageGenerationPlugin({

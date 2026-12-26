@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import { theme, themeAlpha } from '../../theme';
 import {
   TRANSITION_LABELS, captionsOnTrack, selectedIdsOf, trackAlias, trackKind,
@@ -26,12 +27,14 @@ import {
   CAPTION_SELECTION_TIMELINE_REGION_SELECTOR,
   shouldClearCaptionSelectionFromPointer,
 } from '../../captions/captionSelectionInteraction';
-import type { TimelineProps } from './timelineTypes';
+import type { TimelineProps, VoiceoverMarker } from './timelineTypes';
+import { VoiceoverDialog } from './VoiceoverDialog';
+import { VoiceoverTakeBar } from './VoiceoverTakeBar';
 import { useTimelineController } from './useTimelineController';
 
 export function Timeline(props: TimelineProps) {
   const {
-    state, commands, playerRef, onRecordVoiceover, onReviewItem, onDropExternalFiles,
+    state, commands, playerRef, onReviewItem, onDropExternalFiles,
     selectedCaptions, onSelectCaption, onMarqueeCaptionSelect,
     t, locale, total, empty, trackIds, indexes, innerRef, scrollRef,
     relinkInputRef, trackInsertInputRef, seekGestureRef,
@@ -42,7 +45,7 @@ export function Timeline(props: TimelineProps) {
     captionsVisible, captionMenu, setCaptionMenu, trackMenu, setTrackMenu, transitionMenu, setTransitionMenu,
     duckMenu, setDuckMenu, captionError, setCaptionError,
     moveCaptionCue, openCaptionTrackMenu, openDuckTrackMenu,
-    closeTrackDrillMenu, backFromTrackDrillMenu, recorder, toggleCaptions,
+    closeTrackDrillMenu, backFromTrackDrillMenu, toggleCaptions,
     pickMode, addSelectionToChat, ctxMenu, setCtxMenu, fxClip, setFxClip, clipJob, setClipJob,
     beginRelink, relinkFile, beginTrackInsert, insertTrackFiles, exportMg, convertToVideo,
     innerW, visibleWindow, rowHeightOf, tracksHeight,
@@ -50,13 +53,20 @@ export function Timeline(props: TimelineProps) {
     frameFromClientX, trackFromClientY, copyCaptionSelections, pasteCaptionClipboard,
     pointer, drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel,
     activeSelectionMovePreview, libDropTarget, setLibDropTarget,
-    applyLibraryToClip, applyLibraryToTrack, seekTo,
+    applyLibraryToClip, applyLibraryToTrack, seekTo, seekFrame,
     clearHoverPreview, updateHoverPreview, startSeekGesture, updateSeekGesture, finishSeekGesture,
     markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds,
   } = useTimelineController(props);
+  const { onRecordVoiceover } = props;
+  const sectionRef = useRef<HTMLElement>(null);
+  const [voiceoverOpen, setVoiceoverOpen] = useState(false);
+  const [voiceoverMarker, setVoiceoverMarker] = useState<VoiceoverMarker | null>(null);
+  const closeVoiceoverRef = useRef<(() => void) | null>(null);
 
   return (
+    <>
     <section
+      ref={sectionRef}
       className="cc-timeline"
       data-cc-shortcut-surface="timeline"
       tabIndex={-1}
@@ -84,7 +94,8 @@ export function Timeline(props: TimelineProps) {
         editMode={editMode}
         placeMode={placeMode} setPlaceMode={setPlaceMode}
         snapping={snapping}
-        recorder={recorder} canRecord={!!onRecordVoiceover}
+        canRecord={!!onRecordVoiceover} voiceoverOpen={voiceoverOpen} recording={!!voiceoverMarker && voiceoverMarker.stoppedAt === undefined}
+        onToggleVoiceover={() => { if (voiceoverOpen) closeVoiceoverRef.current?.(); else setVoiceoverOpen(true); }}
         playing={playing}
         timecodeRef={toolbarTimecodeRef} playheadFrame={playheadRef.current} total={total}
         captionsVisible={captionsVisible}
@@ -243,6 +254,8 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
               </div>
             );
           })}
+
+          {voiceoverMarker && <VoiceoverTakeBar marker={voiceoverMarker} trackIds={trackIds} rowHeightOf={rowHeightOf} px={px} fps={state.fps} />}
 
           {/* snap guide — appears while a drag edge is locked onto a target */}
           {drag && drag.snapAt !== null && (
@@ -456,5 +469,18 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
         </div>
       )}
     </section>
+    {/* Outside the section: its pointer handler would take focus from the dialog. */}
+    {voiceoverOpen && onRecordVoiceover && (
+      <VoiceoverDialog
+        state={state} projectId={props.projectId} commands={commands} playerRef={playerRef} playheadRef={playheadRef}
+        total={total} seekFrame={(frame) => seekFrame(frame, true)} anchorRef={sectionRef} closeRef={closeVoiceoverRef}
+        onRecord={onRecordVoiceover} onMarkerChange={setVoiceoverMarker}
+        onClose={() => {
+          setVoiceoverOpen(false);
+          sectionRef.current?.querySelector<HTMLElement>('.cc-mic-group button')?.focus();
+        }}
+      />
+    )}
+    </>
   );
 }

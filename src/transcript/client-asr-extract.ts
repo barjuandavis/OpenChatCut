@@ -50,7 +50,7 @@ async function uploadAsrBlob(blob: Blob, name: string): Promise<string | null> {
 }
 
 /** Encode Float32 mono PCM as 16-bit WAV. */
-function encodeWavMono(samples: Float32Array, sampleRate: number): Blob {
+export function encodeWavMono(samples: Float32Array, sampleRate: number): Blob {
   const n = samples.length;
   const buffer = new ArrayBuffer(44 + n * 2);
   const view = new DataView(buffer);

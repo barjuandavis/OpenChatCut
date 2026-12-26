@@ -6,6 +6,25 @@ import type { SlipPreview } from '../../editor/slip';
 import type { CaptionSelectOptions, CaptionSelectionRef } from '../../captions/captionSelection';
 import type { TimelineShortcutApi } from '../../shortcuts/timelineApi';
 
+/** A voiceover that reached the project. */
+export interface VoiceoverTake {
+  assetId: string;
+  startFrame: number;
+  durationInFrames: number;
+  /** false = only in the media library, because another timeline is open now. */
+  placed: boolean;
+}
+
+/** The take being recorded, drawn on the timeline as a growing bar. */
+export interface VoiceoverMarker {
+  punchIn: number;
+  /** null = it will land on a new audio track. */
+  trackId: TrackId | null;
+  /** performance.now() clock. */
+  startedAt: number;
+  stoppedAt?: number;
+}
+
 export interface TimelineProps {
   state: TimelineState;
   commands: EditorCommands;
@@ -14,8 +33,8 @@ export interface TimelineProps {
   playerRef: RefObject<PlayerRef | null>;
   /** project id for playhead continuity across reloads */
   projectId?: string;
-  /** record a mic voiceover → upload the blob → drop it on an audio track */
-  onRecordVoiceover?: (blob: Blob) => void;
+  /** Upload a recorded voiceover and place it exactly at startFrame. Rejects when it could not be saved. */
+  onRecordVoiceover?: (file: File, at: { startFrame: number; timelineId?: string }) => Promise<VoiceoverTake>;
   /** Filled by Timeline so Editor can bind the global shortcut dispatcher. */
   shortcutApiRef?: RefObject<TimelineShortcutApi | null>;
   onReviewItem?: (request: { itemId: string; frame: number; clientX: number; clientY: number }) => void;
