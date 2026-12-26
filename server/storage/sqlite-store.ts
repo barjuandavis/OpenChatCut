@@ -306,7 +306,9 @@ export function* sqliteRawDocumentRows(): Generator<{ k: string; v: string }> {
   const reader = new DatabaseSync(storePath(), { readOnly: true });
   try {
     yield* reader.prepare(`
-      SELECT k, v FROM kv WHERE substr(k, 1, instr(k, ':')) IN ('project:', 'version:', 'versions:')
+      SELECT k, v FROM kv
+      WHERE substr(k, 1, instr(k, ':')) IN ('project:', 'version:', 'versions:')
+        AND instr(v, '/media/uploads/') > 0
     `).iterate() as Iterable<{ k: string; v: string }>;
   } finally {
     reader.close();

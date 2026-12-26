@@ -4,9 +4,7 @@ import { setImmediate as nextTick } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 import { MAX_KNOWN_PROJECT_VERSION } from '../shared/project-storage-codec.ts';
 import type { VersionSummary } from '../shared/project-store-transport.ts';
-import { projectIdFromProjectStoreKey } from '../shared/project-store-validation.ts';
 import { versionRows } from '../shared/project-version-keys.ts';
-import { uploadNameOfSource } from './media-dir.ts';
 import {
   assertAgentSessionMigrationSafe,
   prepareAgentSessionMigrationEntries,
@@ -22,7 +20,6 @@ import {
   sqliteArrayElements,
   sqliteEntryBytes,
   sqliteKeysByPrefix,
-  sqliteRawDocumentRows,
   sqliteReadEntry,
   sqliteReadKeys,
   sqliteVersionHeader,
@@ -87,7 +84,7 @@ export async function mergeProjectStore(
 export const VERSION_SPLIT_WORKER_BYTES = 1_000_000;
 
 /** From source the worker is TypeScript, so it needs tsx; desktop:build:main bundles it. */
-function runStoreWorker(job: StoreWorkerJob): Promise<void> {
+function runStoreWorker<T = void>(job: StoreWorkerJob): Promise<T> {
   const source = import.meta.url.endsWith('.ts');
   return new Promise((resolve, reject) => {
     const worker = new Worker(
@@ -98,10 +95,12 @@ function runStoreWorker(job: StoreWorkerJob): Promise<void> {
         ...(source ? { execArgv: ['--import', 'tsx'] } : {}),
       },
     );
+    let result: unknown;
+    worker.once('message', (msg: unknown) => { result = msg; });
     worker.once('error', reject);
     // Not a message: at exit the worker's connections are closed as well.
     worker.once('exit', (code) => {
-      if (code === 0) resolve();
+      if (code === 0) resolve(result as T);
       else reject(new Error(`project store worker exited with code ${code}`));
     });
   });
@@ -182,30 +181,9 @@ export async function readVersionSummaries(projectId: string): Promise<VersionSu
   return summaries.filter((summary) => summary !== null).sort((a, b) => b.createdAt - a.createdAt);
 }
 
-/** Whole JSON strings that are an upload path: names may hold spaces and escaped characters. The
- * escape limit, far above any file name, keeps a huge code string from exhausting the regex stack. */
-const QUOTED_UPLOAD = /"(\/media\/uploads\/[^"\\]*(?:\\.[^"\\]*){0,1000})"/g;
-/** Paths inside a longer string; the pattern of rawUploadSrcs (src/persist/projectTransfer.ts). */
-const EMBEDDED_UPLOAD = /\/media\/uploads\/[^"'\\/\s?#]+/g;
-
-function addUploadRef(refs: Set<string>, raw: string): void {
-  refs.add(raw);
-  const normalized = uploadNameOfSource(raw);
-  if (normalized) refs.add(`/media/uploads/${normalized}`);
-}
-
-/** Every upload path named by a project document or version snapshot, read from the stored text so
- * snapshots this build cannot read count too. An extra match keeps a file; a missed one deletes it. */
+/** Every upload path named by a project document or version snapshot, scanned in a worker thread
+ * so reading hundreds of MB of SQLite rows never stalls Electron's main event loop or bloats RSS. */
 export async function readUploadRefs(excludeProjectId?: string): Promise<string[]> {
   await initializeSqliteProjectStore();
-  const refs = new Set<string>();
-  for (const { k, v } of sqliteRawDocumentRows()) {
-    await nextTick();
-    if (excludeProjectId && projectIdFromProjectStoreKey(k) === excludeProjectId) continue;
-    for (const [quoted, path] of v.matchAll(QUOTED_UPLOAD)) {
-      addUploadRef(refs, path!.includes('\\') ? JSON.parse(quoted) as string : path!);
-    }
-    for (const [path] of v.matchAll(EMBEDDED_UPLOAD)) addUploadRef(refs, path);
-  }
-  return [...refs];
+  return (await runStoreWorker<string[] | undefined>({ uploadRefs: true, excludeProjectId })) ?? [];
 }
