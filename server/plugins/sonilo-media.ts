@@ -1,6 +1,5 @@
 import { proxyDispatcher } from '../outbound-proxy.ts';
 import { createWriteStream, openAsBlob } from 'node:fs';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
@@ -9,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 
 import { ffprobeBin } from '../media-binaries.ts';
+import { spawnMediaProcess } from '../media-process.ts';
 import { isSafeUploadName, resolveUploadFile, uploadDir } from '../media-dir.ts';
 // Proxy-aware fetch: attaches the configured outbound proxy (keystore
 // PROXY_URL or HTTPS_PROXY/HTTP_PROXY env) via undici dispatcher.
@@ -111,7 +111,7 @@ function localVideoUpload(uploadPath: string): { file: string; name: string } {
 
 export function probeMediaDurationSeconds(file: string): Promise<number> {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(ffprobeBin(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file]);
+    const child = spawnMediaProcess(ffprobeBin(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file]);
     let output = '';
     child.stdout.on('data', (data) => { output += String(data); });
     child.on('error', reject);

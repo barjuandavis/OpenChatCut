@@ -9,7 +9,7 @@
 // Broadcast WAV.
 import type { ExportMediaStart } from '../shared/export-media-sources.ts';
 import { ffprobeBin } from './media-binaries.ts';
-import { spawnMediaProcess } from './media-process.ts';
+import { killAfterStart, spawnMediaProcess } from './media-process.ts';
 
 const PROBE_TIMEOUT_MS = 10_000;
 const MAX_PROBE_OUTPUT = 64 * 1024;
@@ -117,18 +117,14 @@ function runProbe(path: string): Promise<string> {
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
   const chunks: Buffer[] = [];
   let size = 0;
-  const timer = setTimeout(() => child.kill('SIGKILL'), PROBE_TIMEOUT_MS);
+  killAfterStart(child, PROBE_TIMEOUT_MS);
   child.stdout.on('data', (chunk: Buffer) => {
     size += chunk.length;
     if (size <= MAX_PROBE_OUTPUT) chunks.push(chunk);
   });
   child.stderr.resume();
-  child.once('error', (error) => {
-    clearTimeout(timer);
-    deferred.reject(error);
-  });
+  child.once('error', deferred.reject);
   child.once('close', (code) => {
-    clearTimeout(timer);
     if (code !== 0) deferred.reject(new Error(`ffprobe exited ${code ?? 'on a signal'}`));
     else if (size > MAX_PROBE_OUTPUT) deferred.reject(new Error('ffprobe output too large'));
     else deferred.resolve(Buffer.concat(chunks).toString('utf8'));

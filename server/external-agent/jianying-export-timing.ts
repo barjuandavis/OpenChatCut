@@ -1,7 +1,7 @@
 // Draft-timeline timing helpers for the JianYing exporter, split out of
 // jianying-export.ts to respect the 500-line source ceiling.
-import { execFile } from 'node:child_process';
 import { ffprobeBin } from '../media-binaries.ts';
+import { killAfterStart, spawnMediaProcess } from '../media-process.ts';
 import type { JianyingExportClip } from './jianying-export.ts';
 
 export const MICROS_PER_SECOND = 1_000_000;
@@ -43,11 +43,15 @@ export function isRetimable(kind: string): boolean {
  * length against — or null when ffprobe cannot read it. */
 export function probeMediaMicros(file: string): Promise<number | null> {
   return new Promise((resolve) => {
-    execFile(ffprobeBin(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file],
-      { timeout: 30_000 }, (error, stdout) => {
-        const seconds = error ? Number.NaN : Number(String(stdout).trim());
-        resolve(Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * MICROS_PER_SECOND) : null);
-      });
+    const child = spawnMediaProcess(ffprobeBin(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file]);
+    killAfterStart(child, 30_000);
+    let output = '';
+    child.stdout.on('data', (chunk: Buffer) => { output += String(chunk); });
+    child.once('error', () => resolve(null));
+    child.once('close', (code) => {
+      const seconds = code === 0 ? Number(output.trim()) : Number.NaN;
+      resolve(Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * MICROS_PER_SECOND) : null);
+    });
   });
 }
 

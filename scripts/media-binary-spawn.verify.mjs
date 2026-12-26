@@ -50,6 +50,13 @@ for (const good of [
   "const ALLOWED = new Set(['ffmpeg', 'ffprobe'])",
 ]) assert.deepEqual(bareSpawns(good), [], `the scan must not flag: ${good}`);
 
+// Resolving the right binary is not enough inside server/, which runs on the Electron main
+// process: there a direct launch freezes the app until Windows has scanned the executable, and
+// the *Sync forms until it exits. spawnMediaProcess() launches from a worker thread instead.
+const DIRECT_MEDIA_LAUNCH = /\b(?:spawn|execFile|exec)(?:Sync)?\s*\(\s*ff(?:mpeg|probe)Bin\s*\(/;
+assert.equal('spawnSync(ffmpegBin(), args)'.match(DIRECT_MEDIA_LAUNCH)?.length, 1);
+assert.equal('spawnMediaProcess(ffmpegBin(), args)'.match(DIRECT_MEDIA_LAUNCH), null);
+
 const sourceFiles = [...new Set(execFileSync('git', [
   'ls-files', '--cached', '--others', '--exclude-standard', '-z',
 ], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean))].filter((file) => (
@@ -66,5 +73,10 @@ const offenders = sourceFiles.flatMap((file) => (
 assert.deepEqual(offenders, [],
   'Start ffmpeg/ffprobe with ffmpegBin()/ffprobeBin() from server/media-binaries.ts, '
   + `not by bare command name (packaged installs have no ffmpeg on PATH):\n${offenders.map((at) => `  - ${at}`).join('\n')}`);
+
+const blocking = sourceFiles.filter((file) => file.startsWith('server/')
+  && !file.endsWith('-verify-helpers.ts')
+  && DIRECT_MEDIA_LAUNCH.test(readFileSync(join(root, file), 'utf8')));
+assert.deepEqual(blocking, [], 'server/ must launch ffmpeg/ffprobe through spawnMediaProcess()');
 
 console.log(`media binary spawn check passed (${sourceFiles.length} source files, no bare ffmpeg/ffprobe spawns)`);

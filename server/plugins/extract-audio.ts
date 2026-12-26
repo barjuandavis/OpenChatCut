@@ -11,7 +11,7 @@ import { readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { isSafeUploadName, resolveUploadFile, uploadDir } from '../media-dir.ts';
 import { ffmpegBin, ffprobeBin } from '../media-binaries.ts';
-import { ffmpegThreadArgs, spawnMediaProcess } from '../media-process.ts';
+import { ffmpegThreadArgs, killAfterStart, spawnMediaProcess } from '../media-process.ts';
 
 const MAX_JSON = 8 * 1024;
 const ASR_BITRATE = '64k';
@@ -105,14 +105,7 @@ function probeHasAudio(inputPath: string): Promise<boolean> {
     return Promise.resolve(true);
   }
   return new Promise((resolve) => {
-    let settled = false;
     let stdout = '';
-    const finish = (hasAudio: boolean): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(hasAudio);
-    };
     const probe = spawnMediaProcess(command, [
       '-v', 'error', '-select_streams', 'a',
       '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', inputPath,
@@ -121,17 +114,14 @@ function probeHasAudio(inputPath: string): Promise<boolean> {
       stdout += String(chunk);
       if (stdout.length > 4096) stdout = stdout.slice(-2048);
     });
-    const timer = setTimeout(() => {
-      probe.kill('SIGKILL');
-      finish(true);
-    }, FFPROBE_TIMEOUT_MS);
-    probe.once('error', () => finish(true));
+    killAfterStart(probe, FFPROBE_TIMEOUT_MS);
+    probe.once('error', () => resolve(true));
     probe.once('close', (code) => {
       if (code !== 0) {
-        finish(true);
+        resolve(true);
         return;
       }
-      finish(stdout.split(/\r?\n/).some((line) => line.trim() === 'audio'));
+      resolve(stdout.split(/\r?\n/).some((line) => line.trim() === 'audio'));
     });
   });
 }

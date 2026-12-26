@@ -5,10 +5,10 @@
 import { readFile, writeFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { extname, join } from 'node:path';
-import { spawn } from 'node:child_process';
 import { proxyDispatcher } from '../outbound-proxy.ts';
 import { resolveUploadFile, isSafeUploadName, uploadDir } from '../media-dir.ts';
 import { ffprobeBin } from '../media-binaries.ts';
+import { spawnMediaProcess } from '../media-process.ts';
 import type { RegisterGenerationProviderTask } from './generation-jobs.ts';
 import type { ValidVideoRequest } from './video-validation.ts';
 import {
@@ -88,10 +88,10 @@ async function providerError(response: Response): Promise<string> {
 
 async function probeVideo(file: string): Promise<{ durationSeconds: number; width?: number; height?: number }> {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(ffprobeBin(), [
+    const child = spawnMediaProcess(ffprobeBin(), [
       '-v', 'error', '-select_streams', 'v:0',
       '-show_entries', 'stream=width,height:format=duration', '-of', 'json', file,
-    ], { windowsHide: true });
+    ]);
     let output = '';
     child.stdout.on('data', (data) => { output += String(data); });
     child.on('error', reject);

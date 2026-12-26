@@ -1,6 +1,5 @@
-import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
-import { ffmpegThreadArgs } from './media-process.ts';
+import { ffmpegThreadArgs, killAfterStart, spawnMediaProcess } from './media-process.ts';
 
 export type H264Encoder =
   | 'h264_videotoolbox'
@@ -82,17 +81,15 @@ async function availableHwAccels(ffmpeg: string): Promise<Set<string>> {
   const cached = hwAccelsCache.get(key);
   if (cached) return cached;
   const { promise, resolve } = promiseConstructor.withResolvers<Set<string>>();
-  const child = spawn(ffmpeg, ['-hide_banner', '-hwaccels'], {
+  const child = spawnMediaProcess(ffmpeg, ['-hide_banner', '-hwaccels'], {
     cwd: dirname(ffmpeg),
-    windowsHide: true,
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   let output = '';
-  child.stdout.on('data', (chunk: Buffer) => { output = `${output}${chunk}`.slice(0, 8192); });
-  const timer = setTimeout(() => child.kill('SIGKILL'), 5_000);
-  child.once('error', () => { clearTimeout(timer); resolve(new Set()); });
+  child.stdout?.on('data', (chunk: Buffer) => { output = `${output}${chunk}`.slice(0, 8192); });
+  killAfterStart(child, 5_000);
+  child.once('error', () => { resolve(new Set()); });
   child.once('close', () => {
-    clearTimeout(timer);
     resolve(new Set(output.split(/\s+/).filter(Boolean)));
   });
   hwAccelsCache.set(key, promise);
@@ -117,19 +114,17 @@ export async function probeEncoderQualityMode(
   const cached = qualityModeCache.get(key);
   if (cached) return cached;
   const { promise, resolve } = promiseConstructor.withResolvers<H264QualityMode | false>();
-  const child = spawn(ffmpeg, ['-hide_banner', '-h', `encoder=${encoder}`], {
+  const child = spawnMediaProcess(ffmpeg, ['-hide_banner', '-h', `encoder=${encoder}`], {
     cwd: dirname(ffmpeg),
-    windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   const collect = (chunk: Buffer) => { output = `${output}${chunk}`.slice(0, 16_384); };
   child.stdout.on('data', collect);
   child.stderr.on('data', collect);
-  const timer = setTimeout(() => child.kill('SIGKILL'), 5_000);
-  child.once('error', () => { clearTimeout(timer); resolve(false); });
+  killAfterStart(child, 5_000);
+  child.once('error', () => { resolve(false); });
   child.once('close', () => {
-    clearTimeout(timer);
     const supported = /\b(?:q:v|global_quality|rc_mode|qp_i| -qp |qp)\b/i.test(output);
     const mode = !supported ? false
       : encoder === 'h264_nvenc' && /\brc_mode\b/i.test(output) ? 'cqp'
@@ -245,22 +240,18 @@ function probeEncoder(
   vaapiDevice: string,
 ): Promise<boolean> {
   const { promise, resolve } = promiseConstructor.withResolvers<boolean>();
-  const child = spawn(ffmpeg, h264ProbeArgs(encoder, vaapiDevice), {
+  const child = spawnMediaProcess(ffmpeg, h264ProbeArgs(encoder, vaapiDevice), {
     cwd: dirname(ffmpeg),
-    windowsHide: true,
     stdio: ['pipe', 'ignore', 'ignore'],
+    input: Buffer.alloc(PROBE_FRAME_BYTES),
   });
-  const timer = setTimeout(() => child.kill('SIGKILL'), 12_000);
+  killAfterStart(child, 12_000);
   child.once('error', () => {
-    clearTimeout(timer);
     resolve(false);
   });
   child.once('close', (code) => {
-    clearTimeout(timer);
     resolve(code === 0);
   });
-  child.stdin.on('error', () => {});
-  child.stdin.end(Buffer.alloc(PROBE_FRAME_BYTES));
   return promise;
 }
 function probeCompiledEncoder(ffmpeg: string, encoder: H264Encoder): Promise<boolean> {
@@ -268,19 +259,17 @@ function probeCompiledEncoder(ffmpeg: string, encoder: H264Encoder): Promise<boo
   const cached = compiledEncoderCache.get(key);
   if (cached) return cached;
   const { promise, resolve } = promiseConstructor.withResolvers<boolean>();
-  const child = spawn(ffmpeg, ['-hide_banner', '-h', `encoder=${encoder}`], {
+  const child = spawnMediaProcess(ffmpeg, ['-hide_banner', '-h', `encoder=${encoder}`], {
     cwd: dirname(ffmpeg),
-    windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   const collect = (chunk: Buffer) => { output = `${output}${chunk}`.slice(0, 16_384); };
   child.stdout.on('data', collect);
   child.stderr.on('data', collect);
-  const timer = setTimeout(() => child.kill('SIGKILL'), 5_000);
-  child.once('error', () => { clearTimeout(timer); resolve(false); });
+  killAfterStart(child, 5_000);
+  child.once('error', () => { resolve(false); });
   child.once('close', (code) => {
-    clearTimeout(timer);
     resolve(code === 0 && output.includes(`Encoder ${encoder} `));
   });
   compiledEncoderCache.set(key, promise);

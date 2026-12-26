@@ -4,13 +4,12 @@
 //   2. Python PIL       — stamps text when drawtext is missing (common on macOS bottles)
 //   3. no pixel labels  — still tiles; labels remain in the tool note
 // Used by extract-frames + render-still grid mode.
-import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ffmpegBin } from './media-binaries.ts';
-import { ffmpegThreadArgs, ffmpegThreadCount, spawnMediaProcess } from './media-process.ts';
+import { ffmpegThreadArgs, ffmpegThreadCount, killAfterStart, spawnMediaProcess } from './media-process.ts';
 import { runPreviewProcess } from './preview-proxy.ts';
 
 export { ffmpegBin } from './media-binaries.ts';
@@ -57,42 +56,32 @@ function run(cmd: string, args: string[], timeoutMs = 120_000): Promise<void> {
 
 type LabelBackend = 'drawtext' | 'pil' | 'none';
 
-let cachedBackend: LabelBackend | null = null;
+let cachedBackend: Promise<LabelBackend> | null = null;
 
-/** Probe once: drawtext (freetype) → PIL → none. */
-export function detectLabelBackend(): LabelBackend {
-  if (cachedBackend) return cachedBackend;
-  try {
-    const r = spawnSync(ffmpegBin(), ['-hide_banner', '-filters'], {
-      encoding: 'utf8',
-      maxBuffer: 4 * 1024 * 1024,
-      windowsHide: true,
-    });
-    const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
-    if (/\bdrawtext\b/.test(out)) {
-      cachedBackend = 'drawtext';
-      return cachedBackend;
-    }
-  } catch { /* fall through */ }
-
-  try {
-    const r = spawnSync('python3', ['-c', 'from PIL import Image, ImageDraw, ImageFont; print("ok")'], {
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    if (r.status === 0 && (r.stdout ?? '').includes('ok')) {
-      cachedBackend = 'pil';
-      return cachedBackend;
-    }
-  } catch { /* fall through */ }
-
-  cachedBackend = 'none';
-  return cachedBackend;
+/** Combined output of a short probe command; '' when it cannot run or exits non-zero. */
+function probeOutput(command: string, args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    const child = spawnMediaProcess(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    killAfterStart(child, 10_000);
+    child.stdout.on('data', (chunk: Buffer) => { output += String(chunk); });
+    child.stderr.on('data', (chunk: Buffer) => { output += String(chunk); });
+    child.once('error', () => resolve(''));
+    child.once('close', (code) => resolve(code === 0 ? output : ''));
+  });
 }
 
-/** Test helper — reset cached probe. */
-export function __resetLabelBackendCache(): void {
-  cachedBackend = null;
+/** Probe once: drawtext (freetype) → PIL → none. */
+export function detectLabelBackend(): Promise<LabelBackend> {
+  cachedBackend ??= (async () => {
+    if (/\bdrawtext\b/.test(await probeOutput(ffmpegBin(), ['-hide_banner', '-filters']))) return 'drawtext';
+    const pil = await probeOutput('python3', ['-c', 'from PIL import Image, ImageDraw, ImageFont; print("ok")']);
+    return pil.includes('ok') ? 'pil' : 'none';
+  })().catch((error: unknown) => {
+    cachedBackend = null;
+    throw error;
+  });
+  return cachedBackend;
 }
 
 function escapeDrawtext(text: string): string {
@@ -199,9 +188,8 @@ draw.text((4 + pad, 4 + pad), label, fill=(255, 255, 255), font=font)
 im.save(path_out, "JPEG", quality=88)
 `;
   await new Promise<void>((resolve, reject) => {
-    const child = spawn('python3', ['-c', script, scaled, output, label || ''], {
+    const child = spawnMediaProcess('python3', ['-c', script, scaled, output, label || ''], {
       stdio: ['ignore', 'ignore', 'pipe'],
-      windowsHide: true,
     });
     let err = '';
     child.stderr?.on('data', (c: Buffer) => { err += String(c); });
@@ -273,7 +261,7 @@ export async function tileContactSheet(cells: GridCell[], opts: TileOptions = {}
   const cols = Math.max(1, Math.min(n, opts.cols ?? Math.ceil(Math.sqrt(n))));
   const rows = Math.ceil(n / cols);
   const cellH = Math.max(2, Math.round(cellWidth * 9 / 16)) & ~1;
-  const backend = detectLabelBackend();
+  const backend = await detectLabelBackend();
 
   const dir = await mkdtemp(join(tmpdir(), 'cc-grid-'));
   try {
