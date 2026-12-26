@@ -251,4 +251,26 @@ for (const mode of ['linked', 'sync-lock'] as const) {
   console.log('tl.retarget guards: OK');
 }
 
+// Text clip props.text keeps item.name in sync for timeline labels.
+{
+  const state: TimelineState = {
+    ...seamState(),
+    items: [
+      clip({ id: 'txt', kind: 'text', name: 'Fantech Helios Neo', src: undefined, props: { text: 'Fantech Helios Neo' } }),
+      clip({ id: 'vid', kind: 'video', name: 'Camera 1' }),
+    ],
+  };
+  const updated = reduce(state, { type: 'updateProps', id: 'txt', patch: { text: '5 kali, sama yang ini 6 kali' } });
+  assert.equal(updated.items[0]?.name, '5 kali, sama yang ini 6 kali', 'text edit syncs item.name');
+  const multiline = reduce(updated, { type: 'updateProps', id: 'txt', patch: { text: '\n  Line 1  \nLine 2' } });
+  assert.equal(multiline.items[0]?.name, 'Line 1', 'multiline text uses first non-empty line');
+  const blank = reduce(multiline, { type: 'updateProps', id: 'txt', patch: { text: '   \n  ' } });
+  assert.equal(blank.items[0]?.name, 'Text', 'blank text resets name to Text');
+  const fontOnly = reduce(multiline, { type: 'updateProps', id: 'txt', patch: { fontSize: 64 } });
+  assert.equal(fontOnly.items[0]?.name, 'Line 1', 'non-text prop patch keeps name');
+  const nonText = reduce(state, { type: 'updateProps', id: 'vid', patch: { text: 'Ignored' } });
+  assert.equal(nonText.items[1]?.name, 'Camera 1', 'non-text clip ignores text prop for name');
+  console.log('text clip label sync: OK');
+}
+
 console.log('\nreducerGuards.verify: ALL PASSED');

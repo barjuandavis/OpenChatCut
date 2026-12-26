@@ -54,9 +54,15 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       if (lockedItem(s, a.id)) return s;
       return {
         ...s,
-        items: s.items.map((it) =>
-          it.id === a.id ? { ...it, props: { ...it.props, ...a.patch } } : it,
-        ),
+        items: s.items.map((it) => {
+          if (it.id !== a.id) return it;
+          const nextProps = { ...it.props, ...a.patch };
+          if (it.kind === 'text' && typeof a.patch.text === 'string') {
+            const nextLabel = a.patch.text.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+            return { ...it, props: nextProps, name: nextLabel || 'Text' };
+          }
+          return { ...it, props: nextProps };
+        }),
       };
     case 'relinkTimelineItem': {
       const target = s.items.find((item) => item.id === a.id);

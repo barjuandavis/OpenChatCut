@@ -231,9 +231,15 @@ export function TrackLane({
         const isLibOver = libDropTarget === it.id;
         const itemIndex = itemIndexById.get(it.id) ?? 0;
         const overlapSpans = topClipOverlapSpans(start, dur, items.slice(0, itemIndex));
-        let clipTitle = it.name;
+        const hasTextProp = it.kind === 'text' && typeof it.props?.text === 'string';
+        const trimmedText = hasTextProp ? String(it.props?.text).trim() : '';
+        const textLine = hasTextProp
+          ? String(it.props?.text).split(/\r?\n/).map((line) => line.trim()).find(Boolean)
+          : undefined;
+        const clipLabel = hasTextProp ? (textLine || t('Text')) : it.name;
+        let clipTitle = trimmedText || clipLabel;
         if (editMode === 'slip' && !canSlip) clipTitle = t('This type has no slip-able source range');
-        else if (audioMuted) clipTitle = `${it.name} · ${t('Track muted')}`;
+        else if (audioMuted) clipTitle = `${clipTitle} · ${t('Track muted')}`;
         return (
           <div
             key={it.id}
@@ -405,7 +411,7 @@ export function TrackLane({
             {/* trim handles (hidden in blade / pen / selection-pick modes) */}
             {showHandles && <div onPointerDown={(e) => startDrag(e, it.id, 'trim-left', it.startFrame, it.durationInFrames, it.track, it.srcInFrame ?? 0)}
               style={{ position: 'absolute', left: 0, top: 0, width: 8, height: '100%', cursor: 'ew-resize', background: editMode === 'trim' || editMode === 'rate-stretch' ? themeAlpha.accent(0.5) : selected ? themeAlpha.shadow(0.25) : 'transparent' }} />}
-            <span className={`cc-clip-label${it.kind === 'audio' ? ' audio' : ''}`}>{it.name}</span>
+            <span className={`cc-clip-label${it.kind === 'audio' ? ' audio' : ''}`}>{clipLabel}</span>
             {showHandles && <div onPointerDown={(e) => startDrag(e, it.id, 'trim-right', it.startFrame, it.durationInFrames, it.track, it.srcInFrame ?? 0)}
               style={{ position: 'absolute', right: 0, top: 0, width: 8, height: '100%', cursor: 'ew-resize', background: editMode === 'trim' || editMode === 'rate-stretch' ? themeAlpha.accent(0.5) : selected ? themeAlpha.shadow(0.25) : 'transparent' }} />}
           </div>
