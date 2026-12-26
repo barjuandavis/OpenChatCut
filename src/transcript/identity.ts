@@ -37,11 +37,12 @@ export function newTranscriptGeneration(words: readonly TranscriptWord[]): Trans
   };
 }
 
-/** Copy a persisted transcript without changing its generation or word identities. */
+/** Carry a transcript over without changing its generation or word identities. The words are shared,
+ * not cloned: edits replace the array, and a clone per clip made each autosave copy ~44 MB. */
 export function copyTranscriptIdentity(carrier: TranscriptCarrier): Partial<TranscriptCarrier> {
   if (!carrier.transcript?.length) return {};
   return {
-    transcript: carrier.transcript.map((word) => ({ ...word })),
+    transcript: carrier.transcript,
     transcriptGenerationId: carrier.transcriptGenerationId,
     transcriptStale: carrier.transcriptStale,
   };

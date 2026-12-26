@@ -299,8 +299,8 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
               volume: asset.kind === 'audio' || asset.kind === 'video' ? 1 : undefined,
               width: asset.width,
               height: asset.height,
-              // A clip inherits a copy of the asset's ingest transcript,
-              // so per-clip word edits never mutate the asset master.
+              // A clip inherits the asset's ingest transcript; per-clip word
+              // edits replace the array, so they never touch the asset master.
               ...copyTranscriptIdentity(asset),
             };
         placeItem(item, at);
