@@ -321,6 +321,7 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
       move('saved');
       finish(savedTakeNotices({ micLost: pending.micLost, placed: take.placed, enhanceFailed }).map((text) => t(text)).join(' '));
     } catch {
+      if (!aliveRef.current) return;
       closeWhenSavedRef.current = false;
       move('fail');
       setNotice({ text: t('This take could not be saved. It is still here, so you can try again.'), error: true });

@@ -240,7 +240,7 @@ export function VoiceoverDialog({ anchorRef, closeRef, ...options }: VoiceoverSe
   // ── keyboard: wins over the editor's own Space/R/Esc while the dialog is open ──
   const onKeyRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   onKeyRef.current = (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key !== 'Escape' && event.key !== ' ' && event.key.toLowerCase() !== 'r') return;
     const target = event.target instanceof Element ? event.target : null;
     const action = voiceoverKey(event.key, {
