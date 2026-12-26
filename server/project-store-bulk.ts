@@ -9,6 +9,7 @@ import {
 import { mergeProjectEntries } from './plugins/project-store-entries.ts';
 import { withSerializedProjectStore } from './plugins/project-store.ts';
 import { splitVersionArray } from './project-version-split-worker.ts';
+import { runtimeProfile } from './runtime-profile.ts';
 import { indexStoreKey, unindexedStoreKeys } from './storage/fulltext-search.ts';
 import { DELETED_PROJECTS_KV_KEY } from './storage/sqlite-migration.ts';
 import {
@@ -80,7 +81,11 @@ function runVersionSplitWorker(key: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(
       new URL(source ? './project-version-split-worker.ts' : './project-version-split-worker.mjs', import.meta.url),
-      { workerData: { splitVersionsKey: key }, ...(source ? { execArgv: ['--import', 'tsx'] } : {}) },
+      {
+        workerData: { splitVersionsKey: key },
+        env: { ...process.env, OPENCHATCUT_DATA_DIR: runtimeProfile().rootDir },
+        ...(source ? { execArgv: ['--import', 'tsx'] } : {}),
+      },
     );
     worker.once('error', reject);
     // Not a message: at exit the worker's connections are closed as well.

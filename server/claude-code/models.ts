@@ -104,7 +104,8 @@ function spawnClaudeCodeOffThread({ command, args, cwd, env, signal }: SpawnOpti
   const child = new OffThreadProcess(command, args, { cwd, env });
   // Unread output would never let its stream end.
   child.stderr.resume();
-  signal.addEventListener('abort', () => child.kill(), { once: true });
+  if (signal.aborted) child.kill();
+  else signal.addEventListener('abort', () => child.kill(), { once: true });
   return child;
 }
 

@@ -3,10 +3,12 @@
 // from the store, extracts a 640px JPEG via a single fast ffmpeg call for local
 // video/image items, and falls back to pooled Remotion renderTimelineStills for
 // text/solid/motion-graphic/unreadable items.
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { setImmediate as nextTick } from 'node:timers/promises';
 import type { Plugin } from 'vite';
+import { revisionOfInSlices } from '../../src/agent/external-edit-session.ts';
+import type { ProjectDoc } from '../../src/editor/types.ts';
 import { derivativeQueue } from '../derivative-queue.ts';
 import { isSafeUploadName, resolveUploadFile } from '../media-dir.ts';
 import { ffmpegBin } from '../media-binaries.ts';
@@ -285,7 +287,8 @@ export async function handleProjectPosterRequest(
 
     const renderFallback = deps.renderRemotionPoster ?? defaultRenderRemotionPoster;
     // Keyed by content, not project id: a request made after an edit must not join the older render.
-    const revision = createHash('sha1').update(JSON.stringify(stored.value)).digest('hex');
+    const revision = await revisionOfInSlices(stored.value as ProjectDoc, nextTick);
+    signal.throwIfAborted();
     const dataUrl = await sharedPoster(
       `${projectId}:${revision}`,
       signal,

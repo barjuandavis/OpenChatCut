@@ -99,7 +99,7 @@ function runCapture(command: string, args: string[], options: CaptureOptions): P
     };
     const onAbort = () => {
       child.kill('SIGTERM');
-      setTimeout(() => { if (child.exitCode === null) child.kill('SIGKILL'); }, 500).unref();
+      setTimeout(() => { child.kill('SIGKILL'); }, 500).unref();
     };
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
