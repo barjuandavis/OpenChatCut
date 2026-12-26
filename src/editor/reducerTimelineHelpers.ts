@@ -129,14 +129,16 @@ export function toContinuousAudio(it: TimelineItem, s: Pick<TimelineState, 'fps'
     },
   );
   if (!segments) return { ...it, continuousAudio: true };
+  // Moved blocks: the one played first can be the last of the recording, so take the earliest.
+  const srcInFrame = Math.min(...segments.map((segment) => segment.srcStartFrame));
   // The word stream always sounds at 1x, whatever rate the item still carries.
-  return { ...it, continuousAudio: true, srcInFrame: segments[0]?.srcStartFrame, ...(it.playbackRate !== undefined && { playbackRate: 1 }) };
+  return { ...it, continuousAudio: true, srcInFrame, ...(it.playbackRate !== undefined && { playbackRate: 1 }) };
 }
 
-/** The reverse, for the first word edit: srcInFrame counts from the first word again. */
+/** The reverse, for the first word edit: srcInFrame counts from the first word again, and the word stream has no speed. */
 export function toWordDrivenAudio(it: TimelineItem, fps: number): TimelineItem {
   if (!it.continuousAudio) return it;
-  const { continuousAudio: _continuous, ...rest } = it;
+  const { continuousAudio: _continuous, playbackRate: _rate, speedSpan: _span, ...rest } = it;
   const firstWord = msToFrame(it.transcript?.[0]?.start ?? 0, fps);
   return { ...rest, srcInFrame: Math.max(0, (it.srcInFrame ?? 0) - firstWord) };
 }

@@ -3,6 +3,7 @@
 // npx tsx src/editor/continuousAudio.verify.ts
 import assert from 'node:assert/strict';
 import { reduce } from './reduce';
+import { canRateStretchItem } from './rateStretch';
 import { planSlip } from './slip';
 import { sourceWindowForTimelineRange } from './sourceLimit';
 import { resolveCaptionWords } from '../captions/resolve';
@@ -99,6 +100,32 @@ for (const cut of [5, 20, 60, 180]) {
   const later = transcribe(stateOf(clip({ srcInFrame: 45, durationInFrames: 100 })));
   assert.equal(plays(vo(reduce(later, { type: 'toggleWord', id: 'vo', idx: 2 }))), '45-69',
     'the left trim survives the first word edit');
+}
+
+// ── transcribing again after moving blocks: the first block played is the last one recorded ──
+{
+  const late = words.map((word) => ({ ...word, start: word.start + 3500, end: word.end + 3500 })); // media frames 120-208
+  const s = reduce(stateOf(clip()), { type: 'setItemTranscript', id: 'vo', words: late });
+  const moved = reduce(s, { type: 'setTranscriptPlayOrder', id: 'vo', playOrder: [2, 0, 1] });
+  assert.equal(plays(vo(moved)), '180-208 120-174');
+  assert.equal(plays(vo(reduce(moved, { type: 'setItemTranscript', id: 'vo', words: late }))), '120-202',
+    'it starts at the earliest block, so it cannot run past the end of the recording');
+}
+
+// ── speed: free until the words are edited, which plays them at 1x ──────────
+{
+  const s = transcribe(stateOf(clip()));
+  assert.equal(canRateStretchItem(vo(s)), true);
+  const fast = reduce(s, { type: 'setSpeed', id: 'vo', rate: 2 });
+  assert.equal(vo(fast).durationInFrames, 105);
+  assert.equal(plays(vo(fast)), '0-210', 'the whole recording, twice as fast');
+  const cut = vo(reduce(fast, { type: 'toggleWord', id: 'vo', idx: 1 }));
+  assert.equal(plays(cut), '15-39 75-103');
+  assert.equal(cut.durationInFrames, 52);
+  assert.deepEqual([cut.playbackRate, cut.speedSpan], [undefined, undefined], 'no leftover speed on the word stream');
+  assert.equal(canRateStretchItem(cut), false);
+  const locked = stateOf(cut);
+  assert.equal(reduce(locked, { type: 'setSpeed', id: 'vo', rate: 2 }), locked, 'word-edited audio still refuses a speed');
 }
 
 console.log('continuousAudio.verify: OK');

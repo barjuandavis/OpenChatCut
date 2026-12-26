@@ -1,6 +1,6 @@
 import type { TimelineItem, TimelineState } from './types';
 import { trackEnd } from './types';
-import { hasOperationalTranscript } from '../transcript/types';
+import { isWordDriven } from '../transcript/types';
 import { capFade } from './clipFit';
 import { scaleItemKeyframes, upsertKeyframe } from './keyframes';
 import { sourceSpanForSpeed } from './sourceLimit';
@@ -295,7 +295,7 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       // Word-driven audio is rate-free by design: the kept-segment stream is
       // rendered without playbackRate, so changing it would desync duration
       // vs rendered audio and captions (audio overruns the clip end).
-      if (target.kind === 'audio' && hasOperationalTranscript(target)) return s;
+      if (isWordDriven(target)) return s;
       const rate = Math.max(0.1, Math.min(8, a.rate));
       // preserve the source span: newDuration = sourceSpan / rate.
       // The span comes from the clip's authoritative source range (speedSpan), not from

@@ -66,7 +66,6 @@ export interface MagnetisedTrimPreview {
   rippleShifts: ReadonlyMap<string, number>;
 }
 
-/** All item IDs that move or resize during a magnetised trim (excluded from snap targets). */
 /** Clips that travel with the gesture. Where they were is no snap target: a linked pair would stick to its own old place. */
 export function gestureSnapExcludeIds(
   state: TimelineState,
@@ -91,6 +90,7 @@ export function dragTrackShift(
     : null;
 }
 
+/** All item IDs that move or resize during a magnetised trim (excluded from snap targets). */
 export function magnetisedTrimSnapExcludeIds(state: TimelineState, id: string): string[] {
   const linkedIds = new Set(linkedItemIds(state, [id]));
   const linkedMembers = state.items.filter((item) => linkedIds.has(item.id));
