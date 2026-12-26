@@ -29,7 +29,10 @@ assert.equal(arm64.publish, null, 'independent fork disables upstream GitHub aut
 assert.deepEqual(arm64.mac?.target, ['dmg', 'zip'], 'macOS updates need a zip artifact in addition to the DMG');
 // Both main-process bundles have to ship: the entry imports ./app-main.mjs
 // dynamically, so a package with only the entry fails every launch.
-for (const bundle of ['desktop-dist/main.mjs', 'desktop-dist/app-main.mjs', 'desktop-dist/preload.cjs']) {
+for (const bundle of [
+  'desktop-dist/main.mjs', 'desktop-dist/app-main.mjs', 'desktop-dist/preload.cjs',
+  'desktop-dist/project-version-split-worker.mjs',
+]) {
   assert.ok(arm64.files?.includes(bundle), `packages must ship ${bundle}`);
 }
 assert.ok(arm64.files?.includes('desktop-dist/native-asr-worker.mjs'));
@@ -127,6 +130,11 @@ assert.match(
   packageJson.scripts['desktop:build:main'],
   /native-rhythm-worker\.ts.*native-rhythm-worker\.mjs/,
   'desktop build must bundle the native rhythm utility process',
+);
+assert.match(
+  packageJson.scripts['desktop:build:main'],
+  /project-version-split-worker\.ts.*project-version-split-worker\.mjs/,
+  'desktop build must bundle the version split worker',
 );
 assert.match(packageJson.scripts['desktop:dist'], /--mac --arm64/, 'arm64 packaging must build every configured mac target');
 assert.match(packageJson.scripts['desktop:dist:mac-x64'], /--mac --x64/, 'x64 packaging must build every configured mac target');

@@ -1,25 +1,21 @@
 // Bulk project-store work that must not load the whole library or hold the event
 // loop: in the desktop app this runs on Electron's main process.
 import { setImmediate as nextTick } from 'node:timers/promises';
-import { isProjectStoreRecord } from '../shared/project-store-validation.ts';
-import { versionRowKey } from '../shared/project-version-keys.ts';
-import { runProjectMigrations } from '../src/persist/migrations/index.ts';
+import { Worker } from 'node:worker_threads';
 import {
   assertAgentSessionMigrationSafe,
   prepareAgentSessionMigrationEntries,
 } from './plugins/project-store-agent-session.ts';
 import { mergeProjectEntries } from './plugins/project-store-entries.ts';
 import { withSerializedProjectStore } from './plugins/project-store.ts';
+import { splitVersionArray } from './project-version-split-worker.ts';
 import { indexStoreKey, unindexedStoreKeys } from './storage/fulltext-search.ts';
 import { DELETED_PROJECTS_KV_KEY } from './storage/sqlite-migration.ts';
 import {
-  sqliteArrayElements,
-  sqliteDeleteEntry,
-  sqliteHasEntry,
+  sqliteEntryBytes,
   sqliteReadEntry,
   sqliteReadKeys,
   sqliteWriteAll,
-  sqliteWriteEntry,
 } from './storage/sqlite-store.ts';
 
 /** Stands in for a stored value that has not been read. */
@@ -74,40 +70,33 @@ export async function mergeProjectStore(
   });
 }
 
-/** The row for a snapshot, or null when this build cannot read it (same rule as versionStore.ts). */
-function readableVersionRowKey(projectId: string, entry: unknown): string | null {
-  if (!isProjectStoreRecord(entry)) return null;
-  const { id, name, createdAt, automatic, doc } = entry;
-  if (typeof id !== 'string' || typeof name !== 'string' || typeof createdAt !== 'number') return null;
-  return runProjectMigrations(doc)
-    ? versionRowKey(projectId, { id, createdAt, automatic: automatic === true })
-    : null;
+/** Above this a split leaves the calling thread: SQLite parses the whole array in one blocking
+ * call, and each snapshot in others (a 345 MB array held Electron's main process for 1.5 s). */
+export const VERSION_SPLIT_WORKER_BYTES = 1_000_000;
+
+/** From source the worker is TypeScript, so it needs tsx; desktop:build:main bundles it. */
+function runVersionSplitWorker(key: string): Promise<void> {
+  const source = import.meta.url.endsWith('.ts');
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(
+      new URL(source ? './project-version-split-worker.ts' : './project-version-split-worker.mjs', import.meta.url),
+      { workerData: { splitVersionsKey: key }, ...(source ? { execArgv: ['--import', 'tsx'] } : {}) },
+    );
+    worker.once('error', reject);
+    // Not a message: at exit the worker's connections are closed as well.
+    worker.once('exit', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`version split worker exited with code ${code}`));
+    });
+  });
 }
 
 /** Split a legacy `versions:<projectId>` array into rows before it is read, so tens of
- * megabytes of snapshots never cross to the renderer in one message. Rows land before the
- * array shrinks: an interruption duplicates snapshots (the row wins), never drops one. */
+ * megabytes of snapshots never cross to the renderer in one message. */
 export async function splitLegacyVersions(key: string): Promise<void> {
   if (!key.startsWith('versions:')) return;
-  const projectId = key.slice('versions:'.length);
-  await withSerializedProjectStore(async () => {
-    // Drained before the first write: an open reader holds back WAL checkpoints, and the
-    // last write would then flush every snapshot in one go.
-    const elements: string[] = [];
-    for (const element of sqliteArrayElements(key)) {
-      elements.push(element);
-      await nextTick();
-    }
-    const kept: unknown[] = [];
-    for (const element of elements) {
-      await nextTick();
-      const entry: unknown = JSON.parse(element);
-      const rowKey = readableVersionRowKey(projectId, entry);
-      if (!rowKey) kept.push(entry);
-      else if (!await sqliteHasEntry(rowKey)) await sqliteWriteEntry(rowKey, entry);
-    }
-    if (kept.length === elements.length) return;
-    if (kept.length === 0) await sqliteDeleteEntry(key);
-    else await sqliteWriteEntry(key, kept);
-  });
+  // The lock is held while the worker runs, so no other store mutation interleaves.
+  await withSerializedProjectStore(() => (
+    sqliteEntryBytes(key) > VERSION_SPLIT_WORKER_BYTES ? runVersionSplitWorker(key) : splitVersionArray(key)
+  ));
 }

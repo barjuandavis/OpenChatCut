@@ -217,6 +217,14 @@ export async function sqliteHasEntry(key: string): Promise<boolean> {
   return row !== undefined;
 }
 
+/** Stored size in bytes, 0 when absent; SQLite answers from the row header. */
+export function sqliteEntryBytes(key: string): number {
+  const row = requireDatabase().prepare('SELECT octet_length(v) AS bytes FROM kv WHERE k = ?').get(key) as
+    | { bytes: number }
+    | undefined;
+  return row?.bytes ?? 0;
+}
+
 /** Single key read (equivalent of readEntryFile). */
 export async function sqliteReadEntry(key: string): Promise<StoredEntryValue> {
   const db = requireDatabase();
