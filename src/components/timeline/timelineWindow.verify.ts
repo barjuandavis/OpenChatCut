@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import type { TimelineItem, TimelineState, TransitionItem } from '../../editor/types';
+import { timelineAnchorScrollLeft } from '../../editor/timelineZoom';
 import { clipMediaGeometry } from './clipMediaGeometry';
 import {
+  HEADER_W,
   MAX_RULER_TICKS,
   buildTimelineIndexes,
   fmt,
   fmtRuler,
   intersectFrameRange,
   rulerTickWindow,
+  timelineContentWidth,
   timelineFrameWindow,
   timelinePinnedItemIds,
   visibleTimelineItems,
@@ -46,6 +49,23 @@ const state: TimelineState = {
   assert.deepEqual(window, { startFrame: 294, endFrame: 994 });
   assert.deepEqual(intersectFrameRange(280, 40, window), { startFrame: 294, endFrame: 320 });
   assert.equal(intersectFrameRange(0, 20, window), null);
+}
+
+{
+  // One viewport of runway after the last clip, at every zoom and panel width.
+  const total = (21 * 60 + 37) * 30;
+  const frame = (21 * 60 + 10) * 30;
+  for (const viewport of [0, 600, 1_600, 3_800]) {
+    for (const zoom of [0.02, 0.4, 1, 6]) {
+      const width = timelineContentWidth(total, 1.2 * zoom, viewport);
+      assert.ok(width - (HEADER_W + total * 1.2 * zoom) >= viewport - 1e-6, 'runway is at least one viewport');
+      for (const target of [frame, total]) {
+        const scroll = timelineAnchorScrollLeft({ frame: target, viewportX: HEADER_W, zoom }, HEADER_W, 1.2);
+        assert.ok(scroll <= width - viewport + 1e-6, 'no frame near the end hits the right scroll limit');
+      }
+    }
+  }
+  assert.equal(timelineContentWidth(0, 1.2, 1_600), 1_600, 'an empty timeline has nothing to scroll past');
 }
 
 {

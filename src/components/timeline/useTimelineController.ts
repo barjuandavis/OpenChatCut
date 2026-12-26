@@ -37,7 +37,7 @@ import {
 import { isTimelineDragOverChat } from './timelineChatDrop';
 import {
   HEADER_W, MAX_ROW, MIN_ROW, RULER_H, TRACK_ROW, buildTimelineIndexes,
-  rulerMajorSeconds, rulerMinorCount, timelineFrameWindow, timelinePinnedItemIds,
+  rulerMajorSeconds, rulerMinorCount, timelineContentWidth, timelineFrameWindow, timelinePinnedItemIds,
   type EditMode,
 } from './timelineUtil';
 import {
@@ -49,7 +49,7 @@ import { useTimelineTrackMenus } from './useTimelineTrackMenus';
 import { useTimelineMediaActions } from './useTimelineMediaActions';
 
 export function useTimelineController({
-  state, commands, playerRef, projectId, shortcutApiRef,
+  state, commands, snapping, setSnapping, playerRef, projectId, shortcutApiRef,
   onReviewItem, onSlipPreview, onHoverPreviewFrameChange,
   selectedCaptions = [], onSelectCaption = () => {}, onMarqueeCaptionSelect = () => {},
   onDropExternalFiles,
@@ -135,8 +135,6 @@ export function useTimelineController({
   const [editMode, setEditMode] = usePersistedState<EditMode>('cc.editMode', 'selection');
   // insert = push later clips when dropping library media; overwrite = place without shift
   const [placeMode, setPlaceMode] = usePersistedState<'insert' | 'overwrite'>('cc.placeMode', 'overwrite');
-  // magnetic snapping (Snapping toggle, S). On = edges lock to guides.
-  const [snapping, setSnapping] = usePersistedState('cc.snapping', true);
   const captionsVisible = captionOverlayVisible(state);
   const {
     captionMenu, setCaptionMenu, trackMenu, setTrackMenu, transitionMenu, setTransitionMenu,
@@ -206,9 +204,7 @@ export function useTimelineController({
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-cc-chat-composer]')?.focus());
   };
   const [viewport, setViewport] = useState({ scrollLeft: 0, clientWidth: 0 });
-  // content is at least as wide as the panel, so track rows/ruler never stop
-  // short of the right edge when the project is short or zoomed out.
-  const innerW = Math.max(HEADER_W + total * px + 240, viewport.clientWidth);
+  const innerW = timelineContentWidth(total, px, viewport.clientWidth);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;

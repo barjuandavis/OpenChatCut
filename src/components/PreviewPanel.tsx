@@ -84,6 +84,8 @@ interface PreviewPanelProps {
   project: ProjectDoc;
   playerRef: RefObject<PlayerRef | null>;
   onImport: (file: File) => Promise<void>;
+  /** Shared with the timeline: the S toggle also snaps canvas drags to the frame. */
+  snapping: boolean;
   offlineSrcs?: ReadonlySet<string>;
   /** Direct editing of canvas captions (check box + floating toolbar). If it has not been transmitted (such as proposal preview status), it is read-only. */
   onUpdateCaptions?: (patch: Partial<CaptionsData>, track?: TrackId) => void;
@@ -110,7 +112,7 @@ interface PreviewPanelProps {
 }
 
 export const PreviewPanel = memo(function PreviewPanel({
-  state, project, playerRef, onImport, offlineSrcs, onUpdateCaptions, onSelectCaption, activeCaptionSelection, onSeedChat,
+  state, project, playerRef, onImport, snapping, offlineSrcs, onUpdateCaptions, onSelectCaption, activeCaptionSelection, onSeedChat,
   onSelectItem, onSetItemTransform, onSetItemKeyframe, onBeginHistoryGesture, onEndHistoryGesture,
   onItemPropChange,
   projectId, timelineId, reviewState, selectedItem, reviewRequest, inspectorOpen, onToggleInspector,
@@ -454,7 +456,7 @@ export const PreviewPanel = memo(function PreviewPanel({
             {showSafe && <SafeZoneOverlay preset={safePreset} warnings={checkLayoutPreflight(state).warnings} />}
             {pickMode && <RegionPickOverlay state={state} playerRef={playerRef} />}
             {!pickMode && !fullscreen && transformApi && (
-              <PreviewTransformOverlay state={state} playerRef={playerRef} {...transformApi} />
+              <PreviewTransformOverlay state={state} playerRef={playerRef} snapping={snapping} {...transformApi} />
             )}
             {!pickMode && !fullscreen && onUpdateCaptions && captionTrackEntries(state).map(({ id, captions }) => captions?.enabled ? (
               <CaptionPreviewEditor

@@ -38,6 +38,7 @@ const playerRef = {
 
 const props = {
   playerRef,
+  snapping: true,
   onSelectItem: () => undefined,
   onSetItemTransform: () => undefined,
   onSetItemKeyframe: () => undefined,

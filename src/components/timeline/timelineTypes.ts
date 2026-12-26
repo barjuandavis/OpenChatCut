@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { PlayerRef } from '@remotion/player';
 import type { EditorCommands } from '../../editor/store';
 import type { TimelineState, TrackId } from '../../editor/types';
@@ -28,6 +28,9 @@ export interface VoiceoverMarker {
 export interface TimelineProps {
   state: TimelineState;
   commands: EditorCommands;
+  /** Magnetic snapping (S): edges lock to guides. Owned by the editor so the preview canvas shares it. */
+  snapping: boolean;
+  setSnapping: Dispatch<SetStateAction<boolean>>;
   /** projectFrameRateLock(doc): why the project frame rate is fixed, or null while it can change */
   frameRateLock?: string | null;
   playerRef: RefObject<PlayerRef | null>;

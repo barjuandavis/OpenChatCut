@@ -27,16 +27,35 @@ export function fitTimelineZoom(
   return clampTimelineZoom(usable / (totalFrames * basePixelsPerFrame), limits);
 }
 
-export function anchoredTimelineScrollLeft(
-  currentScrollLeft: number,
-  pointerViewportX: number,
+/** A frame held at one viewport x while the zoom changes. */
+export interface TimelineZoomAnchor {
+  frame: number;
+  viewportX: number;
+  zoom: number;
+}
+
+export const timelineAnchorScrollLeft = (
+  anchor: TimelineZoomAnchor,
   headerWidth: number,
-  oldPixelsPerFrame: number,
-  newPixelsPerFrame: number,
-): number {
-  if (oldPixelsPerFrame <= 0 || newPixelsPerFrame <= 0) return currentScrollLeft;
-  const frame = (pointerViewportX + currentScrollLeft - headerWidth) / oldPixelsPerFrame;
-  return Math.max(0, frame * newPixelsPerFrame + headerWidth - pointerViewportX);
+  basePixelsPerFrame: number,
+): number => Math.max(0, headerWidth + anchor.frame * basePixelsPerFrame * anchor.zoom - anchor.viewportX);
+
+/**
+ * Anchor the (fractional) frame under the cursor for a zoom step. `held` is the anchor of a zoom that
+ * has not reached the DOM yet, or that just did: measuring from it instead of the scroll position keeps
+ * rapid steps from adding up stale layout and pixel rounding.
+ */
+export function timelineCursorAnchor(
+  viewportX: number,
+  view: { scrollLeft: number; zoom: number },
+  held: TimelineZoomAnchor | null,
+  targetZoom: number,
+  headerWidth: number,
+  basePixelsPerFrame: number,
+): TimelineZoomAnchor {
+  const scrollLeft = held ? timelineAnchorScrollLeft(held, headerWidth, basePixelsPerFrame) : view.scrollLeft;
+  const pixelsPerFrame = basePixelsPerFrame * (held?.zoom ?? view.zoom);
+  return { frame: (viewportX + scrollLeft - headerWidth) / pixelsPerFrame, viewportX, zoom: targetZoom };
 }
 
 export function timelinePlayheadAnchorX(

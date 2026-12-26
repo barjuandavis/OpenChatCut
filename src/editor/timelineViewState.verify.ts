@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { anchoredTimelineScrollLeft, timelinePlayheadAnchorX } from './timelineZoom';
+import { timelineAnchorScrollLeft, timelineCursorAnchor, timelinePlayheadAnchorX } from './timelineZoom';
 import {
   clearTimelineViewStates,
   loadTimelineViewState,
@@ -83,8 +83,8 @@ const currentPixelsPerFrame = 2;
 const anchor = timelinePlayheadAnchorX(playhead, scrollLeft, viewportWidth, header, currentPixelsPerFrame);
 assert.equal(anchor, 352);
 for (const pixelsPerFrame of [1.5, 4]) {
-  const updatedScroll = anchoredTimelineScrollLeft(
-    scrollLeft, anchor, header, currentPixelsPerFrame, pixelsPerFrame,
+  const updatedScroll = timelineAnchorScrollLeft(
+    { frame: playhead, viewportX: anchor, zoom: pixelsPerFrame }, header, 1,
   );
   assert.equal(header + playhead * pixelsPerFrame - updatedScroll, anchor,
     'zooming keeps a visible playhead at its existing viewport coordinate');
@@ -92,7 +92,32 @@ for (const pixelsPerFrame of [1.5, 4]) {
 const visibleCenter = header + (viewportWidth - header) / 2;
 assert.equal(timelinePlayheadAnchorX(0, scrollLeft, viewportWidth, header, 2), visibleCenter);
 assert.equal(timelinePlayheadAnchorX(800, scrollLeft, viewportWidth, header, 2), visibleCenter);
-assert.equal(anchoredTimelineScrollLeft(0, header, header, 2, 4), 0,
+assert.equal(timelineAnchorScrollLeft({ frame: 0, viewportX: header, zoom: 4 }, header, 1), 0,
   'zooming at frame zero stays on the first frame');
+
+// Ctrl+wheel: the frame under the cursor stays under it, even when several steps land before a commit
+// and the browser rounds every applied scroll position to a whole pixel.
+{
+  const basePx = 1.2;
+  const pointerX = 700;
+  const frameAtCursor = (scroll: number, zoom: number) => (pointerX + scroll - header) / (basePx * zoom);
+  const start = { scrollLeft: 30_000, zoom: 1 };
+  const frame = frameAtCursor(start.scrollLeft, start.zoom);
+  let view = start;
+  let held: ReturnType<typeof timelineCursorAnchor> | null = null;
+  for (let step = 0; step < 40; step += 1) {
+    const target: number = (held?.zoom ?? view.zoom) * (step < 25 ? 1 / 1.12 : 1.12);
+    held = timelineCursorAnchor(pointerX, view, held, target, header, basePx);
+    // Only every third step reaches the DOM.
+    if (step % 3 === 2) view = { scrollLeft: Math.round(timelineAnchorScrollLeft(held, header, basePx)), zoom: target };
+  }
+  assert.ok(Math.abs(held!.frame - frame) < 1e-6, 'rapid zooming does not drift off the cursor');
+  const settled = Math.round(timelineAnchorScrollLeft(held!, header, basePx));
+  assert.ok(Math.abs(frameAtCursor(settled, held!.zoom) - frame) * basePx * held!.zoom <= 0.51);
+
+  // The cursor moved between two uncommitted steps: anchor what is under it now.
+  const moved = timelineCursorAnchor(pointerX + 60, start, { frame, viewportX: pointerX, zoom: 2 }, 3, header, basePx);
+  assert.ok(Math.abs(moved.frame - (frame + 60 / (basePx * 2))) < 1e-9);
+}
 
 console.log('timelineViewState.verify: ok (timelineId 隔离/切换恢复/partial merge/项目清理)');

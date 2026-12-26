@@ -52,6 +52,15 @@ export interface TimelineIndexes {
   itemOrderById: ReadonlyMap<string, number>;
 }
 
+/**
+ * Scrollable width. One viewport of runway follows the last clip, so any frame can be scrolled to any
+ * x in the panel and zooming near the end never hits the right scroll limit.
+ */
+export function timelineContentWidth(totalFrames: number, pxPerFrame: number, viewportWidth: number): number {
+  const runway = Math.max(viewportWidth, 240);
+  return totalFrames > 0 ? HEADER_W + totalFrames * pxPerFrame + runway : Math.max(HEADER_W, runway);
+}
+
 export function timelineFrameWindow(
   scrollLeft: number,
   clientWidth: number,

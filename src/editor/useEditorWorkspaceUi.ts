@@ -100,6 +100,9 @@ export interface EditorWorkspacePanels {
   panelLayout: EditorPanelLayout;
   inspectorCollapsed: boolean;
   setInspectorCollapsed: Dispatch<SetStateAction<boolean>>;
+  /** Magnetic snapping (S), shared by the timeline and the preview canvas. */
+  snapping: boolean;
+  setSnapping: Dispatch<SetStateAction<boolean>>;
   addTemplate: (template: Tpl) => void;
 }
 
@@ -113,6 +116,7 @@ export function useEditorWorkspacePanels({
   const [chatCollapsed, setChatCollapsed] = usePersistedState('cc.chatCollapsed', false);
   const panelLayout = useEditorPanelLayout(chatCollapsed);
   const [inspectorCollapsed, setInspectorCollapsed] = usePersistedState('cc.inspectorCollapsed', false);
+  const [snapping, setSnapping] = usePersistedState('cc.snapping', true);
   const addTemplate = useCallback((template: Tpl) => commands.addMotionGraphic(template), [commands]);
 
   return {
@@ -121,6 +125,8 @@ export function useEditorWorkspacePanels({
     panelLayout,
     inspectorCollapsed,
     setInspectorCollapsed,
+    snapping,
+    setSnapping,
     addTemplate,
   };
 }

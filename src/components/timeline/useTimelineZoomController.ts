@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { loadTimelineView, saveTimelineView } from '../../persist/sessionPrefs';
 import {
-  anchoredTimelineScrollLeft,
   clampTimelineZoom,
   defaultTimelineZoom,
   fitTimelineZoom,
   scaleTimelineZoom,
+  timelineAnchorScrollLeft,
+  timelineCursorAnchor,
   timelinePlayheadAnchorX,
+  type TimelineZoomAnchor,
 } from '../../editor/timelineZoom';
 import {
   HEADER_W,
@@ -42,29 +44,25 @@ function fittedZoom(element: HTMLDivElement, totalFrames: number, fps: number): 
   ) ?? defaultTimelineZoom(fps, PX_PER_FRAME, RULER_LABEL_MIN_PX, TIME_LIMITS);
 }
 
+interface PendingAnchor extends TimelineZoomAnchor { key: string }
+
 function useTimelineWheelZoom(
   scrollRef: RefObject<HTMLDivElement | null>,
-  zoom: number,
-  setZoom: NumberSetter,
+  zoomAtCursor: (factor: number, pointerX: number) => void,
   setTrackScale: NumberSetter,
 ) {
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
+  const zoomAtCursorRef = useRef(zoomAtCursor);
+  zoomAtCursorRef.current = zoomAtCursor;
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
-        const oldZoom = zoomRef.current;
-        const next = scaleTimelineZoom(oldZoom, event.deltaY < 0 ? 1.12 : 1 / 1.12, TIME_LIMITS);
-        if (next === oldZoom) return;
-        const pointerX = event.clientX - element.getBoundingClientRect().left;
-        const nextScroll = anchoredTimelineScrollLeft(
-          element.scrollLeft, pointerX, HEADER_W, PX_PER_FRAME * oldZoom, PX_PER_FRAME * next,
+        zoomAtCursorRef.current(
+          event.deltaY < 0 ? 1.12 : 1 / 1.12,
+          event.clientX - element.getBoundingClientRect().left,
         );
-        setZoom(next);
-        requestAnimationFrame(() => { element.scrollLeft = nextScroll; });
         return;
       }
       if (!event.altKey) return;
@@ -74,7 +72,7 @@ function useTimelineWheelZoom(
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
-  }, [scrollRef, setTrackScale, setZoom]);
+  }, [scrollRef, setTrackScale]);
 }
 
 export function useTimelineZoomController(options: TimelineZoomControllerOptions) {
@@ -90,7 +88,9 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
   const viewByKeyRef = useRef<Record<string, Pick<ZoomViewState, 'zoom' | 'trackScale'>>>({});
   if (view.key) viewByKeyRef.current[view.key] = { zoom: view.zoom, trackScale: view.trackScale };
   const pendingAutoFitRef = useRef<string | null>(null);
-  const pendingAnchorRef = useRef<{ key: string; frame: number; viewportX: number; zoom: number } | null>(null);
+  const pendingAnchorRef = useRef<PendingAnchor | null>(null);
+  /** The last applied anchor and where it scrolled to, valid until anything else scrolls or zooms. */
+  const settledAnchorRef = useRef<PendingAnchor & { scrollLeft: number } | null>(null);
 
   const setZoom = useCallback<NumberSetter>((next) => {
     setView((current) => {
@@ -118,13 +118,35 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
     setZoom(target);
   }, [getPlayheadFrame, key, scrollRef, setZoom, totalFrames, zoom]);
 
+  const zoomAtCursor = useCallback((factor: number, pointerX: number) => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const pending = pendingAnchorRef.current?.key === key ? pendingAnchorRef.current : null;
+    const settled = settledAnchorRef.current;
+    const held = pending ?? (settled?.key === key && settled.zoom === zoom
+      && settled.scrollLeft === element.scrollLeft ? settled : null);
+    const current = held?.zoom ?? zoom;
+    const target = scaleTimelineZoom(current, factor, TIME_LIMITS);
+    if (target === current) return;
+    // Over the sticky track heads there is no frame under the cursor: hold the first visible one.
+    const viewportX = Math.max(HEADER_W, pointerX);
+    pendingAnchorRef.current = target !== zoom
+      ? { key, ...timelineCursorAnchor(viewportX, { scrollLeft: element.scrollLeft, zoom }, held, target, HEADER_W, PX_PER_FRAME) }
+      : null;
+    setZoom(target);
+  }, [key, scrollRef, setZoom, zoom]);
+
   useLayoutEffect(() => {
     const anchor = pendingAnchorRef.current;
     const element = scrollRef.current;
     if (!anchor || !element || view.key !== key || anchor.key !== key || anchor.zoom !== zoom) return;
     pendingAnchorRef.current = null;
     // Apply after React commits the new content width so the browser clamps against the new bounds.
-    element.scrollLeft = HEADER_W + anchor.frame * PX_PER_FRAME * zoom - anchor.viewportX;
+    const target = timelineAnchorScrollLeft(anchor, HEADER_W, PX_PER_FRAME);
+    element.scrollLeft = target;
+    // Read back: browsers round to device pixels. A larger gap means the scroll range clamped it.
+    const { scrollLeft } = element;
+    settledAnchorRef.current = Math.abs(scrollLeft - target) <= 1 ? { ...anchor, scrollLeft } : null;
   }, [key, scrollRef, view.key, zoom]);
 
   const setTrackScale = useCallback<NumberSetter>((next) => {
@@ -192,7 +214,7 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
     };
   }, [projectId, scrollRef, timelineId]);
 
-  useTimelineWheelZoom(scrollRef, zoom, setZoom, setTrackScale);
+  useTimelineWheelZoom(scrollRef, zoomAtCursor, setTrackScale);
 
   const zoomBy = useCallback(
     (factor: number) => setPlayheadZoom((current) => scaleTimelineZoom(current, factor, TIME_LIMITS)),

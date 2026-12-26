@@ -4,12 +4,10 @@ import type { FlexCrop, ClipTransform, KeyframeProp, TimelineItem, TimelineState
 import { t } from '../../i18n/locale';
 import {
   cyclePreviewCandidate,
-  edgeCropPreviewTransform,
   hitPreviewCandidates,
   movePreviewTransform,
   previewCandidateGeometry,
   previewClientDelta,
-  previewEdgeMidpoints,
   previewPointerFromClient,
   rotatePreviewTransform,
   uniformScaleAxesPreviewTransform,
@@ -20,12 +18,16 @@ import {
   type PreviewScaleEdge,
   type PreviewSize,
 } from './previewTransform';
+import { previewSnapThreshold, snapPreviewCrop, snapPreviewMove, snapPreviewScale, type PreviewSnapGuides } from './previewSnap';
+import { PreviewResizeHandles, PreviewSnapGuideLines, previewPercentPosition } from './PreviewTransformHandles';
 import { canPreviewTextEdit, previewTextEditFields } from './previewTextEdit';
 import { PreviewTextEditBar } from './PreviewTextEditBar';
 
 export interface PreviewTransformOverlayProps {
   state: TimelineState;
   playerRef: RefObject<PlayerRef | null>;
+  /** The timeline's Snapping toggle (S): lock drags to the canvas edges and center. */
+  snapping: boolean;
   onSelectItem: (id: string | null) => void;
   onSetItemTransform: (id: string, patch: ClipTransform) => void;
   onSetItemKeyframe: (id: string, prop: KeyframeProp, localFrame: number, value: number) => void;
@@ -46,6 +48,8 @@ interface GestureState {
   mode: GestureMode;
   /** When mode is crop-edge, which edge is being dragged. */
   edge?: PreviewScaleEdge;
+  /** When mode is scale, the index of the dragged corner. */
+  corner?: number;
   /** Crop snapshot at pointer-down (edge crop keeps the opposite side fixed). */
   startCrop?: FlexCrop;
   /** Viewport client coords — not overlay-relative, so inspector layout cannot fake a drag. */
@@ -77,20 +81,21 @@ const clientPoint = (event: ReactPointerEvent): PreviewPoint => ({
 
 const EDGE_HANDLES = new Set<string>(['crop-n', 'crop-s', 'crop-e', 'crop-w']);
 
-const handleMode = (target: EventTarget | null): { mode: GestureMode; edge?: PreviewScaleEdge } | null => {
+const handleMode = (target: EventTarget | null): Pick<GestureState, 'mode' | 'edge' | 'corner'> | null => {
   const handle = target instanceof Element ? target.closest<HTMLElement>('[data-preview-handle]') : null;
   const value = handle?.dataset.previewHandle;
   if (value === 'rotate') return { mode: 'rotate' };
   if (value && EDGE_HANDLES.has(value)) {
     return { mode: 'crop-edge', edge: value.slice('crop-'.length) as PreviewScaleEdge };
   }
-  if (value?.startsWith('scale-')) return { mode: 'scale' };
+  if (value?.startsWith('scale-')) return { mode: 'scale', corner: Number(value.slice('scale-'.length)) };
   return null;
 };
 
 export function PreviewTransformOverlay({
   state,
   playerRef,
+  snapping,
   onSelectItem,
   onSetItemTransform,
   onSetItemKeyframe,
@@ -105,6 +110,7 @@ export function PreviewTransformOverlay({
     try { return Boolean(playerRef.current?.isPlaying?.()); } catch { return false; }
   });
   const [previewSize, setPreviewSize] = useState<PreviewSize>({ width: state.width, height: state.height });
+  const [guides, setGuides] = useState<PreviewSnapGuides>({});
   const [textAutoEdit, setTextAutoEdit] = useState(false);
   const lastClickRef = useRef<{ id: string; at: number } | null>(null);
   const cycleRef = useRef<ClickCycleState | null>(null);
@@ -216,6 +222,7 @@ export function PreviewTransformOverlay({
     if (!gestureRef.current) return;
     commitPending();
     gestureRef.current = null;
+    setGuides({});
     if (resetCycle) cycleRef.current = null;
     onEndHistoryGesture();
   }, [commitPending, onEndHistoryGesture]);
@@ -250,29 +257,29 @@ export function PreviewTransformOverlay({
     const previewSize = { width: rect.width, height: rect.height };
     const current = previewPointerFromClient(currentClient, rect, state);
     const start = previewPointerFromClient(gesture.startClient, rect, state);
+    const threshold = previewSnapThreshold(snapping, state.width, rect.width);
+    let nextGuides: PreviewSnapGuides = {};
 
     if (gesture.mode === 'move') {
       const moved = movePreviewTransform(gesture.transform, delta, previewSize);
-      queueValues({ item: gesture.item, localFrame: gesture.localFrame, values: moved });
+      const snapped = snapPreviewMove(state, gesture, moved, threshold);
+      nextGuides = snapped.guides;
+      queueValues({ item: gesture.item, localFrame: gesture.localFrame, values: snapped.values });
     } else if (gesture.mode === 'scale') {
-      queueValues({
-        item: gesture.item,
-        localFrame: gesture.localFrame,
-        values: uniformScaleAxesPreviewTransform(
-          gesture.transform,
-          gesture.center,
-          start.composition,
-          current.composition,
-        ),
-      });
-    } else if (gesture.mode === 'crop-edge' && gesture.edge) {
-      const { crop } = edgeCropPreviewTransform(
-        state,
+      const scaled = uniformScaleAxesPreviewTransform(
         gesture.transform,
-        gesture.startCrop,
+        gesture.center,
+        start.composition,
         current.composition,
-        gesture.edge,
       );
+      const snapped = snapPreviewScale(state, gesture, scaled, gesture.corner ?? 0, threshold);
+      nextGuides = snapped.guides;
+      queueValues({ item: gesture.item, localFrame: gesture.localFrame, values: snapped.values });
+    } else if (gesture.mode === 'crop-edge' && gesture.edge) {
+      const { crop, guides: cropGuides } = snapPreviewCrop(
+        state, gesture, gesture.startCrop, current.composition, gesture.edge, threshold,
+      );
+      nextGuides = cropGuides;
       queueValues({
         item: gesture.item,
         localFrame: gesture.localFrame,
@@ -294,7 +301,8 @@ export function PreviewTransformOverlay({
         },
       });
     }
-  }, [queueValues, state]);
+    setGuides((shown) => (shown.x === nextGuides.x && shown.y === nextGuides.y ? shown : nextGuides));
+  }, [queueValues, snapping, state]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || gestureRef.current) return;
@@ -341,6 +349,7 @@ export function PreviewTransformOverlay({
       item: candidate.item,
       mode,
       edge,
+      corner: modeFromHandle?.corner,
       startCrop: candidate.item.transform?.crop,
       startClient: pointClient,
       center: { x: state.width / 2, y: state.height / 2 },
@@ -398,19 +407,6 @@ export function PreviewTransformOverlay({
     };
   }, [previewSize.height, previewSize.width, selection, state.height, state.width]);
 
-  const percentPosition = (point: PreviewPoint) => ({
-    left: `${point.x / state.width * 100}%`,
-    top: `${point.y / state.height * 100}%`,
-  });
-
-  const edgeMidpoints = selection ? previewEdgeMidpoints(selection.corners) : null;
-  const edgeHandles: Array<{ edge: PreviewScaleEdge; label: string; className: string }> = [
-    { edge: 'n', label: t('Crop top edge (drag in to cover the top)'), className: 'cc-preview-transform-crop-n' },
-    { edge: 's', label: t('Crop bottom edge (drag in to cover the bottom)'), className: 'cc-preview-transform-crop-s' },
-    { edge: 'e', label: t('Crop right edge (drag in to cover the right side)'), className: 'cc-preview-transform-crop-e' },
-    { edge: 'w', label: t('Crop left edge (drag in to cover the left side)'), className: 'cc-preview-transform-crop-w' },
-  ];
-
   return (
     <div
       ref={rootRef}
@@ -424,6 +420,7 @@ export function PreviewTransformOverlay({
       onPointerCancel={onPointerCancel}
       onLostPointerCapture={() => finishGesture(true)}
     >
+      {snapping && <PreviewSnapGuideLines guides={guides} canvas={state} />}
       {!isPlaying && selection && rotateHandle && (
         <>
           <svg
@@ -450,32 +447,13 @@ export function PreviewTransformOverlay({
               vectorEffect="non-scaling-stroke"
             />
           </svg>
-          {selection.corners.map((point, index) => (
-            <button
-              key={index}
-              type="button"
-              className={`cc-preview-transform-handle cc-preview-transform-scale cc-preview-transform-scale-${index}`}
-              data-preview-handle={`scale-${index}`}
-              aria-label={t('Scale clip proportionally from corner {n}', { n: index + 1 })}
-              style={percentPosition(point)}
-            />
-          ))}
-          {edgeMidpoints && edgeHandles.map(({ edge, label, className }) => (
-            <button
-              key={edge}
-              type="button"
-              className={`cc-preview-transform-handle cc-preview-transform-crop ${className}`}
-              data-preview-handle={`crop-${edge}`}
-              aria-label={label}
-              style={percentPosition(edgeMidpoints[edge])}
-            />
-          ))}
+          <PreviewResizeHandles corners={selection.corners} canvas={state} />
           <button
             type="button"
             className="cc-preview-transform-handle cc-preview-transform-rotate"
             data-preview-handle="rotate"
             aria-label={t('Rotate clip')}
-            style={percentPosition(rotateHandle.handle)}
+            style={previewPercentPosition(rotateHandle.handle, state)}
           />
           {onItemPropChange
             && selectedCandidate
