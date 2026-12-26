@@ -11,8 +11,9 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { voiceIsolationMix } from '../../src/audio/voiceMix.ts';
 import type { VoiceCleanup } from '../../src/editor/clipTypes.ts';
-import { resolveUploadFile, uploadDir } from '../media-dir.ts';
+import { enqueueUploadMutation, resolveUploadFile, uploadDir } from '../media-dir.ts';
 import { alignAudio, publishAudioRender, readJson, runFfmpeg, sendJson, uploadNameFromSrc } from './isolate-voice.ts';
+import { deleteLocalUploadIfOwned } from './upload-route-storage.ts';
 import { VOICEOVER_ENHANCE_FILTER } from './voiceover-enhance.ts';
 
 const FFMPEG_TIMEOUT_MS = 30 * 60_000;
@@ -24,6 +25,7 @@ const FFMPEG_TIMEOUT_MS = 30 * 60_000;
 export const ECHO_REDUCTION_FILTER = [
   'highpass=f=80',
   'apad=pad_dur=0.025', 'afftdn=nr=12:nf=-40:tn=1', 'atrim=start=0.025', 'asetpts=PTS-STARTPTS',
+  // ponytail: fixed -36 dBFS threshold, so very quiet speech (under about -39 dBFS) is turned down too; measure the level first if that matters.
   'agate=threshold=0.015:ratio=2:range=0.25:attack=5:release=150',
 ].join(',');
 
@@ -34,6 +36,7 @@ export function voiceCleanupFilter({ echoReduction, enhanceVoice }: VoiceCleanup
 
 export async function renderVoiceCleanup(
   input: string, output: string, cleanup: VoiceCleanup, isolated?: { wet: string; strength?: number },
+  signal?: AbortSignal,
 ): Promise<void> {
   const align = `aresample=48000,${alignAudio}`;
   const mix = voiceIsolationMix(isolated?.strength);
@@ -44,12 +47,14 @@ export async function renderVoiceCleanup(
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-i', input, ...(isolated ? ['-i', isolated.wet] : []),
     '-filter_complex', `${source},${voiceCleanupFilter(cleanup)}[out]`,
     '-map', '[out]', '-ar', '48000', '-c:a', 'pcm_s16le', '-rf64', 'auto', '-n', output,
-  ], FFMPEG_TIMEOUT_MS);
+  ], FFMPEG_TIMEOUT_MS, signal);
 }
 
 async function handleVoiceCleanup(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST' });
   const part = join(uploadDir(), `.${randomUUID()}.part.wav`);
+  const abort = new AbortController();
+  res.once('close', () => abort.abort()); // cancelled or the editor went away: stop ffmpeg too
   try {
     const body = await readJson(req) as Record<string, unknown>;
     const resolve = (src: unknown) => {
@@ -64,12 +69,18 @@ async function handleVoiceCleanup(req: IncomingMessage, res: ServerResponse): Pr
       return sendJson(res, 400, { error: 'Invalid audio source' });
     }
     await renderVoiceCleanup(input, part, cleanup,
-      wet ? { wet, strength: typeof body.strength === 'number' ? body.strength : undefined } : undefined);
+      wet ? { wet, strength: typeof body.strength === 'number' ? body.strength : undefined } : undefined, abort.signal);
+    abort.signal.throwIfAborted();
     const name = `voice-cleanup-${randomUUID()}.wav`;
     const rollbackToken = await publishAudioRender(part, name);
+    if (abort.signal.aborted) { // nobody is left to use or delete it
+      await enqueueUploadMutation(name, () => deleteLocalUploadIfOwned(uploadDir(), name, rollbackToken));
+      return;
+    }
     // The client compares this with the clip's source once more before it applies the render.
     sendJson(res, 200, { path: `/media/uploads/${name}`, rollbackToken, sourceRevision: body.sourceRevision });
   } catch (error) {
+    if (abort.signal.aborted) return;
     console.error('[voice-cleanup]', error);
     sendJson(res, 422, { error: 'Could not process this audio track' });
   } finally {

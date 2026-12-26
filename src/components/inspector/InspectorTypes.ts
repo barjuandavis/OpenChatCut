@@ -59,6 +59,7 @@ export interface VoiceCleanupControlProps {
   /** The change being rendered now, and the clips it is for. */
   pending: { itemIds: readonly string[]; patch: Partial<VoiceCleanup> } | null;
   onChange: (items: readonly TimelineItem[], patch: Partial<VoiceCleanup>) => Promise<void>;
+  onCancel: () => void;
 }
 
 export interface InspectorPanelProps {

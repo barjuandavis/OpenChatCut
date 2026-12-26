@@ -2,9 +2,10 @@
 // ffmpeg, and the HTTP route. Run: npx tsx server/plugins/voice-cleanup.verify.ts
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { createServer } from 'vite';
 import { seedKeystore } from '../keystore.ts';
 import { ffmpegBin } from '../media-binaries.ts';
@@ -107,6 +108,35 @@ try {
     assert.equal((await post({ ...request, src: '/media/uploads/../secret.wav' })).status, 400);
     assert.equal((await post({ ...request, wet: '/media/uploads/gone.m4a' })).status, 400);
     assert.equal((await editorFetch(`${origin}/api/voice-cleanup`)).status, 405);
+
+    // The client goes away in the middle of a long render: ffmpeg stops and nothing is kept.
+    const seconds = 600;
+    ffmpeg('-f', 'lavfi', '-i', `sine=f=300:r=48000:d=${seconds}`, '-c:a', 'pcm_s16le', join(directory, 'long.wav'));
+    const listed = await readdir(directory);
+    const added = async () => (await readdir(directory)).filter((file) => !listed.includes(file));
+    const client = new AbortController();
+    const dropped = editorFetch(`${origin}/api/voice-cleanup`, {
+      method: 'POST', signal: client.signal, body: JSON.stringify({ ...request, src: '/media/uploads/long.wav' }),
+    });
+    const refused = assert.rejects(dropped, { name: 'AbortError' });
+    const deadline = Date.now() + 30_000;
+    const partSize = async () => {
+      const part = (await added()).find((file) => file.endsWith('.part.wav'));
+      return part ? (await stat(join(directory, part)).catch(() => null))?.size ?? 0 : 0;
+    };
+    while (await partSize() === 0) { assert.ok(Date.now() < deadline, 'the render starts'); await sleep(10); }
+    client.abort();
+    await refused;
+    let rendered = 0;
+    while ((await added()).length) {
+      rendered = Math.max(rendered, await partSize());
+      assert.ok(Date.now() < deadline, `left behind: ${(await added()).join()}`);
+      await sleep(10);
+    }
+    assert.ok(rendered < seconds * 96_000 * 0.9, `ffmpeg was stopped, not left to finish (${rendered} bytes)`);
+    await sleep(300);
+    assert.deepEqual(await added(), [], 'no orphan appears later');
+
     console.error = () => undefined;
     assert.equal((await post({ ...request, src: '/media/uploads/silent.mp4' })).status, 422, 'a clip without sound');
     assert.deepEqual((await readdir(directory)).filter((file) => file.includes('.part.') || file.startsWith('voice-cleanup-')), [],

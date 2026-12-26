@@ -37,8 +37,11 @@ export function VoiceCleanupControl({ items, control }: {
                 ref={(element) => { if (element) element.indeterminate = mixed; }}
                 type="checkbox"
                 checked={checked}
-                disabled={!uploaded || !!pending}
-                onChange={() => { void control.onChange(items, { [key]: !checked }); }}
+                disabled={!uploaded}
+                // Not `disabled`: that would drop keyboard focus from the switch just pressed.
+                aria-disabled={pending ? true : undefined}
+                onClick={(event) => { if (pending) event.preventDefault(); }}
+                onChange={() => { if (!pending) void control.onChange(items, { [key]: !checked }); }}
               />
               <span>
                 <strong>{t(label)}</strong>
@@ -49,6 +52,21 @@ export function VoiceCleanupControl({ items, control }: {
                 </small>
               </span>
             </label>
+            {target !== undefined && (
+              <div>
+                <button
+                  type="button"
+                  className="cc-bg-fill-apply"
+                  onClick={(event) => {
+                    // This button is about to go: hand the focus back to its switch.
+                    event.currentTarget.closest('.cc-bg-fill-head')?.querySelector('input')?.focus();
+                    control.onCancel();
+                  }}
+                >
+                  {t('Cancel')}
+                </button>
+              </div>
+            )}
           </div>
         );
       })}

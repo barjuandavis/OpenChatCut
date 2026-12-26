@@ -25,8 +25,8 @@ const reset = (edit: (doc: ProjectDoc) => void = () => undefined) => {
 };
 const items = () => activeTimeline(history.present).items;
 const dispatch = (action: Parameters<typeof historyReduce>[1]) => { history = historyReduce(history, action); };
-const apply = (targets: TimelineItem[], patch: Partial<VoiceCleanup>, isCurrent?: () => boolean) => applyVoiceCleanup({
-  items: targets, patch, isCurrent,
+const apply = (targets: TimelineItem[], patch: Partial<VoiceCleanup>, signal?: AbortSignal) => applyVoiceCleanup({
+  items: targets, patch, signal,
   getState: () => activeTimeline(history.present),
   getDoc: () => history.present,
   commands: { batch: (actions, label) => dispatch({ type: 'batch', label: label ?? '', actions: actions as AtomicAction[] }) },
@@ -38,6 +38,7 @@ globalThis.fetch = async (_, init) => {
   const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
   requests.push(body);
   beforeResponse();
+  init?.signal?.throwIfAborted();
   if (body.src === '/media/uploads/broken.wav') return Response.json({ error: 'no sound' }, { status: 422 });
   return Response.json({ path: `/media/uploads/render-${requests.length}.wav`, rollbackToken: 'token', sourceRevision: body.sourceRevision });
 };
@@ -95,7 +96,7 @@ try {
     assert.notEqual(items()[0]!.processedAudioSrc, '/media/uploads/render-1.wav', label);
   }
 
-  // Relinked, deleted, re-rendered, or closed while rendering: nothing applies and the file goes.
+  // Relinked, deleted, or re-rendered while rendering: nothing applies and the file goes.
   for (const change of [
     { type: 'pool.relinkAsset', id: 'asset_1', src: '/media/uploads/new.wav' },
     { type: 'pool.relinkAsset', id: 'asset_1', src: '/media/uploads/source.bin' },
@@ -108,9 +109,13 @@ try {
     assert.ok(items().every((item) => !item.voiceCleanup));
     assert.deepEqual(rolledBack, ['/media/uploads/render-1.wav']);
   }
-  reset();
-  assert.equal(await apply([items()[0]!], { enhanceVoice: true }, () => false), 'stale');
-  assert.deepEqual([history.past.length, rolledBack.length], [0, 1]);
+
+  // Cancel during the second render: the request is dropped and the first file goes.
+  reset((doc) => { doc.timelines[0]!.items[1]!.src = '/media/uploads/second.wav'; });
+  const cancel = new AbortController();
+  beforeResponse = () => { if (requests.length === 2) cancel.abort(); };
+  await assert.rejects(apply(items(), { enhanceVoice: true }, cancel.signal), { name: 'AbortError' });
+  assert.deepEqual([requests.length, history.past.length, rolledBack], [2, 0, ['/media/uploads/render-1.wav']]);
 
   // One failed clip leaves them all alone; a locked track never starts a render.
   reset((doc) => { doc.timelines[0]!.items[1]!.src = '/media/uploads/broken.wav'; });

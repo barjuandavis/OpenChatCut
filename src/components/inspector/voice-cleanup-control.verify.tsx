@@ -9,7 +9,7 @@ const clip = (id: string, extra: Partial<TimelineItem> = {}): TimelineItem => ({
   id, track: 'A1', startFrame: 0, durationInFrames: 30, kind: 'audio', name: id, src: '/media/uploads/a.wav', ...extra,
 });
 const render = (items: TimelineItem[], pending: VoiceCleanupControlProps['pending'] = null) =>
-  renderToStaticMarkup(<VoiceCleanupControl items={items} control={{ pending, onChange: async () => undefined }} />);
+  renderToStaticMarkup(<VoiceCleanupControl items={items} control={{ pending, onChange: async () => undefined, onCancel: () => undefined }} />);
 const count = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].length;
 
 const dialog = readFileSync(new URL('../timeline/VoiceoverDialog.tsx', import.meta.url), 'utf8');
@@ -29,10 +29,15 @@ assert.match(render([clip('a', { normalizedAudioSrc: '/media/uploads/n.m4a' })])
 
 const busy = render([clip('a')], { itemIds: ['a'], patch: { enhanceVoice: true } });
 assert.match(busy, /Enhancing…/);
-assert.equal(count(busy, /disabled=""/g), 2, 'no second change while one renders');
+assert.equal(count(busy, /aria-disabled="true"/g), 2, 'no second change while one renders');
+assert.equal(count(busy, /disabled=""/g), 0, 'the pressed switch keeps keyboard focus');
+assert.equal(count(busy, />Cancel</g), 1, 'one Cancel, beside the switch that renders');
+assert.doesNotMatch(idle, />Cancel</);
 assert.equal(count(busy, /checked=""/g), 1, 'the switch shows where it is going');
 assert.match(render([clip('a')], { itemIds: ['a'], patch: { echoReduction: true } }), /Applying…/);
-assert.match(render([clip('b')], { itemIds: ['a'], patch: { echoReduction: true } }), /Another clip is being processed/);
+const elsewhere = render([clip('b')], { itemIds: ['a'], patch: { echoReduction: true } });
+assert.match(elsewhere, /Another clip is being processed/);
+assert.doesNotMatch(elsewhere, />Cancel</);
 const local = render([clip('a', { src: 'blob:x' })]);
 assert.equal(count(local, /disabled=""/g), 2);
 assert.match(local, /Upload to the media pool first/);

@@ -85,9 +85,9 @@ export function voiceIsolationArtifactName(
   return `${identity.join('.')}.m4a`;
 }
 
-export function runFfmpeg(args: string[], timeoutMs: number): Promise<string> {
+export function runFfmpeg(args: string[], timeoutMs: number, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawnMediaProcess(ffmpegBin(), [...ffmpegThreadArgs(), ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawnMediaProcess(ffmpegBin(), [...ffmpegThreadArgs(), ...args], { stdio: ['ignore', 'ignore', 'pipe'], signal });
     let stderr = '';
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
@@ -98,6 +98,9 @@ export function runFfmpeg(args: string[], timeoutMs: number): Promise<string> {
       if (stderr.length > 8000) stderr = stderr.slice(-4000);
     });
     child.on('error', (err) => {
+      // An abort is reported before ffmpeg has exited. Wait for 'close': until then Windows
+      // keeps the output file open and the caller could not delete it.
+      if (signal?.aborted) return;
       clearTimeout(timer);
       reject(err);
     });

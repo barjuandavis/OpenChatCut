@@ -15,9 +15,9 @@ export function voiceCleanupOf(item: Pick<TimelineItem, 'voiceCleanup'>): VoiceC
 
 const isOn = (cleanup: VoiceCleanup) => cleanup.echoReduction || cleanup.enhanceVoice;
 
-async function renderVoiceCleanup(body: string): Promise<VoiceCleanupReceipt> {
+async function renderVoiceCleanup(body: string, signal?: AbortSignal): Promise<VoiceCleanupReceipt> {
   const response = await fetch('/api/voice-cleanup', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal,
   });
   const result = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) throw new Error(typeof result.error === 'string' ? result.error : `voice-cleanup HTTP ${response.status}`);
@@ -37,11 +37,11 @@ export async function applyVoiceCleanup(options: {
   getState: () => TimelineState;
   getDoc: () => ProjectDoc;
   commands: Pick<EditorCommands, 'batch'>;
-  /** False once the editor that started this is gone. */
-  isCurrent?: () => boolean;
+  /** Cancelled, or the editor that started this is gone: rejects, with no clip touched. */
+  signal?: AbortSignal;
   rollback?: (receipt: AudioRenderReceipt) => Promise<unknown>;
 }): Promise<VoiceCleanupOutcome> {
-  const { patch, getState, getDoc, commands, isCurrent = () => true, rollback = rollbackAudioRenderReceipt } = options;
+  const { patch, getState, getDoc, commands, signal, rollback = rollbackAudioRenderReceipt } = options;
   const doc = getDoc();
   const targets = options.items.flatMap((item) => {
     const before = voiceCleanupOf(item);
@@ -63,13 +63,14 @@ export async function applyVoiceCleanup(options: {
         src: snapshot.src, sourceRevision: snapshot.sourceRevision, ...next,
         ...(item.denoisedSrc && { wet: item.denoisedSrc, strength: item.denoiseStrength ?? 100 }),
       });
-      const receipt = renders.get(body) ?? await renderVoiceCleanup(body);
+      const receipt = renders.get(body) ?? await renderVoiceCleanup(body, signal);
       renders.set(body, receipt);
       receiptOf.set(item.id, receipt);
     }
+    signal?.throwIfAborted();
     const live = getState();
     const results = new Map(targets.map(({ item, snapshot }) => [item.id, receiptOf.get(item.id) ?? snapshot]));
-    if (!isCurrent() || getDoc().activeTimelineId !== doc.activeTimelineId
+    if (getDoc().activeTimelineId !== doc.activeTimelineId
       || validateTimelineItemSourceBatch(targets.map(({ snapshot }) => snapshot), live.items, getDoc().assets, results).status === 'stale') return 'stale';
     for (const { item } of targets) {
       const decision = evaluateAudioRenderCommit('setProcessedAudio', item, live, receiptOf.get(item.id));
