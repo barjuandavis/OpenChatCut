@@ -106,8 +106,10 @@ interface TimelineToolbarProps {
   placeMode: 'insert' | 'overwrite';
   setPlaceMode: (m: 'insert' | 'overwrite') => void;
   snapping: boolean;
-  recorder: { recording: boolean; error: string | null; toggle: () => void };
   canRecord: boolean;
+  voiceoverOpen: boolean;
+  recording: boolean;
+  onToggleVoiceover: () => void;
   playing: boolean;
   /** painted imperatively by the playhead painter */
   timecodeRef: RefObject<HTMLSpanElement | null>;
@@ -122,7 +124,7 @@ interface TimelineToolbarProps {
 
 export function TimelineToolbar({
   state, commands, editMode, placeMode, setPlaceMode, snapping,
-  recorder, canRecord, playing, timecodeRef, playheadFrame, total, captionsVisible,
+  canRecord, voiceoverOpen, recording, onToggleVoiceover, playing, timecodeRef, playheadFrame, total, captionsVisible,
   zoom, setZoom, frameRateLock,
 }: TimelineToolbarProps) {
   const t = useT();
@@ -188,12 +190,11 @@ export function TimelineToolbar({
         />
         <ToolSep />
         <span className="cc-mic-group">
-          <TB icon="mic" active={recorder.recording}
-            title={recorder.recording ? t('● Recording, click to stop') : recorder.error ? t('Recording failed: {error}', { error: recorder.error }) : t('Record voiceover (microphone → audio track)')}
-            disabled={!canRecord} onClick={recorder.toggle} />
-          <Icon name="chevronDown" size={13} />
+          <TB icon="mic" active={voiceoverOpen}
+            title={recording ? t('Stop and save the voiceover') : t('Record voiceover (microphone → audio track)')}
+            disabled={!canRecord} onClick={onToggleVoiceover} />
         </span>
-        {recorder.recording && <span title={t('Recording')} style={{ width: 8, height: 8, borderRadius: '50%', background: theme.accent, animation: 'cc-rec-pulse 1.2s ease-out infinite', flexShrink: 0 }} />}
+        {recording && <span title={t('Recording')} style={{ width: 8, height: 8, borderRadius: '50%', background: theme.danger, animation: 'cc-rec-pulse 1.2s ease-out infinite', flexShrink: 0 }} />}
         <TimelineSpeedControl
           item={speedItem}
           onChange={(rate) => { if (speedItem) commands.setItemSpeed(speedItem.id, rate); }}

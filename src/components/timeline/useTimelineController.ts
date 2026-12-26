@@ -10,7 +10,6 @@ import {
 import { slipPreview as buildSlipPreview } from '../../editor/slip';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import type { FxClip } from './ClipContextMenu';
-import { useRecorder } from '../../audio/recorder';
 import { captionsForTrack } from '../../captions/captionTrack';
 import {
   captionSelectionKey, captionSelectionsInFrameRange, resolveCaptionSelection,
@@ -50,7 +49,7 @@ import { useTimelineTrackMenus } from './useTimelineTrackMenus';
 import { useTimelineMediaActions } from './useTimelineMediaActions';
 
 export function useTimelineController({
-  state, commands, playerRef, projectId, onRecordVoiceover, shortcutApiRef,
+  state, commands, playerRef, projectId, shortcutApiRef,
   onReviewItem, onSlipPreview, onHoverPreviewFrameChange,
   selectedCaptions = [], onSelectCaption = () => {}, onMarqueeCaptionSelect = () => {},
   onDropExternalFiles,
@@ -145,9 +144,6 @@ export function useTimelineController({
     moveCaptionCue, openCaptionTrackMenu, openDuckTrackMenu,
     closeTrackDrillMenu, backFromTrackDrillMenu,
   } = useTimelineTrackMenus({ state, commands, t });
-  // mic voiceover recording (recording narration). Toggle to start/stop; the blob
-  // is uploaded + dropped on an audio track by the parent.
-  const recorder = useRecorder(onRecordVoiceover ?? (() => {}));
   const toggleCaptions = (trackId: TrackId) => {
     const current = captionsOnTrack(state, trackId);
     if (current) { commands.updateCaptions({ enabled: !current.enabled }, trackId); return; }
@@ -353,10 +349,10 @@ export function useTimelineController({
     seekPointerFrame(frameFromClientX(clientX));
   };
 
-  const seekFrame = (f: number) => {
+  const seekFrame = (f: number, exactTimecode = false) => {
     const c = Math.max(0, Math.min(f, total - 1));
     playerRef.current?.seekTo(c);
-    paintPlayhead(c);
+    paintPlayhead(c, exactTimecode);
   };
 
   const frameAtClientX = (clientX: number) => {
@@ -468,7 +464,7 @@ export function useTimelineController({
   ]);
 
   return {
-    state, commands, playerRef, onRecordVoiceover, onReviewItem, onDropExternalFiles,
+    state, commands, playerRef, onReviewItem, onDropExternalFiles,
     selectedCaptions, onSelectCaption, onMarqueeCaptionSelect,
     t, locale, total, empty, trackIds, indexes, innerRef, scrollRef,
     relinkInputRef, trackInsertInputRef, seekGestureRef,
@@ -479,7 +475,7 @@ export function useTimelineController({
     captionsVisible, captionMenu, setCaptionMenu, trackMenu, setTrackMenu, transitionMenu, setTransitionMenu,
     duckMenu, setDuckMenu, captionError, setCaptionError,
     moveCaptionCue, openCaptionTrackMenu, openDuckTrackMenu,
-    closeTrackDrillMenu, backFromTrackDrillMenu, recorder, toggleCaptions,
+    closeTrackDrillMenu, backFromTrackDrillMenu, toggleCaptions,
     pickMode, addSelectionToChat, ctxMenu, setCtxMenu, fxClip, setFxClip, clipJob, setClipJob,
     beginRelink, relinkFile, beginTrackInsert, insertTrackFiles, exportMg, convertToVideo,
     innerW, visibleWindow, rowHeightOf, tracksHeight,
@@ -487,7 +483,7 @@ export function useTimelineController({
     frameFromClientX, trackFromClientY, copyCaptionSelections, pasteCaptionClipboard,
     pointer, drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel,
     activeSelectionMovePreview, libDropTarget, setLibDropTarget,
-    applyLibraryToClip, applyLibraryToTrack, seekTo,
+    applyLibraryToClip, applyLibraryToTrack, seekTo, seekFrame,
     clearHoverPreview, updateHoverPreview, startSeekGesture, updateSeekGesture, finishSeekGesture,
     markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds,
   };

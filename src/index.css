@@ -891,7 +891,7 @@ button, input, select { font: inherit; }
 .cc-track-create-menu button:disabled { color:var(--cc-text-dim); cursor:default; }
 .cc-track-create-menu button small { margin-left:auto; color:var(--cc-text-dim); font-size:10px; }
 .cc-track-create-separator { height:0.5px; margin:4px 3px; background:var(--cc-border); }
-.cc-mic-group { height:28px; display:flex; align-items:center; padding-right:3px; border:0.5px solid var(--cc-border); border-radius:4px; color:var(--cc-text-muted); }
+.cc-mic-group { height:28px; display:flex; align-items:center; padding:0 2px; border:0.5px solid var(--cc-border); border-radius:4px; color:var(--cc-text-muted); }
 .cc-timeline-timecode { min-width:174px; color:rgba(var(--cc-ink-rgb), 0.78); text-align:center; font-size:14px; letter-spacing:.02em; font-variant-numeric:tabular-nums; }
 .cc-timeline-zoom { width:92px; height:3px; margin:0; accent-color:var(--cc-text); cursor:pointer; }
 .cc-aspect-select { position:relative; width:24px; height:24px; display:grid; place-items:center; color:var(--cc-text-muted); cursor:pointer; }
