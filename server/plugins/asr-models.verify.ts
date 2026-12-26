@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs, { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, truncate, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -285,6 +285,47 @@ try {
       );
     }
   } finally {
+    await rm(cacheDir, { recursive: true, force: true });
+  }
+}
+
+// The listing never waits for a hash: the first launch after an install or an update hashed
+// 1.6 GB inside this request (32 s) while the page's own assets queued behind the reads.
+{
+  const cacheDir = await mkdtemp(join(tmpdir(), 'openchatcut-asr-listing-'));
+  const model = asrModelEntry('tiny')!;
+  const reads = mock.method(fs, 'createReadStream');
+  syncBuiltinESMExports();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const row = async (waitForHash = false) =>
+    (await __asrCatalogForVerify(cacheDir, waitForHash)).find((entry) => entry.id === 'tiny')!;
+  try {
+    __resetAsrTasks();
+    for (const file of model.files) {
+      const path = join(cacheDir, model.modelId, ...file.path.split('/'));
+      await mkdir(dirname(path), { recursive: true });
+      // Right size, wrong content: only a hash can tell.
+      await writeFile(path, '');
+      await truncate(path, file.sizeBytes);
+    }
+    const listings = await Promise.all([row(), row()]);
+    assert.deepEqual(listings.map((state) => state.onnxDownloaded), [true, true]);
+    assert.equal(reads.mock.callCount(), 0, 'a listing answers from sizes, without reading a model file');
+
+    mock.timers.tick(30_000);
+    const deadline = performance.now() + 30_000;
+    while ((await row()).onnxDownloaded) {
+      assert.ok(performance.now() < deadline, 'the background hash must correct the listing');
+      await setImmediate();
+    }
+    assert.equal(reads.mock.callCount(), 1, 'one background pass for both listings, stopped at the first bad file');
+
+    __resetAsrTasks();
+    assert.equal((await row(true)).onnxDownloaded, false, 'a transcription waits for the hash');
+  } finally {
+    mock.timers.reset();
+    reads.mock.restore();
+    syncBuiltinESMExports();
     await rm(cacheDir, { recursive: true, force: true });
   }
 }
