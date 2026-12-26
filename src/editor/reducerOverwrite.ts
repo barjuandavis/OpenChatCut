@@ -6,7 +6,7 @@ import { sourceWindowForTimelineRange } from './sourceLimit';
 import { unlinkItems } from './linkGroups';
 import { reconcileTimelineCaptionReferences, remapSplitTimelineCaptionReferences } from '../captions/reconcileSources';
 import { reconcileTransitions } from './transitionReconcile';
-import { hasOperationalTranscript } from '../transcript/types';
+import { hasOperationalTranscript, isWordDriven } from '../transcript/types';
 import { splitClipTranscript } from '../transcript/edit';
 import { splitPlayOrderClip } from '../transcript/playOrderSplit';
 import type { TranscriptVariant, TranscriptWord } from '../transcript/types';
@@ -22,7 +22,7 @@ export function splitTimelineItem(
   const cut = atFrame - item.startFrame;
   const sourceWindow = sourceWindowForTimelineRange(item, 0, cut);
   // Word-driven audio partitions its already-edited word stream in visible timeline time.
-  const wordDriven = item.kind === 'audio' && hasOperationalTranscript(item);
+  const wordDriven = isWordDriven(item);
   // A reordered speech-block audio clip plays a NON-chronological kept stream, so the
   // generic cut (mapped through chronological kept segments, playOrder dropped on both
   // halves) would repartition the source chronologically — silently different audio.

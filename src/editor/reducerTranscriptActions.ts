@@ -3,7 +3,7 @@ import { hasOperationalTranscript } from '../transcript/types';
 import { newTranscriptGeneration } from '../transcript/identity';
 import { fillerIndices } from '../transcript/edit';
 import type { Action } from './reducerActions';
-import { editedDuration } from './reducerTimelineHelpers';
+import { editedDuration, hasWordEdits, toContinuousAudio, toWordDrivenAudio } from './reducerTimelineHelpers';
 
 /**
  * Transcript-driven length change for a word-driven clip. Growing the clip's right edge
@@ -19,8 +19,13 @@ function withEditedDuration(
   deleted: Set<number>,
   patch: { deletedWordIdx?: number[]; silenceFrames?: number; gapCapsMs?: Record<string, number>; cutPadFrames?: number; transcriptPlayOrder?: number[]; transcript?: TimelineItem['transcript'] } = {},
 ): TimelineState {
-  const target = s.items.find((it) => it.id === id);
-  if (!target) return s;
+  const current = s.items.find((it) => it.id === id);
+  if (!current) return s;
+  // Nothing was actually edited (no fillers found, say): the clip keeps playing its media.
+  if (current.continuousAudio && !hasWordEdits({ ...current, ...patch })) {
+    return { ...s, items: s.items.map((it) => (it.id === id ? { ...it, ...patch } : it)) };
+  }
+  const target = toWordDrivenAudio(current, s.fps);
   const durationInFrames = editedDuration({ ...target, ...patch }, deleted, s.fps);
   const oldEnd = target.startFrame + target.durationInFrames;
   const newEnd = target.startFrame + durationInFrames;
@@ -33,7 +38,7 @@ function withEditedDuration(
   return {
     ...s,
     items: s.items.map((it) => {
-      if (it.id === id) return { ...it, ...patch, durationInFrames };
+      if (it.id === id) return { ...target, ...patch, durationInFrames };
       return pushed?.has(it.id) ? { ...it, startFrame: it.startFrame + delta } : it;
     }),
   };
@@ -47,10 +52,12 @@ export function applyTranscriptAction(s: TimelineState, a: Action): TimelineStat
         items: s.items.map((it) =>
           it.id === a.id
             ? {
-                ...it,
+                // Recognising the words must not change what the clip plays.
+                ...toContinuousAudio(it, s),
+                ...(it.kind === 'audio' ? { continuousAudio: true as const } : {}),
                 ...newTranscriptGeneration(a.words),
                 transcriptStale: false,
-                srcInFrame: it.transcriptStale === true ? 0 : it.srcInFrame,
+                ...(it.transcriptStale === true && !it.continuousAudio ? { srcInFrame: 0 } : {}),
                 deletedWordIdx: [],
                 silenceFrames: undefined,
                 gapCapsMs: undefined,

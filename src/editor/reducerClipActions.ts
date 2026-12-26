@@ -1,6 +1,6 @@
 import type { TimelineItem, TimelineState } from './types';
 import { trackEnd } from './types';
-import { hasOperationalTranscript } from '../transcript/types';
+import { isWordDriven } from '../transcript/types';
 import { capFade } from './clipFit';
 import { scaleItemKeyframes, upsertKeyframe } from './keyframes';
 import { sourceSpanForSpeed } from './sourceLimit';
@@ -15,7 +15,7 @@ import { applyRippleShifts, linkedItemIds, moveItemWithGroups, retimeItemWithGro
 import { isMagnetisedTrack } from './reducerTrackActions';
 import { clampMoveDeltaToTrackGaps } from './trackCollision';
 import type { Action } from './reducerActions';
-import { contiguousFollowers, EMPTY_CURVE, isRelinkableMediaKind, lockedItem, relinkTiming, retimePatchForItem, type RelinkableTimelineItem } from './reducerTimelineHelpers';
+import { contiguousFollowers, EMPTY_CURVE, hasWordEdits, isRelinkableMediaKind, lockedItem, relinkTiming, retimePatchForItem, toContinuousAudio, type RelinkableTimelineItem } from './reducerTimelineHelpers';
 
 export function applyClipAction(s: TimelineState, a: Action): TimelineState | undefined {
   switch (a.type) {
@@ -117,6 +117,15 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       if (s.items.some((it) => it.id === a.id && s.tracks?.[it.track]?.locked)) return s;
       const target = s.items.find((it) => it.id === a.id);
       if (!target) return s;
+      // A transcript alone is no edit: trimming reaches the whole recording, not just
+      // the stretch from the first recognised word to the last one.
+      const continuous = hasWordEdits(target) ? target : toContinuousAudio(target, s);
+      if (continuous !== target) {
+        const converted = { ...s, items: s.items.map((it) => (it === target ? continuous : it)) };
+        const shift = (continuous.srcInFrame ?? 0) - (target.srcInFrame ?? 0);
+        const next = applyClipAction(converted, a.srcInFrame === undefined ? a : { ...a, srcInFrame: a.srcInFrame + shift });
+        return next === converted ? s : next;
+      }
       const targetPatch = retimePatchForItem(s, target, a);
       const oldEnd = target.startFrame + target.durationInFrames;
       const newEnd = targetPatch.startFrame + targetPatch.durationInFrames;
@@ -289,7 +298,7 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       // Word-driven audio is rate-free by design: the kept-segment stream is
       // rendered without playbackRate, so changing it would desync duration
       // vs rendered audio and captions (audio overruns the clip end).
-      if (target.kind === 'audio' && hasOperationalTranscript(target)) return s;
+      if (isWordDriven(target)) return s;
       const rate = Math.max(0.1, Math.min(8, a.rate));
       // preserve the source span: newDuration = sourceSpan / rate.
       // The span comes from the clip's authoritative source range (speedSpan), not from

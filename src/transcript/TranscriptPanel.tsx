@@ -3,7 +3,7 @@ import type { PlayerRef } from '@remotion/player';
 import type { TimelineItem, TrackId } from '../editor/types';
 import { emitSelectionRef, transcriptRefFromDomSelection, useSelectionRefMode } from '../agent/selection-refs';
 import { useTranscript } from './useTranscript';
-import { wordTimelineFrame } from './edit';
+import { wordTimelineFrame } from './wordSeek';
 import { preferredTranscriptionProvider } from './provider';
 import { hasOperationalTranscript, type TranscriptWord } from './types';
 import { analyzeSilences } from './segment';

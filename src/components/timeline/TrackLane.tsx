@@ -17,7 +17,7 @@ import { planSlip } from '../../editor/slip';
 import type { EditorCommands } from '../../editor/store';
 import { hasLibraryDrag, parseLibraryDrag, type LibraryDragPayload } from '../../library/drag';
 import { useT } from '../../i18n/locale';
-import { hasOperationalTranscript } from '../../transcript/types';
+import { isWordDriven } from '../../transcript/types';
 import {
   CLIP_COLOR, fmt, intersectFrameRange, visibleTimelineItems, waveformPath,
   type EditMode, type TimelineFrameWindow, type TimelineIndexes,
@@ -218,7 +218,7 @@ export function TrackLane({
           : ((drag?.id === it.id && drag.mode === 'trim-left')
             || (magTrimMember && magnetisedTrimPreview?.mode === 'trim-left')) && !stretch
             ? sourceWindowForTimelineRange(
-                it.kind === 'audio' && hasOperationalTranscript(it) ? { ...it, playbackRate: 1 } : it,
+                isWordDriven(it) ? { ...it, playbackRate: 1 } : it,
                 magnetisedTrimPreview?.deltaF ?? drag?.deltaF ?? 0,
                 dur,
               ).startFrame

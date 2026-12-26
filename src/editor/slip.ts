@@ -1,5 +1,5 @@
 import { editedStreamFrames, itemEditOpts } from '../transcript/edit';
-import { hasOperationalTranscript } from '../transcript/types';
+import { isWordDriven } from '../transcript/types';
 import {
   sourceFramesToTimelineFrames,
   sourceWindowForTimelineRange,
@@ -78,7 +78,7 @@ export function planSlip(
   if (!item.src) {
     return failure(itemId, 'source-unavailable', 'clip has no source media');
   }
-  const wordDriven = item.kind === 'audio' && hasOperationalTranscript(item);
+  const wordDriven = isWordDriven(item);
   let totalSourceFrames: number;
   let sourceSpan: number;
   if (wordDriven) {
@@ -164,7 +164,7 @@ export function slipPreview(
   if (!plan.ok) return null;
   const item = state.items.find((candidate) => candidate.id === itemId);
   if (!item?.src || (item.kind !== 'video' && item.kind !== 'audio')) return null;
-  const wordDriven = item.kind === 'audio' && hasOperationalTranscript(item);
+  const wordDriven = isWordDriven(item);
   const visibleWindow = wordDriven
     ? {
         startFrame: plan.srcInFrame,

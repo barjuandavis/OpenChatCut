@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict';
 import type { TimelineItem } from '../editor/types';
 import type { TranscriptWord } from '../transcript/types';
-import { keptWordIndices, retimeWords, wordTimelineFrame } from '../transcript/edit';
+import { keptWordIndices, retimeWords } from '../transcript/edit';
+import { wordTimelineFrame } from '../transcript/wordSeek';
 import { resolveCaptionWordIndices, resolveCaptionWordRefs, resolveCaptionWords } from './resolve';
 
 const fps = 30;

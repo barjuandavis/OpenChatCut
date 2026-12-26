@@ -1,7 +1,7 @@
 import { audibleTranscriptSegments } from '../editor/audioTranscriptGuard';
 import { reduce } from '../editor/reduce';
 import { itemEditOpts, itemWindow, keptSegments } from '../transcript/edit';
-import { hasOperationalTranscript } from '../transcript/types';
+import { isWordDriven } from '../transcript/types';
 import { sourceFrameAt } from '../editor/sourceLimit';
 import type { TimelineItem, TimelineState } from '../editor/types';
 import { deleteImportedServerMedia } from '../persist/mediaBlobStore';
@@ -119,7 +119,7 @@ export async function normalizeClipAudio(
   fps: number,
   sourceDurationInFrames?: number,
 ): Promise<AudioRenderReceipt> {
-  const segments = item.kind === 'audio' && hasOperationalTranscript(item)
+  const segments = isWordDriven(item)
     ? audibleTranscriptSegments(keptSegments(item.transcript, new Set(item.deletedWordIdx), fps, item.startFrame, {
       ...itemEditOpts(item), window: itemWindow(item),
     }), { durationInFrames: item.durationInFrames, deletedWordCount: item.deletedWordIdx?.length ?? 0, sourceDurationInFrames })

@@ -12,7 +12,7 @@ import {
   type TrackId,
 } from '../editor/types';
 import { itemEditOpts, itemWindow, keptSegments } from '../transcript/edit';
-import { hasOperationalTranscript } from '../transcript/types';
+import { isWordDriven } from '../transcript/types';
 import { sourceWindowForTimelineRange, timelineFramesToSourceFrames } from '../editor/sourceLimit';
 import { motionGraphicRenderFilename, motionGraphicRenderKey } from './motionGraphicRefs';
 import { safeSourceFilename, stripInvalidXml10Characters } from '../media/sourceFilename';
@@ -35,7 +35,7 @@ export function transcriptSegments(
   item: TimelineItem,
   fps: number,
 ): ReturnType<typeof keptSegments> | null {
-  if (item.kind !== 'audio' || !hasOperationalTranscript(item)) return null;
+  if (!isWordDriven(item)) return null;
   return keptSegments(item.transcript, new Set(item.deletedWordIdx ?? []), fps, item.startFrame, {
     ...itemEditOpts(item),
     window: itemWindow(item),

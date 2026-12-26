@@ -4,6 +4,12 @@ import { downsampleMono, encodeWavMono } from '../transcript/client-asr-extract'
 import { micConstraints } from './voiceoverSession';
 
 const TAKE_SAMPLE_RATE = 48_000;
+/**
+ * MediaRecorder.stop() drops what it has not encoded yet: measured in Chrome, the last
+ * 17-76 ms before the call, plus whatever the microphone still had buffered. So keep
+ * recording for a moment after the user says stop.
+ */
+export const STOP_TAIL_MS = 300;
 
 export interface MicCapture {
   /** Name of the device that really opened (it may be a fallback). */
@@ -15,8 +21,8 @@ export interface MicCapture {
   /** Countdown click. Speakers only: it never enters the recorded graph. */
   tick: () => void;
   record: () => void;
-  /** End the recording and hand it over. */
-  stop: () => Promise<Blob>;
+  /** End the recording and hand it over, last word included. `now` skips that tail, for a take nobody will keep. */
+  stop: (now?: boolean) => Promise<Blob>;
   close: () => void;
 }
 
@@ -107,6 +113,7 @@ function captureFrom(
       tone.stop(at + 0.07);
     },
     record: () => {
+      endRecording();
       const chunks: Blob[] = [];
       const active = new MediaRecorder(output.stream, { audioBitsPerSecond: 256_000 });
       finished = new Promise((resolve) => {
@@ -120,7 +127,12 @@ function captureFrom(
       recorder = active;
       active.start();
     },
-    stop: () => { endRecording(); return finished; },
+    stop: (now = false) => {
+      const active = recorder;
+      if (now || over) endRecording();
+      else if (active) setTimeout(() => { if (recorder === active) endRecording(); }, STOP_TAIL_MS);
+      return finished;
+    },
     close: () => {
       over = true;
       endRecording();

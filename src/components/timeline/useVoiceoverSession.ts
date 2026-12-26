@@ -41,7 +41,7 @@ interface Run {
   release: () => void;
 }
 
-interface PendingTake { recording: Blob; punchIn: number; timelineId?: string; micLost: boolean }
+interface PendingTake { recording: Blob; heldSeconds: number; punchIn: number; timelineId?: string; micLost: boolean }
 
 export interface VoiceoverSessionOptions {
   state: TimelineState;
@@ -95,7 +95,8 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
   // Plugging something in mid-take must not swap the microphone under the voice.
   const wantedDevice = pickInputDevice(devices, prefs.deviceId);
   const armedDeviceRef = useRef(wantedDevice);
-  if (!isCapturing(phase)) armedDeviceRef.current = wantedDevice;
+  // Nor while the end of the take is still coming in.
+  if (!isCapturing(phase) && phase !== 'saving') armedDeviceRef.current = wantedDevice;
   const armedDevice = armedDeviceRef.current;
 
   const refreshDevices = async () => {
@@ -254,7 +255,7 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
     const run = runRef.current;
     const wasRecording = phaseRef.current === 'recording';
     if (!run || !move('cancel')) return;
-    void micRef.current?.stop();
+    void micRef.current?.stop(true);
     endRun();
     setElapsed(0);
     options.seekFrame(run.punchIn);
@@ -265,16 +266,20 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
   const stop = (lost = false) => {
     const run = runRef.current;
     if (!run || !move('stop')) return;
-    const recording = micRef.current?.stop();
+    const recording = micRef.current?.stop(lost);
+    const stoppedAt = performance.now();
     options.onMarkerChange({
       punchIn: run.punchIn,
       trackId: pickVoiceoverTrack(state, run.punchIn, run.punchIn + 1),
       startedAt: run.recordingSince,
-      stoppedAt: performance.now(),
+      stoppedAt,
     });
     endRun();
     void (async () => {
-      pendingRef.current = { recording: await recording ?? new Blob(), punchIn: run.punchIn, timelineId: run.timelineId, micLost: lost };
+      pendingRef.current = {
+        recording: await recording ?? new Blob(), heldSeconds: (stoppedAt - run.recordingSince) / 1000,
+        punchIn: run.punchIn, timelineId: run.timelineId, micLost: lost,
+      };
       await live.current.save();
     })();
   };
@@ -292,7 +297,8 @@ export function useVoiceoverSession(options: VoiceoverSessionOptions) {
     if (!pending) return;
     try {
       const { wav, seconds } = await takeToWav(pending.recording);
-      if (seconds < MIN_TAKE_SECONDS) {
+      // The recorder runs on a little after the stop, so its length alone would let a mis-click through.
+      if (Math.min(seconds, pending.heldSeconds) < MIN_TAKE_SECONDS) {
         pendingRef.current = null;
         options.onMarkerChange(null);
         options.seekFrame(pending.punchIn);

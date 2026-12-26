@@ -294,6 +294,12 @@ export interface TimelineItem extends TranscriptCarrier {
    * trim, split, slip or rate-stretch invalidates it and setSpeed falls back to one
    * rounding of duration×rate. Absent on clips that never changed speed. */
   speedSpan?: number;
+  /**
+   * Transcribed audio that nobody has word-edited: it plays its media straight
+   * through and srcInFrame is a media frame, as on a video clip. Absent = the clip
+   * is word-driven, which is also how items saved before this field read.
+   */
+  continuousAudio?: true;
   deletedWordIdx?: number[];
   /** text-only translation / correction variants of `transcript`. Each keys words
    * by their SOURCE index and carries only text — timing always comes from the

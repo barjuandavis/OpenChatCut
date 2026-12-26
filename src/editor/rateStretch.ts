@@ -1,4 +1,4 @@
-import { hasOperationalTranscript } from '../transcript/types';
+import { isWordDriven } from '../transcript/types';
 import { scaleItemKeyframes } from './keyframes';
 import { timelineFramesToSourceFrames } from './sourceLimit';
 import type { TimelineItem, TimelineState } from './types';
@@ -10,7 +10,7 @@ const MAX_RATE = 8;
 
 /** Word-driven audio renders its edited stream at 1x and cannot be rate stretched. */
 export function canRateStretchItem(item: TimelineItem): boolean {
-  return item.kind === 'video' || (item.kind === 'audio' && !hasOperationalTranscript(item));
+  return item.kind === 'video' || (item.kind === 'audio' && !isWordDriven(item));
 }
 
 export function rateStretchGeometry(

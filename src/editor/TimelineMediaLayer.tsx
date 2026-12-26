@@ -10,7 +10,7 @@ import { ClipFx } from '../gl/ClipFx';
 import { firstGlEffect } from '../gl/clipEffects';
 import { selectEffectPreviewAdapter, type SelectedPreviewStatusListener } from '../gl/previewAdapter';
 import { itemEditOpts, itemWindow, keptSegments } from '../transcript/edit';
-import { hasOperationalTranscript } from '../transcript/types';
+import { isWordDriven } from '../transcript/types';
 import { normalizedAudioOffsetFrame } from '../audio/normalizeAudio';
 import { voiceIsolationMix } from '../audio/voiceMix';
 import { audibleTranscriptSegments } from './audioTranscriptGuard';
@@ -144,7 +144,7 @@ export function AudioClip({ item, fps, muted, gainAt, transitions, premountFor, 
   if (!item.src) return null;
   // Hallucinated ASR words on non-speech audio must not silence the clip
   // (see audibleTranscriptSegments); null means play the clip plainly.
-  const segments = hasOperationalTranscript(item)
+  const segments = isWordDriven(item)
     ? audibleTranscriptSegments(keptSegments(item.transcript, new Set(item.deletedWordIdx ?? []), fps, item.startFrame, {
       ...itemEditOpts(item),
       window: itemWindow(item),

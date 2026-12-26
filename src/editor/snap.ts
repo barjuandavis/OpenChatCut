@@ -1,4 +1,4 @@
-import type { KeyframeProp, TimelineState } from './types';
+import type { TimelineState } from './types';
 
 export type SnapPointType =
   | 'timeline-start'
@@ -6,15 +6,13 @@ export type SnapPointType =
   | 'item-start'
   | 'item-end'
   | 'marker-start'
-  | 'marker-end'
-  | 'keyframe';
+  | 'marker-end';
 
 export interface SnapPoint {
   frame: number;
   type: SnapPointType;
   itemId?: string;
   markerId?: string;
-  prop?: KeyframeProp | 'reframe';
 }
 
 interface SnapSourceOptions {
@@ -25,36 +23,11 @@ interface SnapSourceOptions {
 const snapPointOrder = new WeakMap<SnapPoint, number>();
 const sortedSnapCollections = new WeakSet<readonly SnapPoint[]>();
 
-const addItemKeyframes = (
-  points: SnapPoint[],
-  state: TimelineState,
-  excluded: Set<string>,
-  firstOrder: number,
-): number => {
-  let order = firstOrder;
-  for (const item of state.items) {
-    if (excluded.has(item.id)) continue;
-    for (const [prop, keyframes] of Object.entries(item.keyframes ?? {}) as [KeyframeProp, { frame: number }[]][]) {
-      for (const keyframe of keyframes ?? []) {
-        const point = { frame: item.startFrame + keyframe.frame, type: 'keyframe' as const, itemId: item.id, prop };
-        snapPointOrder.set(point, order++);
-        points.push(point);
-      }
-    }
-    for (const keyframe of item.zoom?.reframeCurve?.keyframes ?? []) {
-      const point = {
-        frame: item.startFrame + keyframe.frame,
-        type: 'keyframe' as const,
-        itemId: item.id,
-        prop: 'reframe' as const,
-      };
-      snapPointOrder.set(point, order++);
-      points.push(point);
-    }
-  }
-  return order;
-};
-
+/**
+ * Everything a drag can snap to is something the timeline draws: clip edges, markers,
+ * the playhead. Keyframes are not, so an edge caught by one looked stuck in thin air
+ * a few frames beside the cut it was aimed at.
+ */
 export function collectTimelineSnapPoints(
   state: TimelineState,
   options: SnapSourceOptions,
@@ -81,7 +54,6 @@ export function collectTimelineSnapPoints(
       add({ frame: marker.fromFrame + marker.durationFrames, type: 'marker-end', markerId: marker.id });
     }
   }
-  addItemKeyframes(points, state, excluded, order);
   return points.filter((point) => Number.isFinite(point.frame));
 }
 
@@ -194,20 +166,21 @@ export function snapDraggedEdges(options: SnapDraggedEdgesOptions): {
   const deltaFor = (edge: SnapEdge, frame: number): number => frame - baseStart - (edge === 'end' ? baseDuration : 0);
   const edges: SnapEdge[] = mode === 'trim-left' ? ['start'] : mode === 'trim-right' ? ['end'] : ['start', 'end'];
 
-  // If it has been sucked, try to continue holding it first: release it after walking out of 1.5 times the radius, and release it when the target disappears (for example, the clip is deleted).
-  if (hold && edges.includes(hold.edge) && hasSnapFrame(points, hold.frame, dynamicPlayheadFrame)) {
-    if (Math.abs(probe(hold.edge) - hold.frame) <= radiusFor(hold.type, thresholdFrames) * STICKY_RELEASE) {
-      return { deltaF: deltaFor(hold.edge, hold.frame), snapAt: hold.frame, hold };
-    }
-  }
-
-  // Find again: The move gesture simultaneously explores the head and tail of the fragment, and takes the one with a smaller normalized distance (a tie returns to the head).
+  // Find the nearest target: The move gesture simultaneously explores the head and tail of the fragment, and takes the one with a smaller normalized distance (a tie returns to the head).
   let best: { edge: SnapEdge; point: SnapPoint; score: number } | null = null;
   for (const edge of edges) {
     const point = findClosestSnapPoint(points, probe(edge), thresholdFrames, dynamicPlayheadFrame);
     if (!point) continue;
     const score = Math.abs(probe(edge) - point.frame) / Math.max(1e-6, radiusFor(point.type, thresholdFrames));
     if (!best || score < best.score) best = { edge, point, score };
+  }
+  // If it has been sucked, keep holding: release it after walking out of 1.5 times the radius, when the target disappears
+  // (for example, the clip is deleted), or when another target is clearly closer - otherwise the held one hides its neighbours.
+  if (hold && edges.includes(hold.edge) && hasSnapFrame(points, hold.frame, dynamicPlayheadFrame)) {
+    const held = Math.abs(probe(hold.edge) - hold.frame) / Math.max(1e-6, radiusFor(hold.type, thresholdFrames));
+    if (held <= STICKY_RELEASE && !(best && best.score * STICKY_RELEASE < held)) {
+      return { deltaF: deltaFor(hold.edge, hold.frame), snapAt: hold.frame, hold };
+    }
   }
   if (!best) return { deltaF: rawDelta, snapAt: null, hold: null };
   return {

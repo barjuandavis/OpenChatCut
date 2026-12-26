@@ -302,6 +302,7 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
               // A clip inherits a copy of the asset's ingest transcript,
               // so per-clip word edits never mutate the asset master.
               ...copyTranscriptIdentity(asset),
+              ...(asset.kind === 'audio' && { continuousAudio: true as const }),
             };
         placeItem(item, at);
         return item.id;

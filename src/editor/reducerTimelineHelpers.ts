@@ -1,8 +1,9 @@
 import type { MediaAsset, MediaAssetRelinkPatch, TimelineItem, TimelineState, TrackId, TrackKind } from './types';
 import { defaultTrackId, timelineTrackIds, trackKind } from './types';
-import { remainingSourceFrames, sourceFramesToTimelineFrames, timelineFramesToSourceFrames } from './sourceLimit';
-import { editedFrames, itemEditOpts } from '../transcript/edit';
-import { hasOperationalTranscript } from '../transcript/types';
+import { remainingSourceFrames, sourceAssetOf, sourceFramesToTimelineFrames, timelineFramesToSourceFrames } from './sourceLimit';
+import { editedFrames, itemEditOpts, itemWindow, keptSegments } from '../transcript/edit';
+import { hasOperationalTranscript, isWordDriven, msToFrame } from '../transcript/types';
+import { audibleTranscriptSegments } from './audioTranscriptGuard';
 import type { CaptionsData } from '../captions/types';
 import type { Action } from './reducerActions';
 
@@ -110,6 +111,38 @@ export function editedDuration(it: TimelineItem, deleted: Set<number>, fps: numb
   return Math.max(1, editedFrames(it.transcript!, deleted, fps, itemEditOpts(it)) - (it.srcInFrame ?? 0));
 }
 
+/** Someone changed what the clip says: deleted words, capped pauses or moved blocks. */
+export function hasWordEdits(it: TimelineItem): boolean {
+  return !!it.deletedWordIdx?.length || it.silenceFrames !== undefined
+    || !!it.transcriptPlayOrder?.length || Object.keys(it.gapCapsMs ?? {}).length > 0;
+}
+
+/** Same sound, addressed in media frames: srcInFrame becomes the media frame the clip starts on now. */
+export function toContinuousAudio(it: TimelineItem, s: Pick<TimelineState, 'fps' | 'assets'>): TimelineItem {
+  if (!isWordDriven(it)) return it;
+  const segments = audibleTranscriptSegments(
+    keptSegments(it.transcript, new Set(it.deletedWordIdx ?? []), s.fps, 0, { ...itemEditOpts(it), window: itemWindow(it) }),
+    {
+      durationInFrames: it.durationInFrames,
+      deletedWordCount: it.deletedWordIdx?.length ?? 0,
+      sourceDurationInFrames: sourceAssetOf(it, s.assets)?.durationInFrames,
+    },
+  );
+  if (!segments) return { ...it, continuousAudio: true };
+  // Moved blocks: the one played first can be the last of the recording, so take the earliest.
+  const srcInFrame = Math.min(...segments.map((segment) => segment.srcStartFrame));
+  // The word stream always sounds at 1x, whatever rate the item still carries.
+  return { ...it, continuousAudio: true, srcInFrame, ...(it.playbackRate !== undefined && { playbackRate: 1 }) };
+}
+
+/** The reverse, for the first word edit: srcInFrame counts from the first word again, and the word stream has no speed. */
+export function toWordDrivenAudio(it: TimelineItem, fps: number): TimelineItem {
+  if (!it.continuousAudio) return it;
+  const { continuousAudio: _continuous, playbackRate: _rate, speedSpan: _span, ...rest } = it;
+  const firstWord = msToFrame(it.transcript?.[0]?.start ?? 0, fps);
+  return { ...rest, srcInFrame: Math.max(0, (it.srcInFrame ?? 0) - firstWord) };
+}
+
 /**
  * Starting from `fromFrame`, collect the following same-track connected chain
  * until the first gap. Legacy overlapping clips still count as connected so
@@ -145,7 +178,7 @@ export function retimePatchForItem(s: TimelineState, target: TimelineItem, actio
   let durationInFrames = Math.max(1, action.durationInFrames === undefined
     ? target.durationInFrames
     : Math.round(action.durationInFrames));
-  if (target.kind === 'audio' && hasOperationalTranscript(target)) {
+  if (isWordDriven(target)) {
     const total = editedFrames(
       target.transcript,
       new Set(target.deletedWordIdx ?? []),

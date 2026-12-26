@@ -18,10 +18,10 @@ const emptyProjection = (): CaptionProjection => ({ words: [], indices: [], word
 const encodeWordRef = (scope: readonly string[], generationId: string, wordId: string): string =>
   `cw2.${encodeURIComponent(JSON.stringify([...scope, generationId, wordId]))}`;
 
-// Audio uses the edited stream; video uses its continuous media window.
+// Word-edited audio uses the edited stream; everything else its continuous media window.
 // Resolve words and indices together so overrides and stable refs cannot drift.
 function projectItem(item: TimelineItem, src: TranscriptWord[], fps: number, laneId?: string): CaptionProjection {
-  const projection = item.kind === 'audio'
+  const projection = item.kind === 'audio' && !item.continuousAudio
     ? projectRetimedWords(src, new Set(item.deletedWordIdx ?? []), fps, item.startFrame, { ...itemEditOpts(item), window: itemWindow(item) })
     : projectMediaWindowWords(src, fps, item);
   const scope = laneId ? ['lane', laneId] : ['item', item.id];

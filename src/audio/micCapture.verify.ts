@@ -2,7 +2,7 @@
 // is reported once and keeps what it had, and enhancement cannot hang.
 // Run: npx tsx src/audio/micCapture.verify.ts
 import assert from 'node:assert/strict';
-import { enhanceTake, openMic } from './micCapture';
+import { enhanceTake, openMic, STOP_TAIL_MS } from './micCapture';
 
 let failing = '';
 let stoppedTracks = 0;
@@ -72,6 +72,29 @@ assert.equal((await first).size, 5);
 await capture.stop();
 await settle();
 assert.equal(lost, 0);
+
+// Stopping records the end of the last word first; the promise waits for it.
+capture.record();
+const ending = recorders.at(-1)!;
+let pressed = performance.now();
+const kept = capture.stop();
+assert.equal(ending.state, 'recording', 'still recording right after the stop');
+assert.equal((await kept).size, 5);
+assert.ok(performance.now() - pressed >= STOP_TAIL_MS - 5, 'the tail was recorded');
+assert.equal(lost, 0);
+
+// A discarded take ends at once, and so does closing halfway through the tail.
+capture.record();
+void capture.stop(true);
+assert.equal(recorders.at(-1)!.state, 'inactive', 'cancel does not wait');
+capture.record();
+pressed = performance.now();
+const cutShort = capture.stop();
+capture.close();
+assert.equal(recorders.at(-1)!.state, 'inactive', 'close does not wait');
+assert.equal((await cutShort).size, 5);
+assert.ok(performance.now() - pressed < STOP_TAIL_MS / 2);
+capture = await open();
 
 // The recorder stops by itself: reported once, and what it had is still handed over.
 capture.record();
