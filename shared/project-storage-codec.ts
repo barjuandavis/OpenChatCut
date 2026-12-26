@@ -279,12 +279,34 @@ function transformProposalEnvelope(value: unknown, transformDoc: <T>(doc: T) => 
   return transformProposal(value, transformDoc);
 }
 
+/** An export-recovery record carries one timeline's state: treat it as a one-timeline document. */
+function transformExportRecovery(value: unknown, transformDoc: <T>(doc: T) => T): unknown {
+  if (!isRecord(value) || !isRecord(value.state) || !Array.isArray(value.state.items)) return value;
+  const { transcriptPool, ...state } = value.state;
+  const doc: Record<string, unknown> & { timelines: Array<{ items: unknown }> } = {
+    assets: Array.isArray(state.assets) ? state.assets : [],
+    timelines: [{ items: state.items }],
+    ...(transcriptPool === undefined ? {} : { transcriptPool }),
+  };
+  const next = transformDoc(doc);
+  if (next === doc) return value;
+  return {
+    ...value,
+    state: {
+      ...state,
+      items: next.timelines[0]!.items,
+      ...(next.transcriptPool === undefined ? {} : { transcriptPool: next.transcriptPool }),
+    },
+  };
+}
+
 /** Compact a project-store KV value before JSON serialization or IndexedDB writes. */
 export function compactStoredKvValue(key: string, value: unknown): unknown {
   if (key.startsWith('project:')) return compactProjectDocForStorage(value);
   if (key.startsWith('version:')) return transformVersion(value, compactProjectDocForStorage);
   if (key.startsWith('versions:')) return transformVersions(value, compactProjectDocForStorage);
   if (key.startsWith('external-proposal:')) return transformExternalProposal(value, compactProjectDocForStorage);
+  if (key.startsWith('export-recovery:')) return transformExportRecovery(value, compactProjectDocForStorage);
   if (key.startsWith('proposal:') || key.startsWith('agent-session-proposal:')) {
     return transformProposalEnvelope(value, compactProjectDocForStorage);
   }
@@ -297,6 +319,7 @@ export function hydrateStoredKvValue(key: string, value: unknown): unknown {
   if (key.startsWith('version:')) return transformVersion(value, hydrateProjectDocFromStorage);
   if (key.startsWith('versions:')) return transformVersions(value, hydrateProjectDocFromStorage);
   if (key.startsWith('external-proposal:')) return transformExternalProposal(value, hydrateProjectDocFromStorage);
+  if (key.startsWith('export-recovery:')) return transformExportRecovery(value, hydrateProjectDocFromStorage);
   if (key.startsWith('proposal:') || key.startsWith('agent-session-proposal:')) {
     return transformProposalEnvelope(value, hydrateProjectDocFromStorage);
   }

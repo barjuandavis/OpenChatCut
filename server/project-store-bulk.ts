@@ -7,13 +7,15 @@ import {
   prepareAgentSessionMigrationEntries,
 } from './plugins/project-store-agent-session.ts';
 import { mergeProjectEntries } from './plugins/project-store-entries.ts';
-import { withSerializedProjectStore } from './plugins/project-store.ts';
-import { splitVersionArray } from './project-version-split-worker.ts';
+import { readStore, withSerializedProjectStore } from './plugins/project-store.ts';
+import { splitVersionArray, type StoreWorkerJob } from './project-version-split-worker.ts';
 import { runtimeProfile } from './runtime-profile.ts';
 import { indexStoreKey, unindexedStoreKeys } from './storage/fulltext-search.ts';
 import { DELETED_PROJECTS_KV_KEY } from './storage/sqlite-migration.ts';
 import {
+  initializeSqliteProjectStore,
   sqliteEntryBytes,
+  sqliteKeysByPrefix,
   sqliteReadEntry,
   sqliteReadKeys,
   sqliteWriteAll,
@@ -76,13 +78,13 @@ export async function mergeProjectStore(
 export const VERSION_SPLIT_WORKER_BYTES = 1_000_000;
 
 /** From source the worker is TypeScript, so it needs tsx; desktop:build:main bundles it. */
-function runVersionSplitWorker(key: string): Promise<void> {
+function runStoreWorker(job: StoreWorkerJob): Promise<void> {
   const source = import.meta.url.endsWith('.ts');
   return new Promise((resolve, reject) => {
     const worker = new Worker(
       new URL(source ? './project-version-split-worker.ts' : './project-version-split-worker.mjs', import.meta.url),
       {
-        workerData: { splitVersionsKey: key },
+        workerData: job,
         env: { ...process.env, OPENCHATCUT_DATA_DIR: runtimeProfile().rootDir },
         ...(source ? { execArgv: ['--import', 'tsx'] } : {}),
       },
@@ -91,7 +93,7 @@ function runVersionSplitWorker(key: string): Promise<void> {
     // Not a message: at exit the worker's connections are closed as well.
     worker.once('exit', (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`version split worker exited with code ${code}`));
+      else reject(new Error(`project store worker exited with code ${code}`));
     });
   });
 }
@@ -102,6 +104,28 @@ export async function splitLegacyVersions(key: string): Promise<void> {
   if (!key.startsWith('versions:')) return;
   // The lock is held while the worker runs, so no other store mutation interleaves.
   await withSerializedProjectStore(() => (
-    sqliteEntryBytes(key) > VERSION_SPLIT_WORKER_BYTES ? runVersionSplitWorker(key) : splitVersionArray(key)
+    sqliteEntryBytes(key) > VERSION_SPLIT_WORKER_BYTES ? runStoreWorker({ splitVersionsKey: key }) : splitVersionArray(key)
   ));
+}
+
+/** Above every compacted record seen (6 MB), below the expanded ones (32 MB each). */
+export const COMPACT_WORKER_BYTES = 10_000_000;
+const compactionTried = new Set<string>();
+
+/** Snapshot rows. Filtering by project parses every row under the prefix, even other projects'
+ * (95 MB of old export records held Electron's main process for 1.1 s), so rows stored before
+ * they had a compact form are first rewritten in a worker, once. */
+export async function readProjectSnapshot(prefix?: string, projectId?: string): ReturnType<typeof readStore> {
+  if (prefix) {
+    await initializeSqliteProjectStore();
+    const compactKeys = sqliteKeysByPrefix(prefix, COMPACT_WORKER_BYTES).filter((key) => !compactionTried.has(key));
+    if (compactKeys.length > 0) {
+      for (const key of compactKeys) compactionTried.add(key);
+      // No store lock: a rewrite applies only if the row is still the one that was read.
+      await runStoreWorker({ compactKeys }).catch((err: unknown) => {
+        console.warn('[project-store] row compaction skipped:', err);
+      });
+    }
+  }
+  return readStore(prefix, projectId);
 }

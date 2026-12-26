@@ -189,4 +189,20 @@ const storedRow = JSON.stringify(compactStoredKvValue('version:p1:1-a-v', versio
 assert.ok(storedRow.length < transcriptBytes * 1.2);
 assert.deepEqual(hydrateStoredKvValue('version:p1:1-a-v', JSON.parse(storedRow)), versionRow);
 
+// 13. Export-recovery records hold one timeline's state: same codec, nothing else changes
+const exportRecord = {
+  version: 1, renderId: 'r', projectId: 'p1', stage: 'polling',
+  state: { fps: 30, assets: recapDoc.assets, items: recapDoc.timelines[0]!.items, tracks: [] },
+};
+const storedExport = JSON.stringify(compactStoredKvValue('export-recovery:r', exportRecord));
+assert.ok(storedExport.length < transcriptBytes * 1.2);
+assert.deepEqual(hydrateStoredKvValue('export-recovery:r', JSON.parse(storedExport)), exportRecord);
+assert.deepEqual(hydrateStoredKvValue('export-recovery:r', JSON.parse(JSON.stringify(exportRecord))), exportRecord);
+const withoutAssets = { ...exportRecord, state: { items: twoPools.timelines[0]!.items } };
+assert.deepEqual(hydrateStoredKvValue('export-recovery:r', JSON.parse(JSON.stringify(
+  compactStoredKvValue('export-recovery:r', withoutAssets),
+))), withoutAssets, 'a state without assets does not gain any');
+const retired = { version: 1, renderId: 'r', projectId: 'p1', stage: 'retired', updatedAt: 1 };
+assert.strictEqual(compactStoredKvValue('export-recovery:r', retired), retired);
+
 console.log('project-storage-codec.verify.ts passed');

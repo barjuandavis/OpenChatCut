@@ -4,7 +4,7 @@ import type {
 } from '../shared/project-store-transport.ts';
 import { isProjectStoreRequest } from '../shared/project-store-validation.ts';
 import { timePerfSpan } from './perf-store.ts';
-import { mergeProjectStore, splitLegacyVersions } from './project-store-bulk.ts';
+import { mergeProjectStore, readProjectSnapshot, splitLegacyVersions } from './project-store-bulk.ts';
 import { projectStoreEntryOp } from './project-store-http-routes.ts';
 import {
   clearSemanticVectors,
@@ -18,7 +18,6 @@ import {
   deleteStoredEntry,
   getStoredEntry,
   listStoredKeys,
-  readStore,
   rotateAgentSession,
   setStoredEntry,
   updateStoredAgentRunLease,
@@ -46,7 +45,7 @@ function projectStorePerfSpan(request: ProjectStoreRequest) {
 async function dispatchProjectStoreRequest(request: ProjectStoreRequest): Promise<ProjectStoreResponse> {
   switch (request.operation) {
     case 'snapshot':
-      return readStore(request.prefix, request.projectId);
+      return readProjectSnapshot(request.prefix, request.projectId);
     case 'keys':
       return { keys: await listStoredKeys() };
     case 'entry':
