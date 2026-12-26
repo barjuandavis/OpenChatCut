@@ -12,6 +12,7 @@ const root = mkdtempSync(join(tmpdir(), 'occ-store-bulk-'));
 const restoreHome = isolateVerifyHome(root);
 // Runtime profile is cached at module load; import only after HOME isolation.
 const { executeProjectStoreRequest } = await import('./project-store-transport.ts');
+const { routeProjectStoreRequest } = await import('./project-store-http-routes.ts');
 const { COMPACT_WORKER_BYTES, VERSION_SPLIT_WORKER_BYTES } = await import('./project-store-bulk.ts');
 const { revisionOf } = await import('../src/agent/external-edit-session.ts');
 const { runProjectMigrations } = await import('../src/persist/migrations/index.ts');
@@ -27,6 +28,13 @@ const ticksDuring = async (work: Promise<unknown>): Promise<number> => {
   let timer = setImmediate(function tick() { ticks += 1; timer = setImmediate(tick); });
   try { await work; } finally { clearImmediate(timer); }
   return ticks;
+};
+/** A GET through the HTTP routes; neither read operation touches the injected ones. */
+const httpGet = async (url: string): Promise<unknown> => {
+  let body = '';
+  const res = { setHeader() {}, getHeader: () => body.length, end: (text: string) => { body = text; } };
+  await routeProjectStoreRequest({ method: 'GET', url, headers: {} } as never, res as never, {} as never);
+  return JSON.parse(body);
 };
 const chat = (text: string) => ({ messages: [{ role: 'user', text }], llm: [] });
 const doc = (width: number) => ({
@@ -211,6 +219,80 @@ try {
   await sqliteWriteEntry('versions:r', { not: 'an array' });
   assert.deepEqual([...sqliteArrayElements('versions:r')], []);
   assert.deepEqual(await executeProjectStoreRequest({ operation: 'entry', key: 'versions:r' }), { found: true, value: { not: 'an array' } });
+
+  // Version summaries: what the display list shows, newest first, without reading any document.
+  const summaries = async (projectId: string) => (
+    await executeProjectStoreRequest({ operation: 'version-summaries', projectId }) as { versionSummaries: unknown[] }
+  ).versionSummaries;
+  const summary = (n: number) => ({
+    id: `v${n}`, name: `Version ${n}`, createdAt: n, automatic: n % 2 === 0, timelines: 1, activeTimelineId: 't',
+  });
+  const bareTimeline = { id: 'bare', name: 'Old', createdAt: 7, doc: { fps: 30, width: 1, height: 1, items: [] } };
+  setRaw({
+    'version:s:1-m-v1': JSON.stringify(snapshot(1)),
+    'version:s:10-a-v10': JSON.stringify(snapshot(10)),
+    'version:s:99-m-f': JSON.stringify(future),
+    'version:s:7-m-bare': JSON.stringify(bareTimeline),
+    'version:S:5-m-v5': JSON.stringify(snapshot(5)),
+    'version:s:x:5-m-v5': JSON.stringify(snapshot(5)),
+  });
+  const bareSummary = { id: 'bare', name: 'Old', createdAt: 7, automatic: false, timelines: 1, activeTimelineId: 'tl_legacy_1' };
+  assert.equal(runProjectMigrations(bareTimeline.doc)!.doc.activeTimelineId, bareSummary.activeTimelineId);
+  const listing = summaries('s');
+  assert.ok(await ticksDuring(listing) >= 4, 'the loop runs between snapshots');
+  assert.deepEqual(await listing, [summary(10), bareSummary, summary(1)], 'future snapshots and other projects are left out');
+  assert.deepEqual(await httpGet('/version-summaries?projectId=s'), { versionSummaries: await summaries('s') });
+  await assert.rejects(httpGet('/version-summaries?projectId=a%20b'), /invalid version-summaries request/);
+  await assert.rejects(httpGet('/version-summaries'), /invalid version-summaries request/);
+  assert.deepEqual(await summaries('none'), []);
+
+  // A legacy array is split first. A readable entry whose id cannot be a row key stays in the array and is still listed.
+  const unkeyable = { ...snapshot(3), id: 'has space' };
+  setRaw({ 'versions:s': JSON.stringify([snapshot(1), unkeyable, ...odd, snapshot(2)]) });
+  assert.deepEqual(await summaries('s'), [{ ...summary(3), id: 'has space' }, summary(2), summary(1)]);
+  assert.deepEqual((await getStoredEntry('versions:s')).value, [unkeyable, ...odd], 'unreadable entries stay stored');
+
+  // A split that fails is reported, so the client lists the snapshots itself.
+  setRaw({ 'versions:s': '[{not json', 'version:s:1-m-v1': JSON.stringify(snapshot(1)) });
+  await assert.rejects(summaries('s'), /malformed JSON/);
+
+  // Upload references come from the raw text of every document and snapshot row.
+  const using = (src: string, version: number = CURRENT_PROJECT_VERSION) => ({ ...doc(1), version, assets: [{ src }] });
+  const upload = (name: string) => `/media/uploads/${name}`;
+  setRaw({
+    'project:a': JSON.stringify(using(upload('two words.mp4'))),
+    'project:b': JSON.stringify(using(upload('say "hi" \\ 李白.mp4'))),
+    'project:c': JSON.stringify({ ...doc(1), code: `<Img src="${upload('embedded.png')}?v=2" />` }),
+    'version:a:1-m-v1': JSON.stringify({ ...snapshot(1), doc: using(upload('snapshot.mp4')) }),
+    'version:a:2-m-f': JSON.stringify({ ...future, doc: using(upload('future row.mp4'), 999) }),
+    'versions:b': JSON.stringify([{ ...snapshot(1), doc: using(upload('legacy.mp4')) }, { ...future, doc: using(upload('future.mp4'), 999) }]),
+    'project:d': JSON.stringify({ ...doc(1), code: `"${upload('huge-code.png')}"${'\n"x"'.repeat(3_000_000)}` }),
+    'chat:a': JSON.stringify(chat(upload('chat-only.mp4'))),
+  });
+  const before = rows();
+  const refsOf = async (request: { excludeProjectId?: string } = {}) => (
+    await executeProjectStoreRequest({ operation: 'upload-refs', ...request }) as { uploadRefs: string[] }
+  ).uploadRefs;
+  const scanning = refsOf();
+  assert.ok(await ticksDuring(scanning) >= 6, 'the loop runs between rows');
+  const refs = await scanning;
+  for (const name of ['two words.mp4', 'say "hi" \\ 李白.mp4', 'embedded.png', 'huge-code.png', 'snapshot.mp4', 'future row.mp4', 'legacy.mp4', 'future.mp4']) {
+    assert.ok(refs.includes(upload(name)), `${name} is referenced`);
+  }
+  assert.ok(!refs.includes(upload('chat-only.mp4')));
+  assert.deepEqual(rows(), before, 'the scan rewrites and splits nothing');
+  const withoutB = await refsOf({ excludeProjectId: 'b' });
+  assert.ok(withoutB.includes(upload('snapshot.mp4')) && withoutB.includes(upload('embedded.png')));
+  assert.ok(!withoutB.includes(upload('legacy.mp4')) && !withoutB.includes(upload('future.mp4')));
+  assert.deepEqual(await httpGet('/upload-refs'), { uploadRefs: refs });
+  assert.deepEqual(await httpGet('/upload-refs?excludeProjectId=b'), { uploadRefs: withoutB });
+  await assert.rejects(httpGet('/upload-refs?excludeProjectId='), /invalid upload-refs request/);
+
+  // A legacy array split halfway through the scan is still seen whole.
+  setRaw({ 'project:a': JSON.stringify(doc(1)), 'versions:b': before['versions:b']! });
+  const overlapping = refsOf();
+  await executeProjectStoreRequest({ operation: 'entry', key: 'versions:b' });
+  assert.ok((await overlapping).includes(upload('legacy.mp4')));
 } finally {
   raw.close();
   closeSqliteProjectStore();

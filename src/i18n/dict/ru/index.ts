@@ -412,6 +412,8 @@ export const RU: Record<string, string> = {
   'Clear History': 'Очистить историю',
   'No versions saved yet': 'Версии ещё не сохранялись',
   'Delete this version': 'Удалить эту версию',
+  'Restoring…': 'Восстановление…',
+  'This version could not be restored. Your project was not changed.': 'Не удалось восстановить эту версию. Проект не изменён.',
   'Version name': 'Название версии',
   'OK': 'ОК',
   'Cancel': 'Отмена',

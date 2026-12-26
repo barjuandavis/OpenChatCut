@@ -127,6 +127,8 @@ export default {
   'Version History': 'ประวัติเวอร์ชัน',
   'No versions saved yet': 'ยังไม่บันทึกเวอร์ชัน',
   'Restore': 'กู้คืน',
+  'Restoring…': 'กำลังกู้คืน…',
+  'This version could not be restored. Your project was not changed.': 'กู้คืนเวอร์ชันนี้ไม่ได้ โปรเจกต์ของคุณไม่มีการเปลี่ยนแปลง',
   'Delete this version': 'ลบเวอร์ชันนี้',
   'Version name': 'ชื่อเวอร์ชัน',
   'OK': 'ตกลง',

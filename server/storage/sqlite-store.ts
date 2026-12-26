@@ -267,6 +267,52 @@ export function* sqliteArrayElements(key: string): Generator<string> {
   }
 }
 
+/** The fields a version summary needs; SQLite reads them without the document reaching JS. */
+export interface StoredVersionHeader {
+  id: unknown;
+  name: unknown;
+  createdAt: unknown;
+  automatic: unknown;
+  version: unknown;
+  activeTimelineId: unknown;
+  timelines: number | null;
+  /** Set when the document is a bare timeline, the format before projects had several. */
+  bare: { id: unknown; fps: unknown } | null;
+}
+
+/** Header of the snapshot stored under `key`, or of one given as JSON text; undefined when absent. */
+export function sqliteVersionHeader(source: { key: string } | { json: string }): StoredVersionHeader | undefined {
+  const [from, param] = 'key' in source ? ['kv WHERE k = ?', source.key] : ['(SELECT ? AS v)', source.json];
+  const row = requireDatabase().prepare(`
+    SELECT json_extract(v, '$.id', '$.name', '$.createdAt', '$.automatic',
+        '$.doc.version', '$.doc.activeTimelineId', '$.doc.id', '$.doc.fps') AS fields,
+      json_array_length(v, '$.doc.timelines') AS timelines,
+      json_type(v, '$.doc.items') = 'array' AS bare
+    FROM ${from}
+  `).get(param) as { fields: string; timelines: number | null; bare: number | null } | undefined;
+  if (!row) return undefined;
+  const [id, name, createdAt, automatic, version, activeTimelineId, timelineId, fps] = JSON.parse(row.fields) as unknown[];
+  return {
+    id, name, createdAt, automatic, version, activeTimelineId,
+    timelines: row.timelines, bare: row.bare ? { id: timelineId, fps } : null,
+  };
+}
+
+/** Stored JSON text of every project document and version snapshot, all from one snapshot of the
+ * database: a legacy array split meanwhile is seen either whole or as its rows, never as neither.
+ * Its own connection, for the same reason as sqliteArrayElements. */
+export function* sqliteRawDocumentRows(): Generator<{ k: string; v: string }> {
+  requireDatabase();
+  const reader = new DatabaseSync(storePath(), { readOnly: true });
+  try {
+    yield* reader.prepare(`
+      SELECT k, v FROM kv WHERE substr(k, 1, instr(k, ':')) IN ('project:', 'version:', 'versions:')
+    `).iterate() as Iterable<{ k: string; v: string }>;
+  } finally {
+    reader.close();
+  }
+}
+
 /** Single key write (equivalent of writeStoredEntry). */
 export async function sqliteWriteEntry(key: string, value: unknown): Promise<void> {
   requireDatabase()

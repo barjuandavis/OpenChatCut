@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { theme, themeAlpha } from '../theme';
 import { Icon } from './icons';
 import type { ProjectDoc } from '../editor/types';
-import { listVersions, saveVersion, deleteVersion, type ProjectVersion } from '../persist/versionStore';
+import { deleteVersion, getVersion, listVersionSummaries, saveVersion, type VersionSummary } from '../persist/versionStore';
 import { t, useT } from '../i18n/locale';
 
 interface VersionHistoryProps {
@@ -26,31 +26,55 @@ function relTime(ms: number): string {
 /** Version history - named project snapshot + one-click rollback to restore reused atomic applyDoc. */
 export function VersionHistory({ projectId, currentDoc, onRestore, onClose }: VersionHistoryProps) {
   const t = useT();
-  const [versions, setVersions] = useState<ProjectVersion[]>([]);
+  const [versions, setVersions] = useState<VersionSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingName, setSavingName] = useState<string | null>(null); // null = input box hidden
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const openProject = useRef<string | null>(null); // null once closed
 
   const refresh = () => {
-    listVersions(projectId).then((list) => { setVersions(list); setLoading(false); });
+    listVersionSummaries(projectId).then((list) => { setVersions(list); setLoading(false); });
   };
 
   useEffect(() => {
     let cancelled = false;
-    listVersions(projectId).then((list) => { if (!cancelled) { setVersions(list); setLoading(false); } });
-    return () => { cancelled = true; };
+    openProject.current = projectId;
+    listVersionSummaries(projectId).then((list) => { if (!cancelled) { setVersions(list); setLoading(false); } });
+    return () => { cancelled = true; openProject.current = null; };
   }, [projectId]);
 
   const handleSave = async () => {
     const name = (savingName ?? '').trim();
-    if (!name) return;
+    if (!name || restoringId !== null) return;
+    setRestoreFailed(false);
     await saveVersion(projectId, name, currentDoc);
     setSavingName(null);
     refresh();
   };
 
   const handleDelete = async (id: string) => {
+    if (restoringId !== null) return;
+    setRestoreFailed(false);
     await deleteVersion(projectId, id);
     refresh();
+  };
+
+  const handleRestore = async (id: string) => {
+    setRestoringId(id);
+    setRestoreFailed(false);
+    try {
+      const version = await getVersion(projectId, id);
+      if (openProject.current !== projectId) return; // closed while loading: leave the project alone
+      if (!version) throw new Error('version is missing or unreadable');
+      onRestore(version.doc);
+      onClose();
+    } catch (error) {
+      console.warn('[versions] restore failed:', error);
+      if (openProject.current === projectId) setRestoreFailed(true);
+    } finally {
+      if (openProject.current === projectId) setRestoringId(null);
+    }
   };
 
   return (
@@ -77,8 +101,12 @@ export function VersionHistory({ projectId, currentDoc, onRestore, onClose }: Ve
                   <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.name}</div>
                   <div style={{ fontSize: 11, color: theme.textDim }}>{relTime(v.createdAt)}</div>
                 </div>
-                <button onClick={() => { onRestore(v.doc); onClose(); }} style={ghostBtn}>{t('Restore')}</button>
-                <button onClick={() => handleDelete(v.id)} title={t('Delete this version')} style={iconBtn}><Icon name="x" size={13} /></button>
+                <button onClick={() => handleRestore(v.id)} disabled={restoringId !== null} aria-busy={restoringId === v.id}
+                  style={restoringId === null ? ghostBtn : restoringId === v.id ? { ...ghostBtn, cursor: 'progress' } : { ...ghostBtn, ...busyBtn }}>
+                  {restoringId === v.id ? t('Restoring…') : t('Restore')}
+                </button>
+                <button onClick={() => handleDelete(v.id)} disabled={restoringId !== null} title={t('Delete this version')}
+                  style={restoringId === null ? iconBtn : { ...iconBtn, ...busyBtn }}><Icon name="x" size={13} /></button>
               </div>
             ))
           )}
@@ -86,17 +114,25 @@ export function VersionHistory({ projectId, currentDoc, onRestore, onClose }: Ve
 
         {/* footer */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 16px', borderTop: `0.5px solid ${theme.border}` }}>
+          {restoreFailed && (
+            <div role="alert" style={{ fontSize: 12.5, color: theme.danger }}>
+              {t('This version could not be restored. Your project was not changed.')}
+            </div>
+          )}
           {savingName !== null ? (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input autoFocus value={savingName} placeholder={t('Version name')}
+              <input autoFocus value={savingName} placeholder={t('Version name')} disabled={restoringId !== null}
                 onChange={(e) => setSavingName(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleSave(); if (e.key === 'Escape') setSavingName(null); }}
                 style={textInput} />
-              <button onClick={handleSave} style={primaryBtn}>{t('OK')}</button>
-              <button onClick={() => setSavingName(null)} style={ghostBtn}>{t('Cancel')}</button>
+              <button onClick={handleSave} disabled={restoringId !== null}
+                style={restoringId === null ? primaryBtn : { ...primaryBtn, ...busyBtn }}>{t('OK')}</button>
+              <button onClick={() => setSavingName(null)} disabled={restoringId !== null}
+                style={restoringId === null ? ghostBtn : { ...ghostBtn, ...busyBtn }}>{t('Cancel')}</button>
             </div>
           ) : (
-            <button onClick={() => setSavingName('')} style={primaryBtn}>{t('Save Current Version')}</button>
+            <button onClick={() => setSavingName('')} disabled={restoringId !== null}
+              style={restoringId === null ? primaryBtn : { ...primaryBtn, ...busyBtn }}>{t('Save Current Version')}</button>
           )}
         </div>
       </div>
@@ -123,6 +159,7 @@ const ghostBtn: React.CSSProperties = {
   background: 'none', border: `0.5px solid ${theme.border}`, color: theme.text,
     borderRadius: 4, padding: '5px 12px', fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap',
 };
+const busyBtn: React.CSSProperties = { opacity: 0.5, cursor: 'default' };
 const primaryBtn: React.CSSProperties = {
   background: theme.accent, border: 'none', color: theme.onAccent, borderRadius: 4,
   padding: '7px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer',

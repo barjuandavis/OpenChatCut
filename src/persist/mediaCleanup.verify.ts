@@ -1,9 +1,9 @@
 // 素材清理纯逻辑检查:引用做差、级联删的独占判定语义(经内存态 projectStore 走真流程)。
 // 跑法:npx tsx src/persist/mediaCleanup.check.ts(已挂 verify:persist,随 pretest 执行)。
 import assert from 'node:assert/strict';
-import { collectAllUploadRefs, orphanDocIdsToPurge, unreferencedOf } from './mediaCleanup';
+import { collectAllUploadRefs, orphanDocIdsToPurge, purgeProjectCascade, unreferencedOf } from './mediaCleanup';
 import { createProject, listProjectDocIds, purgeProject } from './projectStore';
-import { kvGet, kvSet } from './sharedKv';
+import { kvGet, kvSet, resetSharedKvMemory } from './sharedKv';
 import { listVersions, saveVersion } from './versionStore';
 import type { ProjectDoc } from '../editor/types';
 
@@ -85,5 +85,52 @@ import type { ProjectDoc } from '../editor/types';
   assert.deepEqual(await kvGet(`versions:${project.id}`), storedBefore, 'reference collection preserves snapshot bytes');
   assert.ok(!(await collectAllUploadRefs(project.id)).has(futureSrc), 'excluded projects exclude their snapshots too');
   await purgeProject(project.id);
+}
+// With a server, the references come from its scan; no document or snapshot crosses over.
+{
+  const src = (name: string) => `/media/uploads/${name}.mp4`;
+  const project = (name: string) => ({
+    version: 3, assets: [{ id: 'a', name, kind: 'video', src: src(name), durationInFrames: 30 }], mediaFolders: [],
+    timelines: [{ id: 'tl1', name: 's', fps: 30, width: 1, height: 1, selectedId: null, items: [] }], activeTimelineId: 'tl1',
+  });
+  const requests: Array<{ operation: string; key?: string }> = [];
+  let scan: () => unknown = () => ({ uploadRefs: [src('server only')] });
+  let writesFail = false;
+  (globalThis as { window?: unknown }).window = { openChatCutDesktop: {
+    projectStore: async (request: { operation: string; key?: string }) => {
+      requests.push(request);
+      switch (request.operation) {
+        case 'entry': return request.key === 'project:shared' ? { found: true, value: project('shared') } : { found: false };
+        case 'keys': return { keys: ['project:shared'] };
+        case 'merge': return { version: 1, entries: {} };
+        case 'set': if (writesFail) throw new Error('offline'); return { ok: true };
+        case 'purge-project': return { ok: true };
+        case 'upload-refs': return scan();
+        default: throw new Error(`unexpected ${request.operation}`);
+      }
+    },
+  } };
+  resetSharedKvMemory();
+  assert.deepEqual([...await collectAllUploadRefs('gone')], [src('server only')]);
+  assert.deepEqual(requests.at(-1), { operation: 'upload-refs', excludeProjectId: 'gone' });
+  assert.ok(!requests.some(({ key }) => /^(?:project|versions?):/.test(key ?? '')), 'no document is read');
+
+  scan = () => { throw new Error('database is locked'); };
+  await assert.rejects(collectAllUploadRefs(), /database is locked/, 'a failed scan never looks like "nothing is referenced"');
+  assert.deepEqual(await purgeProjectCascade('shared'), { filesDeleted: 0 }, 'a deleted project keeps its files when the scan fails');
+  assert.ok(requests.some(({ operation }) => operation === 'purge-project'));
+  scan = () => ({ ok: true });
+  await assert.rejects(collectAllUploadRefs(), /invalid upload reference response/);
+
+  // Offline: scan here instead, so media of a document the server does not have is kept.
+  scan = () => ({ uploadRefs: [] });
+  writesFail = true;
+  await kvSet('creative-mode:local', 'x'); // the failed write turns the remote off
+  await kvSet('project:local', project('local'));
+  const refs = await collectAllUploadRefs();
+  assert.ok(refs.has(src('local')), 'unsynced local documents keep their media');
+  delete (globalThis as { window?: unknown }).window;
+  resetSharedKvMemory();
+  console.log('server upload-refs: OK');
 }
 console.log('\nmediaCleanup.check: ALL PASSED');

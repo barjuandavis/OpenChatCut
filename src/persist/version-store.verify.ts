@@ -24,7 +24,8 @@ function makeStore() {
   },
 };
 
-const { listVersions, saveVersion, saveAutomaticVersion, deleteVersion, loadRawVersions } = await import('./versionStore');
+const { listVersions, saveVersion, saveAutomaticVersion, deleteVersion, loadRawVersions,
+  getVersion, listVersionSummaries, summarizeVersion } = await import('./versionStore');
 const { docFromTimeline } = await import('./projectStore');
 const { CURRENT_PROJECT_VERSION } = await import('../../shared/project-version');
 
@@ -119,5 +120,78 @@ assert.strictEqual((await listVersions('mig')).length, 4);
 await deleteVersion('mig', 'l2');
 assert.ok(!mem.has('versions:mig'));
 assert.deepStrictEqual((await listVersions('mig')).map((v) => v.id), [afterSplit!.id, 'l3', 'l1']);
+
+// Without a server, summaries are the full list minus the documents.
+assert.deepStrictEqual(await listVersionSummaries('mig'), (await listVersions('mig')).map(summarizeVersion));
+assert.ok(!('doc' in (await listVersionSummaries('mig'))[0]!));
+
+// getVersion: a row, a legacy entry, and null for anything missing or unreadable.
+assert.deepStrictEqual((await getVersion('mig', 'l3'))!.doc, (await listVersions('mig')).find((v) => v.id === 'l3')!.doc);
+assert.strictEqual((await getVersion('legacy', 'legacy'))!.doc.version, CURRENT_PROJECT_VERSION);
+assert.strictEqual(JSON.stringify(mem.get('versions:legacy')), legacyBytes, 'reading one snapshot rewrites nothing');
+assert.strictEqual(await getVersion('p3', 'bad2'), null, 'unreadable legacy entry');
+mem.set('version:mig:9-m-newer', { id: 'newer', name: 'Newer build', createdAt: 9, doc: { ...doc, version: 99 } });
+assert.strictEqual(await getVersion('mig', 'newer'), null, 'unreadable row');
+assert.strictEqual(await getVersion('mig', 'missing'), null);
+
+// With a server: summaries need no snapshot read, and a snapshot row is fetched once.
+const { kvGet, kvRemoteMode, resetSharedKvMemory } = await import('./sharedKv');
+const stored = new Map<string, unknown>();
+const reads: string[] = [];
+let summariesFail = false;
+let writesFail = false;
+let mergeFails = false;
+const serverSummary = { ...summarizeVersion(v1), name: 'from the server' };
+(globalThis as any).window = { openChatCutDesktop: { projectStore: async (request: any) => {
+  switch (request.operation) {
+    case 'entry': reads.push(request.key); return { found: stored.has(request.key), value: stored.get(request.key) };
+    case 'keys': return { keys: [...stored.keys()] };
+    case 'merge': if (mergeFails) throw new Error('busy'); return { version: 1, entries: {} };
+    case 'set': if (writesFail) throw new Error('offline'); stored.set(request.key, request.value); return { ok: true };
+    case 'delete': stored.delete(request.key); return { ok: true };
+    case 'version-summaries': if (summariesFail) throw new Error('split failed'); return { versionSummaries: [serverSummary] };
+    default: throw new Error(`unexpected ${request.operation}`);
+  }
+} } };
+mem.clear();
+resetSharedKvMemory();
+const rowKey = `version:srv:${v1.createdAt}-m-${v1.id}`;
+stored.set(rowKey, v1);
+const versionReads = () => reads.filter((key) => /^versions?:/.test(key));
+assert.deepStrictEqual(await listVersionSummaries('srv'), [serverSummary]);
+assert.deepStrictEqual(versionReads(), [], 'listing reads no snapshot');
+assert.strictEqual((await getVersion('srv', v1.id))!.id, v1.id);
+assert.deepStrictEqual(versionReads(), [rowKey], 'restoring reads only its snapshot');
+
+const realNow = Date.now;
+Date.now = () => realNow() + 60_000;
+try {
+  assert.strictEqual(await saveAutomaticVersion('srv', 'Autosave', v1.doc), null);
+  assert.deepStrictEqual(versionReads(), [rowKey], 'an immutable row is not fetched again when it is old');
+  stored.set('creative-mode:srv', 'a');
+  await kvGet('creative-mode:srv');
+  Date.now = () => realNow() + 120_000;
+  await kvGet('creative-mode:srv');
+  assert.strictEqual(reads.filter((key) => key === 'creative-mode:srv').length, 2, 'other rows are still re-verified');
+} finally { Date.now = realNow; }
+stored.delete(rowKey); // deleted by another window
+assert.strictEqual(await getVersion('srv', v1.id), null, 'a deleted snapshot does not survive in the cache');
+
+// A server that cannot answer falls back to the full list.
+stored.set(rowKey, v1);
+summariesFail = true;
+assert.deepStrictEqual(await listVersionSummaries('srv'), [summarizeVersion({ ...v1, automatic: false })]);
+summariesFail = false;
+
+// So does a snapshot that has not reached the server yet.
+writesFail = true;
+const unsynced = await saveVersion('srv', 'offline', edited(5));
+writesFail = false;
+assert.strictEqual(kvRemoteMode(), 'local');
+assert.ok((await listVersionSummaries('srv')).some((v) => v.id === unsynced.id), 'an unsynced snapshot is listed');
+mergeFails = true; // reconnected, but the snapshot is still only local
+resetSharedKvMemory();
+assert.ok((await listVersionSummaries('srv')).some((v) => v.id === unsynced.id), 'the server is not asked while a snapshot is pending');
+assert.strictEqual(kvRemoteMode(), 'remote');
 
 console.log('version-store.check: ok');

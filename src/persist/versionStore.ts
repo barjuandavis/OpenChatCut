@@ -9,7 +9,9 @@ import { compactProjectDocForStorage } from '../../shared/project-storage-codec'
 import {
   expiredVersionRows, nextVersionTime, versionRowKey, versionRows, type VersionRow,
 } from '../../shared/project-version-keys';
-import { kvDel as idbDel, kvGet as idbGet, kvKeys as idbKeys, kvSet as idbSet } from './sharedKv';
+import type { VersionSummary } from '../../shared/project-store-transport';
+import { projectIdFromProjectStoreKey } from '../../shared/project-store-validation';
+import { kvDel as idbDel, kvGet as idbGet, kvKeys as idbKeys, kvServerQuery, kvSet as idbSet } from './sharedKv';
 import type { ProjectDoc } from '../editor/types';
 
 const legacyVersionsKey = (projectId: string) => `versions:${projectId}`;
@@ -79,6 +81,47 @@ export async function listVersions(projectId: string): Promise<ProjectVersion[]>
   } catch {
     return [];
   }
+}
+
+export type { VersionSummary };
+
+export function summarizeVersion(version: ProjectVersion): VersionSummary {
+  return {
+    id: version.id,
+    name: version.name,
+    createdAt: version.createdAt,
+    automatic: version.automatic === true,
+    timelines: version.doc.timelines.length,
+    activeTimelineId: version.doc.activeTimelineId,
+  };
+}
+
+/** The listVersions list without its documents, which the server leaves unread. */
+export async function listVersionSummaries(projectId: string): Promise<VersionSummary[]> {
+  try {
+    const response = await kvServerQuery({ operation: 'version-summaries', projectId }, (key) => (
+      /^versions?:/.test(key) && projectIdFromProjectStoreKey(key) === projectId
+    ));
+    if (response && 'versionSummaries' in response) return response.versionSummaries;
+  } catch {
+    // The full list below also covers a server that could not split a legacy array.
+  }
+  return (await listVersions(projectId)).map(summarizeVersion);
+}
+
+/** One snapshot with its document, or null when it is missing or unreadable. */
+export async function getVersion(projectId: string, id: string): Promise<ProjectVersion | null> {
+  const rowIn = (keys: Iterable<string>) => versionRows(keys, projectId).find((row) => row.id === id);
+  let row = rowIn(await idbKeys());
+  if (!row) {
+    const { keys, legacy } = await readVersionKeys(projectId);
+    row = rowIn(keys);
+    if (!row) {
+      const entries: unknown[] = Array.isArray(legacy) ? legacy : [legacy];
+      return toValidVersion(entries.find((entry) => (entry as { id?: unknown } | null | undefined)?.id === id));
+    }
+  }
+  return toValidVersion(await idbGet<unknown>(row.key));
 }
 
 const newId = () =>

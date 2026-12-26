@@ -4,7 +4,9 @@ import type {
 } from '../shared/project-store-transport.ts';
 import { isProjectStoreRequest } from '../shared/project-store-validation.ts';
 import { timePerfSpan } from './perf-store.ts';
-import { mergeProjectStore, readProjectSnapshot, splitLegacyVersions } from './project-store-bulk.ts';
+import {
+  mergeProjectStore, readProjectSnapshot, readUploadRefs, readVersionSummaries, splitLegacyVersions,
+} from './project-store-bulk.ts';
 import { projectStoreEntryOp } from './project-store-http-routes.ts';
 import {
   clearSemanticVectors,
@@ -55,6 +57,10 @@ async function dispatchProjectStoreRequest(request: ProjectStoreRequest): Promis
         console.warn('[project-store] legacy version split skipped:', err);
       }
       return getStoredEntry(request.key);
+    case 'version-summaries':
+      return { versionSummaries: await readVersionSummaries(request.projectId) };
+    case 'upload-refs':
+      return { uploadRefs: await readUploadRefs(request.excludeProjectId) };
     case 'merge':
       return mergeProjectStore(request.entries);
     case 'agent-runtime-write':

@@ -146,6 +146,8 @@ export default {
   '历史版本': 'Version History',
   '还没有保存过版本': 'No versions saved yet',
   '恢复': 'Restore',
+  '正在恢复…': 'Restoring…',
+  '无法恢复此版本，项目未更改。': 'This version could not be restored. Your project was not changed.',
   '删除此版本': 'Delete this version',
   '版本名称': 'Version name',
   '确定': 'OK',

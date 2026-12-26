@@ -10,6 +10,8 @@ import { listPacks } from '../plugins/store';
 import { listProjectDocIds, listProjects, loadProject, loadRawProject, purgeProject } from './projectStore';
 import { listVersions, loadRawVersions } from './versionStore';
 import { collectUploadSrcs, rawUploadSrcs } from './projectTransfer';
+import { projectStoreRemoteAvailable, requestProjectStore } from './projectStoreTransport';
+import { kvServerQuery } from './sharedKv';
 
 const MEDIA_PREFIX = '/media/uploads/';
 
@@ -34,7 +36,35 @@ export async function listUploadFiles(): Promise<UploadFileInfo[]> {
 /** Union of all references = project document (one ID can be excluded - the deleted project itself is excluded during cascade deletion)
  * ∪ Upload the LUT cube with the extension package installed (the reference is recorded in the shared extension storage, not in the project document. If it is missed, it will be accidentally killed).*/
 export async function collectAllUploadRefs(excludeId?: string): Promise<Set<string>> {
-  const refs = new Set<string>();
+  const refs = await collectDocumentUploadRefs(excludeId);
+  for (const pack of await listPacks().catch(() => [])) {
+    for (const url of Object.values(pack.cubeUrls ?? {})) {
+      if (url.startsWith(MEDIA_PREFIX)) refs.add(url);
+    }
+  }
+  return refs;
+}
+
+/** References held by project documents and their version snapshots. The server scans its own rows;
+ * without one, or with unsynced local rows, everything is read here. A failed scan rejects: falling
+ * back to a possibly partial local copy could offer media still in use for deletion. */
+async function collectDocumentUploadRefs(excludeId?: string): Promise<Set<string>> {
+  const request = { operation: 'upload-refs' as const, ...(excludeId ? { excludeProjectId: excludeId } : {}) };
+  const parseRefs = (response: unknown): string[] => {
+    if (!response || typeof response !== 'object' || !('uploadRefs' in response) || !Array.isArray(response.uploadRefs)) {
+      throw new Error('invalid upload reference response');
+    }
+    return response.uploadRefs as string[];
+  };
+  const response = await kvServerQuery(request, (key) => /^(?:project|versions?):/.test(key));
+  if (response) return new Set(parseRefs(response));
+
+  // If a server exists (e.g. remote was disabled after an earlier transient error, or pending local
+  // keys exist), we must still include the authoritative server scan and reject if it fails — scanning
+  // only the partial local IndexedDB cache could offer live media files for deletion.
+  const refs = new Set<string>(
+    projectStoreRemoteAvailable() ? parseRefs(await requestProjectStore(request)) : [],
+  );
   for (const id of await listProjectDocIds()) {
     if (id === excludeId) continue;
     // Version snapshots reference assets the CURRENT document may have
@@ -55,11 +85,6 @@ export async function collectAllUploadRefs(excludeId?: string): Promise<Set<stri
     // (startingDocument also returns null for version > CURRENT), it's not broken at all. treated as zero reference
     // It will delete all the assets it is using, so it degenerates into scanning the path in the original bytes: it is better to keep more than to delete by mistake.
     for (const src of rawUploadSrcs(await loadRawProject(id))) refs.add(src);
-  }
-  for (const pack of await listPacks().catch(() => [])) {
-    for (const url of Object.values(pack.cubeUrls ?? {})) {
-      if (url.startsWith(MEDIA_PREFIX)) refs.add(url);
-    }
   }
   return refs;
 }
@@ -109,7 +134,8 @@ export async function scanUnreferenced(): Promise<CleanupScan> {
     await purgeProject(id);
     orphanDocsPurged += 1;
   }
-  const [files, refs] = await Promise.all([listUploadFiles(), collectAllUploadRefs()]);
+  const files = await listUploadFiles();
+  const refs = await collectAllUploadRefs();
   const sourceCandidates = unreferencedOf(files, refs).map((file) => ({
     ...file,
     kind: 'unreferenced-source' as const,
@@ -125,9 +151,13 @@ export async function purgeProjectCascade(id: string): Promise<{ filesDeleted: n
   await purgeProject(id);
   let filesDeleted = 0;
   if (own.length) {
-    const refs = await collectAllUploadRefs();
+    // The project is already gone: a failed scan keeps its files for a later cleanup.
+    const refs = await collectAllUploadRefs().catch((error: unknown) => {
+      console.warn('[media-cleanup] files of the deleted project were kept:', error);
+      return null;
+    });
     for (const src of own) {
-      if (refs.has(src)) continue;
+      if (!refs || refs.has(src)) continue;
       if (await deleteUploadFile(src.slice(MEDIA_PREFIX.length))) filesDeleted += 1;
     }
   }

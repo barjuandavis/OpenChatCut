@@ -33,10 +33,22 @@ export interface ProjectDocumentMutationResponse extends ProjectStoreMutationRes
   ownershipEpoch?: number;
 }
 
+/** A stored version snapshot without its document. */
+export interface VersionSummary {
+  id: string;
+  name: string;
+  createdAt: number;
+  automatic: boolean;
+  timelines: number;
+  activeTimelineId: string;
+}
+
 export type ProjectStoreRequest =
   | { operation: 'snapshot'; prefix?: string; projectId?: string }
   | { operation: 'keys' }
   | { operation: 'entry'; key: string }
+  | { operation: 'version-summaries'; projectId: string }
+  | { operation: 'upload-refs'; excludeProjectId?: string }
   | { operation: 'merge'; entries: Record<string, unknown> }
   | { operation: 'set'; key: string; value: unknown }
   | { operation: 'delete'; key: string }
@@ -121,6 +133,8 @@ export type ProjectStoreResponse =
   | { version: 1; entries: Record<string, unknown> }
   | { keys: string[] }
   | { found: boolean; value?: unknown }
+  | { versionSummaries: VersionSummary[] }
+  | { uploadRefs: string[] }
   | { ok: true }
   | ProjectStoreMutationResponse
   | { semanticVectors: unknown };

@@ -137,6 +137,15 @@ try {
   calls.length = 0;
   await requestProjectStore({ operation: 'purge-project', projectId: 'project-to-purge' });
   assert.equal(calls[0].url, '/api/project-store/project/purge');
+  calls.length = 0;
+  await requestProjectStore({ operation: 'version-summaries', projectId: 'p1' });
+  await requestProjectStore({ operation: 'upload-refs' });
+  await requestProjectStore({ operation: 'upload-refs', excludeProjectId: 'p1' });
+  assert.deepEqual(calls.map((call) => call.url), [
+    '/api/project-store/version-summaries?projectId=p1',
+    '/api/project-store/upload-refs',
+    '/api/project-store/upload-refs?excludeProjectId=p1',
+  ]);
 
   // fetchWithEditorSession is a plain fetch without any session machinery.
   const recovered = await fetchWithEditorSession('/api/external-agent/bootstrap', { method: 'POST' });

@@ -5,7 +5,9 @@ import {
   isProjectStoreRequest,
 } from '../shared/project-store-validation.ts';
 import { normalizePerfRoute } from '../shared/perf-profiler.ts';
-import { mergeProjectStore, splitLegacyVersions } from './project-store-bulk.ts';
+import {
+  mergeProjectStore, readUploadRefs, readVersionSummaries, splitLegacyVersions,
+} from './project-store-bulk.ts';
 import { timePerfSpan, type TimedPerfSpan } from './perf-store.ts';
 import type {
   ProjectStoreMutationResponse,
@@ -109,6 +111,17 @@ async function handleGet(
   }
   if (req.url === '/keys' && operations.listKeys) {
     sendProjectStoreJson(res, 200, await operations.listKeys());
+    return true;
+  }
+  const url = new URL(req.url ?? '', 'http://localhost');
+  if (url.pathname === '/version-summaries' || url.pathname === '/upload-refs') {
+    const request: unknown = { ...Object.fromEntries(url.searchParams), operation: url.pathname.slice(1) };
+    if (!isProjectStoreRequest(request)) throw new Error(`invalid ${url.pathname.slice(1)} request`);
+    if (request.operation === 'version-summaries') {
+      sendProjectStoreJson(res, 200, { versionSummaries: await readVersionSummaries(request.projectId) });
+    } else if (request.operation === 'upload-refs') {
+      sendProjectStoreJson(res, 200, { uploadRefs: await readUploadRefs(request.excludeProjectId) });
+    }
     return true;
   }
   if (!req.url?.startsWith('/entry?')) return false;

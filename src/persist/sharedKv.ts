@@ -11,6 +11,7 @@ import type {
   ProjectStoreMutationResponse,
   ProjectDocumentMutationResponse,
   ProjectStoreRequest,
+  ProjectStoreResponse,
 } from '../../shared/project-store-transport';
 import { projectIdFromProjectStoreKey } from '../../shared/project-store-validation';
 import {
@@ -253,13 +254,25 @@ export function kvForgetCachedAgentSessionEntries(projectId: string): void {
   }
 }
 
+/** Let the server answer from its own rows; null when it cannot speak for this library: no server,
+ * or local rows matching `involves` have not reached it. A failed request rejects. */
+export async function kvServerQuery(
+  request: ProjectStoreRequest, involves: (key: string) => boolean,
+): Promise<ProjectStoreResponse | null> {
+  await ready();
+  if (!remoteCache || projectMigrationPending || [...locallyPendingKeys].some(involves)) return null;
+  return requestProjectStore(request);
+}
+
 export async function kvGet<T>(key: string): Promise<T | undefined> {
   await ready();
   if (remoteCache) {
     try {
       const lastVerified = remoteVerifiedAt.get(key) ?? 0;
       if (key === 'projects' || !remoteKnown.has(key)
-        || Date.now() - lastVerified > KV_REMOTE_VERIFY_TTL_MS) {
+        // Version rows are never rewritten; a deleted one leaves remoteKnown on the next listing.
+        || (!(key.startsWith('version:') && Object.hasOwn(remoteCache, key))
+          && Date.now() - lastVerified > KV_REMOTE_VERIFY_TTL_MS)) {
         await fetchRemoteEntry(key);
         remoteVerifiedAt.set(key, Date.now());
       }

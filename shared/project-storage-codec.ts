@@ -75,7 +75,7 @@ function mapTimelineItems(
 
 // Keep in sync with MAX_READABLE_DEVELOPMENT_VERSION in src/persist/migrations/index.ts.
 // Unsupported / future versions are treated as opaque records and never modified.
-const MAX_KNOWN_PROJECT_VERSION = 7;
+export const MAX_KNOWN_PROJECT_VERSION = 7;
 
 function isSupportedProjectDoc(value: unknown): value is Record<string, unknown> & {
   assets: unknown[];

@@ -137,6 +137,14 @@ async function requestHttp(request: ProjectStoreRequest): Promise<ProjectStoreRe
     case 'entry':
       path = `/entry?key=${encodeURIComponent(request.key)}`;
       break;
+    case 'version-summaries':
+      path = `/version-summaries?projectId=${encodeURIComponent(request.projectId)}`;
+      break;
+    case 'upload-refs':
+      path = request.excludeProjectId
+        ? `/upload-refs?excludeProjectId=${encodeURIComponent(request.excludeProjectId)}`
+        : '/upload-refs';
+      break;
     case 'merge':
       path = '/merge';
       init = postJson(init, headers, { entries: request.entries });

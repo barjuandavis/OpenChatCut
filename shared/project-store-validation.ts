@@ -358,7 +358,14 @@ export function isProjectStoreRequest(value: unknown): value is ProjectStoreRequ
       && !value.key.startsWith('agent-session-generation:')
       && !value.key.startsWith('export-recovery:');
   }
-  if (value.operation === 'purge-project' || value.operation === 'agent-session-rotate') {
+  if (value.operation === 'upload-refs' && Object.keys(value).length === 1) return true;
+  if (value.operation === 'upload-refs') {
+    return Object.keys(value).length === 2
+      && typeof value.excludeProjectId === 'string'
+      && VALID_AGENT_PROJECT_ID.test(value.excludeProjectId);
+  }
+  if (value.operation === 'purge-project' || value.operation === 'agent-session-rotate'
+    || value.operation === 'version-summaries') {
     return Object.keys(value).length === 2
       && typeof value.projectId === 'string'
       && VALID_AGENT_PROJECT_ID.test(value.projectId);

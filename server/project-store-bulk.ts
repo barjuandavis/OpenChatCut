@@ -2,6 +2,11 @@
 // loop: in the desktop app this runs on Electron's main process.
 import { setImmediate as nextTick } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
+import { MAX_KNOWN_PROJECT_VERSION } from '../shared/project-storage-codec.ts';
+import type { VersionSummary } from '../shared/project-store-transport.ts';
+import { projectIdFromProjectStoreKey } from '../shared/project-store-validation.ts';
+import { versionRows } from '../shared/project-version-keys.ts';
+import { uploadNameOfSource } from './media-dir.ts';
 import {
   assertAgentSessionMigrationSafe,
   prepareAgentSessionMigrationEntries,
@@ -14,11 +19,15 @@ import { indexStoreKey, unindexedStoreKeys } from './storage/fulltext-search.ts'
 import { DELETED_PROJECTS_KV_KEY } from './storage/sqlite-migration.ts';
 import {
   initializeSqliteProjectStore,
+  sqliteArrayElements,
   sqliteEntryBytes,
   sqliteKeysByPrefix,
+  sqliteRawDocumentRows,
   sqliteReadEntry,
   sqliteReadKeys,
+  sqliteVersionHeader,
   sqliteWriteAll,
+  type StoredVersionHeader,
 } from './storage/sqlite-store.ts';
 
 /** Stands in for a stored value that has not been read. */
@@ -131,4 +140,72 @@ export async function readProjectSnapshot(prefix?: string, projectId?: string): 
     await Promise.all(oversized.map((key) => compactions.get(key)));
   }
   return readStore(prefix, projectId);
+}
+
+/** Null when versionStore.ts would hide the snapshot. Rows are only ever written from readable
+ * snapshots, so the format version decides; restoring still validates the whole document. */
+function versionSummary(header: StoredVersionHeader | undefined): VersionSummary | null {
+  if (!header) return null;
+  const { id, name, createdAt, version, bare } = header;
+  if (typeof id !== 'string' || typeof name !== 'string' || typeof createdAt !== 'number') return null;
+  const envelope = { id, name, createdAt, automatic: header.automatic === true };
+  if (header.timelines && typeof header.activeTimelineId === 'string') {
+    const readable = version === null || (typeof version === 'number' && Number.isInteger(version)
+      && version >= 1 && version <= MAX_KNOWN_PROJECT_VERSION);
+    return readable
+      ? { ...envelope, timelines: header.timelines, activeTimelineId: header.activeTimelineId }
+      : null;
+  }
+  if (!bare || typeof bare.fps !== 'number' || bare.fps <= 0) return null;
+  // The id timelineToV1 (src/persist/migrations/normalize.ts) gives a bare timeline.
+  const timelineId = typeof bare.id === 'string' && bare.id ? bare.id : 'tl_legacy_1';
+  return { ...envelope, timelines: 1, activeTimelineId: timelineId };
+}
+
+/** A project's readable snapshots, latest first, without their documents. A failed split rejects:
+ * the client then lists the snapshots itself, so none goes missing. */
+export async function readVersionSummaries(projectId: string): Promise<VersionSummary[]> {
+  const legacyKey = `versions:${projectId}`;
+  await splitLegacyVersions(legacyKey);
+  const summaries: Array<VersionSummary | null> = [];
+  for (const { key } of versionRows(sqliteKeysByPrefix(`version:${projectId}:`), projectId)) {
+    await nextTick();
+    summaries.push(versionSummary(sqliteVersionHeader({ key })));
+  }
+  // What the split left behind is unreadable, or readable with an id that cannot be a row key.
+  if (sqliteEntryBytes(legacyKey) > 0) {
+    for (const json of sqliteArrayElements(legacyKey)) {
+      await nextTick();
+      summaries.push(versionSummary(sqliteVersionHeader({ json })));
+    }
+  }
+  return summaries.filter((summary) => summary !== null).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** Whole JSON strings that are an upload path: names may hold spaces and escaped characters. The
+ * escape limit, far above any file name, keeps a huge code string from exhausting the regex stack. */
+const QUOTED_UPLOAD = /"(\/media\/uploads\/[^"\\]*(?:\\.[^"\\]*){0,1000})"/g;
+/** Paths inside a longer string; the pattern of rawUploadSrcs (src/persist/projectTransfer.ts). */
+const EMBEDDED_UPLOAD = /\/media\/uploads\/[^"'\\/\s?#]+/g;
+
+function addUploadRef(refs: Set<string>, raw: string): void {
+  refs.add(raw);
+  const normalized = uploadNameOfSource(raw);
+  if (normalized) refs.add(`/media/uploads/${normalized}`);
+}
+
+/** Every upload path named by a project document or version snapshot, read from the stored text so
+ * snapshots this build cannot read count too. An extra match keeps a file; a missed one deletes it. */
+export async function readUploadRefs(excludeProjectId?: string): Promise<string[]> {
+  await initializeSqliteProjectStore();
+  const refs = new Set<string>();
+  for (const { k, v } of sqliteRawDocumentRows()) {
+    await nextTick();
+    if (excludeProjectId && projectIdFromProjectStoreKey(k) === excludeProjectId) continue;
+    for (const [quoted, path] of v.matchAll(QUOTED_UPLOAD)) {
+      addUploadRef(refs, path!.includes('\\') ? JSON.parse(quoted) as string : path!);
+    }
+    for (const [path] of v.matchAll(EMBEDDED_UPLOAD)) addUploadRef(refs, path);
+  }
+  return [...refs];
 }

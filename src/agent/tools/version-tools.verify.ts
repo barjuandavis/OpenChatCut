@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { makeDraft } from '../../editor/store';
 import type { ProjectDoc, TimelineItem } from '../../editor/types';
 import { docFromTimeline } from '../../persist/projectStore';
-import { listVersions, saveVersion } from '../../persist/versionStore';
+import { resetSharedKvMemory } from '../../persist/sharedKv';
+import { listVersions, saveVersion, summarizeVersion, type ProjectVersion } from '../../persist/versionStore';
 import type { AgentContext } from '../context';
 import { execVersionTool } from './version-tools';
 
@@ -119,5 +120,47 @@ assert.equal((await listVersions(projectId)).length, 0);
 // Direct store path still works for seed compatibility.
 await saveVersion(projectId, 'manual-seed', draft.getDoc());
 assert.equal((await listVersions(projectId)).length, 1);
+
+// Against a server, only a confirmed restore reads a snapshot, and only the one it restores.
+const stored = new Map<string, unknown>();
+const snapshotReads: string[] = [];
+(globalThis as { window?: unknown }).window = { openChatCutDesktop: {
+  projectStore: async (request: { operation: string; key: string; value?: unknown }) => {
+    switch (request.operation) {
+      case 'entry':
+        if (/^versions?:/.test(request.key)) snapshotReads.push(request.key);
+        return { found: stored.has(request.key), value: stored.get(request.key) };
+      case 'keys': return { keys: [...stored.keys()] };
+      case 'merge': return { version: 1, entries: {} };
+      case 'set': stored.set(request.key, request.value); return { ok: true };
+      case 'delete': stored.delete(request.key); return { ok: true };
+      case 'version-summaries': return { versionSummaries: [...stored]
+        .filter(([key]) => key.startsWith('version:'))
+        .map(([, value]) => summarizeVersion(value as ProjectVersion)) };
+      default: throw new Error(`unexpected ${request.operation}`);
+    }
+  },
+} };
+resetSharedKvMemory();
+const first = await saveVersion(projectId, 'first', base);
+const second = await saveVersion(projectId, 'second', evolved);
+resetSharedKvMemory(); // drop the cached copies, as in a newly opened editor
+const run = (args: Record<string, unknown>) => execVersionTool('manage_versions', args, ctx) as Promise<Record<string, unknown>>;
+assert.deepEqual((await run({ action: 'list' })).versions, [summarizeVersion(first), summarizeVersion(second)]);
+assert.deepEqual((await run({ action: 'restore', versionId: 'first' })).version, summarizeVersion(first));
+assert.deepEqual((await run({ action: 'delete', versionId: 'second' })).deleted, summarizeVersion(second));
+assert.deepEqual(snapshotReads, [], 'list, unconfirmed restore and delete read no snapshot');
+draft.commands.applyDoc(evolved);
+assert.deepEqual((await run({ action: 'restore', versionId: 'first', confirm: true })).restored, summarizeVersion(first));
+assert.equal(draft.getState().items.length, 1);
+assert.deepEqual(snapshotReads, [`version:${projectId}:${first.createdAt}-m-${first.id}`]);
+
+// A snapshot that cannot be read is an error, not a silent success.
+const firstKey = snapshotReads[0]!;
+stored.set(firstKey, { ...first, doc: { ...first.doc, version: 99 } });
+resetSharedKvMemory();
+draft.commands.applyDoc(evolved);
+assert.match(String((await run({ action: 'restore', versionId: 'first', confirm: true })).error), /could not be read/);
+assert.equal(draft.getState().items.length, 2, 'a failed restore leaves the project alone');
 
 console.log('version-tools.verify: ok');

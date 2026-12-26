@@ -126,6 +126,8 @@ export default {
   'Version History': '버전 기록',
   'No versions saved yet': '아직 저장된 버전이 없습니다',
   'Restore': '복원',
+  'Restoring…': '복원 중…',
+  'This version could not be restored. Your project was not changed.': '이 버전을 복원할 수 없습니다. 프로젝트는 변경되지 않았습니다.',
   'Delete this version': '이 버전 삭제',
   'Version name': '버전 이름',
   'OK': '확인',
