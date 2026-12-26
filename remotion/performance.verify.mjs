@@ -16,16 +16,25 @@ import {
 } from './performance.mjs';
 
 const abundantMemory = 64 * 1024 ** 3;
-assert.equal(resolveRenderConcurrency({ cores: 10, memoryBytes: abundantMemory }), 8);
-assert.equal(resolveRenderConcurrency({ cores: 4, memoryBytes: abundantMemory }), 3);
-assert.equal(resolveRenderConcurrency({ cores: 2, memoryBytes: abundantMemory }), 1);
-assert.equal(resolveRenderConcurrency({ cores: 32, memoryBytes: abundantMemory }), 24);
-assert.equal(resolveRenderConcurrency({ cores: 32, memoryBytes: 16 * 1024 ** 3 }), 6);
+assert.equal(resolveRenderConcurrency({ cores: 10, memoryBytes: abundantMemory, platform: 'linux' }), 8);
+assert.equal(resolveRenderConcurrency({ cores: 4, memoryBytes: abundantMemory, platform: 'linux' }), 3);
+assert.equal(resolveRenderConcurrency({ cores: 2, memoryBytes: abundantMemory, platform: 'linux' }), 1);
+assert.equal(resolveRenderConcurrency({ cores: 32, memoryBytes: abundantMemory, platform: 'linux' }), 24);
+assert.equal(resolveRenderConcurrency({ cores: 32, memoryBytes: 16 * 1024 ** 3, platform: 'linux' }), 6);
 assert.equal(resolveRenderConcurrency({ cores: 10, override: '100%' }), 10);
 assert.equal(resolveRenderConcurrency({ cores: 10, override: '70%' }), 7);
 assert.equal(resolveRenderConcurrency({ cores: 10, override: '6' }), 6);
 assert.equal(resolveRenderConcurrency({ cores: 10, override: '99' }), 10);
-assert.equal(resolveRenderConcurrency({ cores: 10, memoryBytes: abundantMemory, override: 'invalid' }), 8);
+assert.equal(resolveRenderConcurrency({ cores: 10, memoryBytes: abundantMemory, override: 'invalid', platform: 'linux' }), 8);
+
+// Windows: at most 8 tabs, and never more than currently free memory allows.
+const windows = { cores: 16, memoryBytes: abundantMemory, platform: 'win32', override: '' };
+assert.equal(resolveRenderConcurrency({ ...windows, platform: 'darwin', freeMemoryBytes: 1024 ** 3 }), 13);
+assert.equal(resolveRenderConcurrency({ ...windows, freeMemoryBytes: 40 * 1024 ** 3 }), 8);
+assert.equal(resolveRenderConcurrency({ ...windows, freeMemoryBytes: 8 * 1024 ** 3 }), 4);
+assert.equal(resolveRenderConcurrency({ ...windows, freeMemoryBytes: 1024 ** 3 }), 1);
+assert.equal(resolveRenderConcurrency({ ...windows, cores: 4, freeMemoryBytes: 40 * 1024 ** 3 }), 3);
+assert.equal(resolveRenderConcurrency({ ...windows, override: '12', freeMemoryBytes: 1024 ** 3 }), 12);
 
 assert.equal(resolveOffthreadVideoThreads({ cores: 2 }), 1);
 assert.equal(resolveOffthreadVideoThreads({ cores: 4 }), 2);

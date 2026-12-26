@@ -7,7 +7,6 @@ const renderIds = [
   'render-active',
   'render-cancelled',
   'render-save-cancelled',
-  'render-qa-cancelled',
   'render-save-completed',
 ];
 

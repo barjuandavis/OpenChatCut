@@ -1,7 +1,7 @@
 import { localized } from '../ui-locale.ts';
 import { dirname, join } from 'node:path';
 import { mkdir, rename, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { freemem, tmpdir } from 'node:os';
 import {
   resolveH264RenderOptions,
   resolveH264TargetBitrate,
@@ -30,6 +30,8 @@ import type { UpdateGenerationJob } from './generation-jobs.ts';
 
 // @ts-expect-error — plain .mjs render pipeline has no .d.ts
 import * as remotionRender from '../../remotion/render.mjs';
+// @ts-expect-error — same: plain .mjs
+import { resolveServerVideoDecoder } from '../../remotion/video-decoder.mjs';
 
 export const {
   currentRenderConcurrency,
@@ -79,7 +81,10 @@ async function ensureDevWindowsHardwareBinaries(): Promise<void> {
   await devHardwareBinariesPromise;
 }
 
-export async function h264RenderOptions(codec: string, preferredEncoder?: H264Encoder) {
+export async function h264RenderOptions(
+  codec: string,
+  preferredEncoder?: H264Encoder,
+): Promise<Partial<Awaited<ReturnType<typeof resolveH264RenderOptions>>>> {
   if (codec !== 'h264') return {};
   await ensureDevWindowsHardwareBinaries();
   return resolveH264RenderOptions(ffmpegBin(), remotionHardwareFfmpegPath(), process.platform, preferredEncoder);
@@ -102,19 +107,36 @@ export async function renderExportPlan(
     await mkdir(dirname(filepath), { recursive: true });
     signal?.throwIfAborted();
     update({ phase: 'rendering', progress: 8 });
-    const rendered = await timePerfSpan(perfSpan('export.render'), async () => renderTimeline({
-      state: plan.state,
-      project: plan.project,
-      timelineId: plan.timelineId,
-      outputLocation: filepath,
-      codec: plan.media.codec,
-      frameRange: plan.frameRange,
-      scale: plan.scale,
-      videoBitrate: plan.videoBitrate,
-      ...await h264RenderOptions(plan.media.codec, plan.encoder),
-      onProgress: createRenderProgress(update, plan.totalFrames, plan.retimeFps ? 84 : 90),
-      signal,
-    })) as Partial<H264EncoderOutcome>;
+    const concurrency = currentRenderConcurrency();
+    const renderMeta: Record<string, string | number | null> = {
+      ...perfSpan('export.render').meta,
+      concurrency,
+      encoder: plan.encoder ?? null,
+      decoder: resolveServerVideoDecoder(),
+      retimeFps: plan.retimeFps ?? null,
+      freeMemMB: Math.round(freemem() / 1e6),
+    };
+    const rendered = await timePerfSpan({ ...perfSpan('export.render'), meta: renderMeta }, async () => {
+      const h264Options = await h264RenderOptions(plan.media.codec, plan.encoder);
+      // Refined as it becomes known: the attempted encoder, then the one that finished.
+      if (h264Options.h264Profile) renderMeta.encoder = h264Options.h264Profile.id;
+      const result = await renderTimeline({
+        state: plan.state,
+        project: plan.project,
+        timelineId: plan.timelineId,
+        outputLocation: filepath,
+        codec: plan.media.codec,
+        frameRange: plan.frameRange,
+        scale: plan.scale,
+        videoBitrate: plan.videoBitrate,
+        ...h264Options,
+        concurrency,
+        onProgress: createRenderProgress(update, plan.totalFrames, plan.retimeFps ? 84 : 90),
+        signal,
+      }) as Partial<H264EncoderOutcome>;
+      if (result.encoder) renderMeta.encoder = result.encoder.id;
+      return result;
+    });
     signal?.throwIfAborted();
     let outcome = rendered.encoder ? { encoder: rendered.encoder, ...(rendered.encoderFallbackReason ? { encoderFallbackReason: rendered.encoderFallbackReason } : {}) } : undefined;
     if (retimed && plan.retimeFps) {

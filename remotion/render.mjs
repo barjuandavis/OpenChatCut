@@ -157,7 +157,7 @@ function directHardwareRenderer(directBinaries, abortSignal) {
 
 /** Render with the selected probed engine, then make a truthful software retry. */
 async function renderMediaOptimized(options) {
-  const { abortSignal, h264Profile, vaapiDevice, ...renderOptions } = options;
+  const { abortSignal, h264Profile, vaapiDevice, concurrency = currentRenderConcurrency(), ...renderOptions } = options;
   const requestedProfile = normalizeH264Profile(renderOptions.codec, h264Profile);
   // The output frame, not the composition frame: `scale` is what turns a 1080p
   // timeline into a 4k render, and the encoder only ever sees the scaled size.
@@ -193,7 +193,6 @@ async function renderMediaOptimized(options) {
       scale: renderOptions.scale ?? 1,
     })
     : null;
-  const concurrency = currentRenderConcurrency();
   const hardwareOptions = {
     ...renderOptions,
     concurrency,
@@ -250,6 +249,7 @@ async function renderMediaOptimized(options) {
  * @param {number} [args.videoBitrate] video bitrate in bits per second
  * @param {{id:string,label:string,hardware:boolean,transport:'server'}} [args.h264Profile]
  * @param {string} [args.vaapiDevice]
+ * @param {number} [args.concurrency] headless render tabs; sized for this machine when omitted
  * @param {(progress: number) => void} [args.onProgress]  0..1
  * @param {AbortSignal} [args.signal]
  */
@@ -265,6 +265,7 @@ export async function renderTimeline({
   videoBitrate,
   h264Profile,
   vaapiDevice,
+  concurrency,
   signal,
 }) {
   if (!state || typeof state !== 'object' || !Array.isArray(state.items)) {
@@ -304,6 +305,7 @@ export async function renderTimeline({
       outputLocation,
       h264Profile,
       vaapiDevice,
+      concurrency,
       scale: scale && Number.isFinite(scale) && scale > 0 ? scale : 1,
       videoBitrate: codec === 'prores'
         ? undefined

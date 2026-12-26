@@ -57,6 +57,7 @@ export default {
   'Balance smoothness and size; preview may use lightweight copies and export uses automatic bitrate.': 'สมดุลความลื่นไหลกับขนาด พรีวิวอาจใช้สำเนาเบา และส่งออกใช้บิตเรตอัตโนมัติ',
   'Resolution': 'ความละเอียด',
   'Frame rate': 'อัตราเฟรม',
+  'Your timeline is {timelineFps} fps. Exporting at {exportFps} fps duplicates frames and adds a re-encode pass. For true {exportFps} fps, change the timeline frame rate.': 'ไทม์ไลน์ของคุณคือ {timelineFps} fps การส่งออกที่ {exportFps} fps จะทำซ้ำเฟรมและเพิ่มขั้นตอนเข้ารหัสใหม่ หากต้องการ {exportFps} fps จริง ให้เปลี่ยนอัตราเฟรมของไทม์ไลน์',
   'Bitrate': 'บิตเรต',
   'Auto': 'อัตโนมัติ',
   'Smaller file': 'ไฟล์เล็กลง',

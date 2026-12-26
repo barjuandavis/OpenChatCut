@@ -57,6 +57,7 @@ export default {
   '平衡流畅与体积；预览可用轻量副本，导出默认自动码率。': 'Balance smoothness and size; preview may use lightweight copies and export uses automatic bitrate.',
   '分辨率': 'Resolution',
   '帧率': 'Frame rate',
+  '时间线为 {timelineFps} fps。以 {exportFps} fps 导出会重复帧，并增加一次重新编码。如需真正的 {exportFps} fps，请更改时间线帧率。': 'Your timeline is {timelineFps} fps. Exporting at {exportFps} fps duplicates frames and adds a re-encode pass. For true {exportFps} fps, change the timeline frame rate.',
   '码率': 'Bitrate',
   '自动': 'Auto',
   '小文件': 'Smaller file',

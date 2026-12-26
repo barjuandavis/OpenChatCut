@@ -441,6 +441,7 @@ const qaController = new AbortController();
 let stagedCleanup = 0;
 let qaWrites = 0;
 let qaCommits = 0;
+const qaStates: unknown[] = [];
 globalThis.fetch = (async (input, init) => {
   const url = String(input);
   if (url.startsWith('/export/stage?')) {
@@ -471,16 +472,18 @@ const qaDestination: ExportDestination = {
   },
 };
 const qaSaving = saveBrowserResult(
-  browserDeliveryContext({
+  { ...browserDeliveryContext({
     autoQaEnabled: true,
     destination: qaDestination,
     markTargetCommitted: () => { qaCommits += 1; },
     verifyCompletedExport: async (_completed, signal) => {
       assert.equal(signal, qaController.signal);
+      assert.equal(qaCommits, 1, 'the file is delivered before QA starts');
       qaStarted.resolve();
       await qaGate.promise;
+      signal?.throwIfAborted();
     },
-  }),
+  }), setQa: (value) => { qaStates.push(value); } },
   renderedAttempt,
   browserEngine,
   performance.now(),
@@ -489,15 +492,13 @@ const qaSaving = saveBrowserResult(
 await qaStarted.promise;
 qaController.abort(new DOMException('cancelled', 'AbortError'));
 qaGate.resolve();
-await assert.rejects(
-  qaSaving,
-  (error) => error instanceof DOMException && error.name === 'AbortError',
-);
+await qaSaving;
 globalThis.fetch = deliveryOriginalFetch;
 assert.equal(stagedCleanup, 1, 'cancelled browser QA removes its staged export');
-assert.equal(qaWrites, 0, 'cancelled browser QA never writes the destination');
-assert.equal(qaCommits, 0);
-assert.equal((await listExportHistory()).length, 0);
+assert.equal(qaWrites, 1, 'a cancel during QA keeps the already saved file');
+assert.equal(qaCommits, 1);
+assert.deepEqual(qaStates, [], 'a cancelled QA is not reported as a QA failure');
+assert.equal((await listExportHistory()).length, 1);
 
 await clearExportHistory();
 const writeStarted = deferred<void>();

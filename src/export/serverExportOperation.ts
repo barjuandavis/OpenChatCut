@@ -123,13 +123,13 @@ async function saveCompleted(
       renewed,
       signal,
     );
-    if (ambiguousDownload) {
-      context.endTargetCommit();
-    } else {
+    // A browser download cannot be confirmed, so its recovery record stays ambiguous and the
+    // server copy is kept, but the file has left this app: the job can no longer be cancelled.
+    if (!ambiguousDownload) {
       await markServerExportTargetCommitted(renderId, renewed);
-      context.markTargetCommitted();
       targetCommitted = true;
     }
+    context.markTargetCommitted();
   } catch (error) {
     if (!targetCommitted) context.endTargetCommit();
     throw error;
@@ -158,6 +158,16 @@ function recordServerPerformance(context: ServerExportContext, completed: Export
   });
 }
 
+/** The file is already delivered, so neither a QA failure nor a cancel may change the export's outcome. */
+async function verifyDelivered(
+  context: ServerExportContext,
+  completed: ExportJobResult,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!context.autoQaEnabled || signal?.aborted) return;
+  await context.verifyCompletedExport(completed, signal).catch(() => undefined);
+}
+
 async function exportMedia(
   context: ServerExportContext,
   format: ExportFormat,
@@ -172,14 +182,15 @@ async function exportMedia(
   try {
     if (format === 'video') updateActualEngine(context, completed);
     signal?.throwIfAborted();
-    if (format === 'video' && context.autoQaEnabled) {
-      await context.verifyCompletedExport(completed, signal);
-      signal?.throwIfAborted();
-    }
     claim = await claimServerExportDelivery(renderId);
     if (!claim) throw new ExportDestinationError('This export is being recovered in another window. Please try again shortly.');
     targetCommitted = await saveCompleted(context, format, codec, completed, renderId, claim, signal);
-    if (format === 'video') recordServerPerformance(context, completed, startedAt);
+    await releaseServerExportDelivery(renderId, claim).catch(() => undefined);
+    claim = null;
+    if (format === 'video') {
+      recordServerPerformance(context, completed, startedAt);
+      await verifyDelivered(context, completed, signal);
+    }
     return completed;
   } finally {
     if (claim) await releaseServerExportDelivery(renderId, claim).catch(() => undefined);
@@ -274,10 +285,6 @@ async function runRecoveredServerExport(
       if (record.stage === 'polling') await markServerExportOutputReady(record.renderId, claim ?? undefined);
       if (record.format === 'video') updateActualEngine(context, completed);
       signal.throwIfAborted();
-      if (record.format === 'video' && record.autoQaEnabled) {
-        await context.verifyCompletedExport(completed, signal);
-        signal.throwIfAborted();
-      }
       claim ??= await claimServerExportDelivery(record.renderId);
       if (!claim) throw new ExportDestinationError('This export is being recovered in another window. Please try again shortly.');
       targetCommitted = await saveCompleted(
@@ -289,7 +296,12 @@ async function runRecoveredServerExport(
         claim,
         signal,
       );
-      if (record.format === 'video') recordServerPerformance(context, completed, startedAt);
+      await releaseServerExportDelivery(record.renderId, claim).catch(() => undefined);
+      claim = null;
+      if (record.format === 'video') {
+        recordServerPerformance(context, completed, startedAt);
+        await verifyDelivered(context, completed, signal);
+      }
     }
     const finishedAt = Date.now();
     setters.setClock(finishedAt);

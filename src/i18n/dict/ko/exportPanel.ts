@@ -55,6 +55,7 @@ export default {
   'Balance smoothness and size; preview may use lightweight copies and export uses automatic bitrate.': '부드러움과 용량의 균형. 미리보기에 경량 사본을 사용할 수 있으며 내보내기는 자동 비트레이트를 사용합니다.',
   'Resolution': '해상도',
   'Frame rate': '프레임 레이트',
+  'Your timeline is {timelineFps} fps. Exporting at {exportFps} fps duplicates frames and adds a re-encode pass. For true {exportFps} fps, change the timeline frame rate.': '타임라인은 {timelineFps} fps입니다. {exportFps} fps로 내보내면 프레임이 중복되고 재인코딩 단계가 추가됩니다. 실제 {exportFps} fps가 필요하면 타임라인 프레임 레이트를 변경하세요.',
   'Bitrate': '비트레이트',
   'Auto': '자동',
   'Smaller file': '작은 파일',

@@ -779,6 +779,7 @@ export const RU: Record<string, string> = {
   'Balance smoothness and size; preview may use lightweight copies and export uses automatic bitrate.': 'Баланс плавности и размера; превью на облегчённых копиях, экспорт с автоматическим битрейтом.',
   'Resolution': 'Разрешение',
   'Frame rate': 'Частота кадров',
+  'Your timeline is {timelineFps} fps. Exporting at {exportFps} fps duplicates frames and adds a re-encode pass. For true {exportFps} fps, change the timeline frame rate.': 'Частота таймлайна — {timelineFps} fps. При экспорте в {exportFps} fps кадры дублируются и добавляется повторное кодирование. Чтобы получить настоящие {exportFps} fps, измените частоту кадров таймлайна.',
   'Bitrate': 'Битрейт',
   'Smaller file': 'Малый файл',
   'Recommended': 'Рекомендуемый',

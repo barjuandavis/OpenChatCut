@@ -75,6 +75,8 @@ async function verifyCompletedExport(
       ...(base64 ? { evidenceUrl: `data:${mediaType};base64,${base64}` } : {}),
     });
   } catch (reason) {
+    // The export itself may already be saved: never leave its card "running".
+    if (signal?.aborted) context.setQa(null);
     signal?.throwIfAborted();
     const message = reason instanceof Error ? reason.message : String(reason);
     context.setQa({ status: 'error', attempts: 0, message });

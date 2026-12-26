@@ -1,6 +1,7 @@
-import { availableParallelism, totalmem } from 'node:os';
+import { availableParallelism, freemem, totalmem } from 'node:os';
 
 const MAX_RENDER_CONCURRENCY = 24;
+const MAX_WINDOWS_RENDER_CONCURRENCY = 8;
 const MIB = 1024 ** 2;
 const GIB = 1024 ** 3;
 const LOW_MEMORY_THRESHOLD = 8 * GIB;
@@ -37,6 +38,8 @@ export function resolveRenderConcurrency({
   cores = availableParallelism(),
   memoryBytes = totalmem(),
   override = process.env.OPENCHATCUT_RENDER_CONCURRENCY,
+  platform = process.platform,
+  freeMemoryBytes = freemem(),
 } = {}) {
   const count = cpuCount(cores);
   const configured = configuredConcurrency(override, count);
@@ -46,7 +49,12 @@ export function resolveRenderConcurrency({
   // Reserve half of physical RAM for Electron, the OS and other applications;
   // budget the remainder at ~1.25 GiB per headless render tab.
   const memoryTarget = Math.max(1, Math.floor((memoryBytes / GIB * 0.5) / 1.25));
-  return Math.max(1, Math.min(MAX_RENDER_CONCURRENCY, cpuTarget, memoryTarget));
+  const target = Math.max(1, Math.min(MAX_RENDER_CONCURRENCY, cpuTarget, memoryTarget));
+  if (platform !== 'win32') return target;
+  // Windows commits every tab's memory against RAM + pagefile, so size from what is free now
+  // (keeping 2 GiB spare) instead of what is installed.
+  const freeMemoryTarget = Math.max(1, Math.floor((freeMemoryBytes / GIB - 2) / 1.25));
+  return Math.min(target, MAX_WINDOWS_RENDER_CONCURRENCY, freeMemoryTarget);
 }
 
 /** OffthreadVideo is memory-heavy; scale it more conservatively than pages. */

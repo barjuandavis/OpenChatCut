@@ -316,72 +316,94 @@ async function verifyCancellationAfterRenderDoesNotSave(): Promise<void> {
   assert.equal((await listExportHistory()).length, 0, 'cancelled delivery must not record an export');
 }
 
-async function verifyCancellationDuringServerQaDoesNotSave(): Promise<void> {
+/** Delivery comes first: claim → save → release → performance sample → QA → server cleanup. */
+async function verifyServerQaRunsAfterDelivery(type: 'browser-directory' | 'downloads'): Promise<void> {
+  resetServerExportRecoveryMemory();
   await clearExportHistory();
   const qaStarted = deferred();
   const qaGate = deferred();
   const done = deferred();
-  let qaSignal: AbortSignal | undefined;
-  let targetFiles = 0;
-  let sourceReads = 0;
-  const browserDestination: ExportDestination = {
-    type: 'browser-directory',
+  const events: string[] = [];
+  const destination: ExportDestination = type === 'downloads' ? { type, label: 'Downloads' } : {
+    type,
     label: 'Exports',
     handle: {
       kind: 'directory',
       name: 'Exports',
       queryPermission: async () => 'granted',
       requestPermission: async () => 'granted',
-      getFileHandle: async () => {
-        targetFiles += 1;
-        return {
-          createWritable: async () => ({
-            write: async () => undefined,
-            close: async () => undefined,
-          }),
-        };
-      },
+      getFileHandle: async () => ({
+        createWritable: async () => ({
+          write: async () => undefined,
+          close: async () => { events.push('saved'); },
+        }),
+      }),
     },
   };
+  const stubs = {
+    document: {
+      createElement: () => ({ click: () => { events.push('saved'); }, remove: noop }),
+      body: { appendChild: noop },
+    },
+    localStorage: { getItem: () => null, setItem: () => { events.push('performance'); } },
+  };
+  const originals = Object.keys(stubs).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(stubs)) Object.defineProperty(globalThis, key, { configurable: true, value });
   globalThis.fetch = (async (input, init) => {
     const url = String(input);
-    if (url === '/export/job') return Response.json({ renderId: 'render-qa-cancelled' });
-    if (url === '/export/job/render-qa-cancelled' && init?.method === 'DELETE') {
+    if (url === '/export/job') return Response.json({ renderId: 'render-qa' });
+    if (url === '/export/job/render-qa' && init?.method === 'DELETE') {
+      events.push('server copy deleted');
       return new Response(null, { status: 204 });
     }
-    if (url === '/export/job/render-qa-cancelled') {
+    if (url === '/export/job/render-qa') {
+      // Long enough for the route planner to accept the performance sample.
+      await new Promise<void>((resolve) => { setTimeout(resolve, 300); });
       return Response.json({
         status: 'succeeded',
         progress: 1,
-        result: { path: '/media/output.mp4', name: 'output.mp4', sizeBytes: 5 },
+        result: {
+          path: '/media/output.mp4', name: 'output.mp4', sizeBytes: 5,
+          width: 1920, height: 1080, fps: 30, durationSeconds: 10,
+          encoder: { id: 'libx264', label: 'Software', hardware: false, transport: 'server' },
+        },
       });
     }
-    if (url.endsWith('/media/output.mp4')) {
-      sourceReads += 1;
-      return new Response('video');
-    }
+    if (url.endsWith('/media/output.mp4')) return new Response('video');
     throw new Error(`unexpected request: ${url}`);
   }) as typeof fetch;
-  const { id, store } = startBackgroundServerExport(browserDestination, done, {
-    autoQaEnabled: true,
-    operationId: 'render-qa-cancelled',
-    verifyCompletedExport: async (_completed, signal) => {
-      qaSignal = signal;
-      qaStarted.resolve();
-      await qaGate.promise;
-    },
-  });
-  await qaStarted.promise;
-  assert.equal(store.cancel(id), true);
-  qaGate.resolve();
-  await done.promise;
-  await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
-  const cancelled = store.getSnapshot().jobs.find((job) => job.id === id);
-  assert.equal(qaSignal?.aborted, true);
-  assert.equal(sourceReads, 0, 'cancelled QA never starts destination source delivery');
-  assert.equal(targetFiles, 0);
-  assert.equal(cancelled?.progress.phase, 'cancelled');
-  assert.equal((await listExportHistory()).length, 0);
+  try {
+    const { id, store } = startBackgroundServerExport(destination, done, {
+      autoQaEnabled: true,
+      operationId: 'render-qa',
+      verifyCompletedExport: async () => {
+        events.push('qa');
+        qaStarted.resolve();
+        await qaGate.promise;
+        throw new Error('QA crashed');
+      },
+    });
+    await Promise.race([qaStarted.promise, done.promise]);
+    assert.deepEqual(events, ['saved', 'performance', 'qa']);
+    const [record] = await listServerExportJobs('project-lifecycle');
+    assert.equal(record?.deliveryClaim, undefined, 'the delivery claim is released before QA');
+    assert.equal(record?.stage, type === 'downloads' ? 'delivery-ambiguous' : 'target-committed');
+    assert.equal(store.cancel(id), false, 'a saved file cannot be cancelled during QA');
+    qaGate.resolve();
+    await done.promise;
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+    const job = store.getSnapshot().jobs.find((entry) => entry.id === id);
+    assert.equal(job?.progress.phase, 'completed', 'neither QA failure nor cancel changes a delivered export');
+    assert.deepEqual(events.slice(3), type === 'downloads' ? [] : ['server copy deleted'],
+      'QA reads the server copy, so it is deleted last (and kept for an unconfirmable download)');
+    assert.equal((await listExportHistory()).length, 1);
+  } finally {
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    resetServerExportRecoveryMemory();
+  }
 }
 
 async function verifyNormalServerSaveStillCompletes(): Promise<void> {
@@ -468,6 +490,7 @@ export async function runServerExportLifecycleVerifications(): Promise<void> {
   await verifyCancellationDeletesActiveJob();
   await verifyQueuedProgressExplainsTheWait();
   await verifyCancellationAfterRenderDoesNotSave();
-  await verifyCancellationDuringServerQaDoesNotSave();
+  await verifyServerQaRunsAfterDelivery('browser-directory');
+  await verifyServerQaRunsAfterDelivery('downloads');
   await verifyNormalServerSaveStillCompletes();
 }

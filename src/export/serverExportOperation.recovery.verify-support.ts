@@ -276,9 +276,10 @@ async function verifyRebindResumesCompletedOutputWithoutRender(): Promise<void> 
     format: 'video', codec: 'h264', base: 'rebound', fps: 30,
     state: { fps: 30, items: [], transitions: [], markers: [] } as never,
     destination: { type: 'browser-file', label: 'rebound.mp4', handle: null },
-    autoQaEnabled: false, stage: 'output-ready',
+    autoQaEnabled: true, stage: 'output-ready',
   };
   await persistServerExportJob(retained);
+  const events: string[] = [];
   let renders = 0;
   let writes = 0;
   const deleted = deferred();
@@ -286,6 +287,7 @@ async function verifyRebindResumesCompletedOutputWithoutRender(): Promise<void> 
     const url = String(input);
     if (url === '/export/job' && init?.method === 'POST') { renders += 1; return Response.json({}); }
     if (url === '/export/job/render-rebound' && init?.method === 'DELETE') {
+      events.push('server copy deleted');
       deleted.resolve(); return new Response(null, { status: 204 });
     }
     if (url === '/export/job/render-rebound') return Response.json({
@@ -293,6 +295,12 @@ async function verifyRebindResumesCompletedOutputWithoutRender(): Promise<void> 
       result: { path: '/media/rebound.mp4', name: 'rebound.mp4', sizeBytes: 5 },
     });
     if (url.endsWith('/media/rebound.mp4')) return new Response('video');
+    if (url === '/api/export-qa') {
+      events.push('qa');
+      assert.equal((await listServerExportJobs(retained.projectId))[0]?.deliveryClaim, undefined,
+        'the recovered delivery claim is released before QA');
+      return Response.json({ error: 'unsupported' }, { status: 400 });
+    }
     throw new Error(`unexpected request: ${url}`);
   }) as typeof fetch;
   const store = createExportJobStore();
@@ -302,7 +310,7 @@ async function verifyRebindResumesCompletedOutputWithoutRender(): Promise<void> 
       kind: 'file', name: 'rebound.mp4',
       queryPermission: async () => 'granted', requestPermission: async () => 'granted',
       createWritable: async () => ({
-        write: async () => { writes += 1; }, close: async () => undefined,
+        write: async () => { writes += 1; }, close: async () => { events.push('saved'); },
       }),
     },
   };
@@ -318,6 +326,7 @@ async function verifyRebindResumesCompletedOutputWithoutRender(): Promise<void> 
   ]);
   assert.equal(renders, 0, 'rebind must never submit a replacement render');
   assert.equal(writes, 1, 'rebind delivers the retained completed output once');
+  assert.deepEqual(events, ['saved', 'qa', 'server copy deleted'], 'recovery also delivers before QA');
 }
 
 async function verifyExplicitRerenderRetiresRecoveryFirst(): Promise<void> {

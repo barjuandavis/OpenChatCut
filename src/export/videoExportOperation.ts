@@ -149,6 +149,7 @@ function browserResult(context: VideoExportContext, path: string, sizeBytes: num
   } satisfies ExportJobResult;
 }
 
+/** Runs after delivery, so neither a QA failure nor a cancel may change the export's outcome. */
 async function verifyBrowserResult(
   context: VideoExportContext,
   blob: Blob,
@@ -156,29 +157,19 @@ async function verifyBrowserResult(
   engine: ExportEngineInfo,
   signal?: AbortSignal,
 ): Promise<void> {
-  signal?.throwIfAborted();
-  if (!context.autoQaEnabled) return;
+  if (!context.autoQaEnabled || signal?.aborted) return;
   let path: string | null = null;
   try {
     const staged = await stageBrowserExport(blob, filename, signal);
-    signal?.throwIfAborted();
     path = staged.path;
     await context.verifyCompletedExport(
       browserResult(context, path, staged.sizeBytes, engine),
       signal,
     );
-    signal?.throwIfAborted();
   } catch (error) {
-    signal?.throwIfAborted();
-    context.setQa({ status: 'error', attempts: 0, message: error instanceof Error ? error.message : String(error) });
+    if (!signal?.aborted) context.setQa({ status: 'error', attempts: 0, message: error instanceof Error ? error.message : String(error) });
   } finally {
-    if (path) {
-      try {
-        await removeStagedBrowserExport(path);
-      } finally {
-        signal?.throwIfAborted();
-      }
-    }
+    if (path) await removeStagedBrowserExport(path).catch(() => undefined);
   }
 }
 
@@ -192,8 +183,6 @@ export async function saveBrowserResult(
   signal?.throwIfAborted();
   const { base, codec, state, resolution } = context.options;
   const filename = `${base}.${exportMediaExtension('video', codec)}`;
-  await verifyBrowserResult(context, attempt.blob, filename, engine, signal);
-  signal?.throwIfAborted();
   context.setBusy(context.t('Saving…'));
   context.setProgress((current) => current ? {
     ...current,
@@ -228,6 +217,7 @@ export async function saveBrowserResult(
     createdAt: Date.now(),
     ...(destinationId ? { destinationId } : {}),
   });
+  await verifyBrowserResult(context, attempt.blob, filename, engine, signal);
 }
 
 async function runBrowserRoute(

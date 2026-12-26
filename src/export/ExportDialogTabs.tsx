@@ -38,13 +38,14 @@ const clampBitrate = (value: number): number => Math.max(
 );
 
 interface VideoSettingsProps {
+  state: TimelineState;
   video: ExportVideoSettings;
   busy: boolean;
   qualityMode: 'balanced' | 'master';
   setQualityMode: (mode: 'balanced' | 'master') => void;
 }
 
-function VideoSettings({ video, busy, qualityMode, setQualityMode }: VideoSettingsProps) {
+function VideoSettings({ state, video, busy, qualityMode, setQualityMode }: VideoSettingsProps) {
   const t = useT();
   return (
     <>
@@ -107,6 +108,14 @@ function VideoSettings({ video, busy, qualityMode, setQualityMode }: VideoSettin
       <Row label={t('Frame rate')}>
         <Segmented options={EXPORT_FPS.map((value) => ({ value, label: `${value} fps` }))} value={video.fps} onChange={video.setFps} />
       </Row>
+      {video.fps > state.fps && (
+        <p className="cc-export-footnote" role="status">
+          {t('Your timeline is {timelineFps} fps. Exporting at {exportFps} fps duplicates frames and adds a re-encode pass. For true {exportFps} fps, change the timeline frame rate.', {
+            timelineFps: state.fps,
+            exportFps: video.fps,
+          })}
+        </p>
+      )}
       {video.codec !== 'prores' && (
         <Row label={t('Bitrate')}>
           <ExportBitrateControl
@@ -148,10 +157,10 @@ function QaSettings({ enabled, busy, qa, onToggle }: QaSettingsProps) {
 
 interface VideoTabProps extends VideoSettingsProps, QaSettingsProps {}
 
-function VideoTab({ video, busy, qualityMode, setQualityMode, enabled, qa, onToggle }: VideoTabProps) {
+function VideoTab({ state, video, busy, qualityMode, setQualityMode, enabled, qa, onToggle }: VideoTabProps) {
   return (
     <>
-      <VideoSettings video={video} busy={busy} qualityMode={qualityMode} setQualityMode={setQualityMode} />
+      <VideoSettings state={state} video={video} busy={busy} qualityMode={qualityMode} setQualityMode={setQualityMode} />
       <QaSettings enabled={enabled} busy={busy} qa={qa} onToggle={onToggle} />
     </>
   );
