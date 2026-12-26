@@ -4,6 +4,7 @@ import { mergeProjectEntries } from '../../server/plugins/project-store-entries'
 import { CURRENT_PROJECT_VERSION } from '../../shared/project-version';
 import { loadProjectForEditing, migrateProjectDoc } from './projectStore';
 import { v1 } from './migrations/migrations.verify.fixtures';
+import { browserProjectOwnership, installBrowserProjectOwnership } from './projectStoreTransport';
 import { recoverUnmergedProjects, type StoreSnapshot } from './sharedKvRecovery';
 
 const MIGRATION_KEY = '__openchatcut_shared_store_v1__';
@@ -491,6 +492,103 @@ try {
     await kvGet('version:p1:1-a-v1');
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(local.has('version:p1:1-a-v1'), false, 'cached version snapshot is pruned and not re-cached in IndexedDB');
+  }
+  // One failed save must not trap the session offline, and the next owned save
+  // must reach the original project instead of forking a recovery copy.
+  {
+    const key = 'project:owned';
+    const ownershipKey = 'project-edit-ownership:owned';
+    const docNamed = (name: string) => ({ ...(v1 as object), name });
+    let srv: Record<string, unknown> = {};
+    let failWrites = 0;
+    let down = false;
+    installGlobal('window', { openChatCutDesktop: {
+      projectStore: async (request: unknown) => {
+        const input = request as {
+          operation: string; key: string; value: unknown; ownershipEpoch: number; entries: Record<string, unknown>;
+        };
+        if (down) throw new Error('offline');
+        if (input.operation === 'entry') return { found: Object.hasOwn(srv, input.key), value: srv[input.key] };
+        if (input.operation === 'keys') return { keys: Object.keys(srv) };
+        if (input.operation === 'set') { srv[input.key] = input.value; return { ok: true }; }
+        if (input.operation === 'merge') {
+          srv = mergeProjectEntries(srv, input.entries);
+          return { version: 1, entries: { projects: srv.projects } };
+        }
+        if (input.operation === 'project-document-write') {
+          if (failWrites > 0) { failWrites -= 1; throw new Error('transient'); }
+          const { epoch } = srv[ownershipKey] as { epoch: number };
+          if (epoch !== input.ownershipEpoch) return { accepted: false, found: true, value: srv[key] };
+          srv[key] = input.value;
+          return { accepted: true, found: true, value: input.value, currentRevision: `r-${JSON.stringify(input.value).length}`, ownershipEpoch: epoch };
+        }
+        throw new Error(`unexpected ${input.operation}`);
+      },
+    } });
+    const start = async (): Promise<void> => {
+      local.clear();
+      resetSharedKvMemory();
+      srv = {
+        projects: [{ id: 'owned', name: 'Owned', updatedAt: 10 }],
+        [key]: docNamed('server'), [ownershipKey]: { ownerId: 'tab', epoch: 1 },
+      };
+      installBrowserProjectOwnership({
+        projectId: 'owned', ownerId: 'tab', epoch: 1, baseRevision: 'r0', registrationCapability: 'cap',
+      });
+      assert.deepEqual(await kvGet(key), docNamed('server'));
+    };
+    const assertNoRecovery = (label: string): void => assert.deepEqual(
+      Object.keys(srv).filter((name) => name.startsWith('project:recovered_')), [], label);
+    const realNow = Date.now;
+
+    await start();
+    failWrites = 1;
+    await assert.rejects(kvSet(key, docNamed('lost')), /transient/, 'the failed save is reported');
+    assert.equal(kvRemoteMode(), 'local');
+    await kvSet(key, docNamed('retried'));
+    assert.deepEqual(srv[key], docNamed('retried'), 'the next save reaches the server at once');
+    assert.equal(kvRemoteMode(), 'remote', 'an accepted save turns remote sync back on');
+    assert.notEqual(browserProjectOwnership('owned')?.baseRevision, 'r0', 'the accepted revision is adopted');
+    assert.equal(local.has(PENDING_KEYS_KEY), false);
+    assertNoRecovery('a transient failure forks nothing');
+
+    // A real outage: edits stay local and pending through a reconnect that is
+    // not a save, then the next save lands them in the original project.
+    await start();
+    down = true;
+    await assert.rejects(kvSet(key, docNamed('offline-1')));
+    await kvSet(key, docNamed('offline-2'));
+    await kvSet('setting', 'offline');
+    assert.deepEqual(local.get(PENDING_KEYS_KEY), [key, 'setting']);
+    down = false;
+    assert.equal(await kvGet('setting'), 'offline');
+    assert.equal(kvRemoteMode(), 'local', 'reads wait for the cooldown before reconnecting');
+    try {
+      Date.now = () => realNow() + 10_000;
+      assert.deepEqual(await kvGet(key), docNamed('offline-2'), 'a reconnect keeps serving the pending edits');
+    } finally { Date.now = realNow; }
+    assert.equal(kvRemoteMode(), 'remote', 'reads reconnect after the cooldown');
+    assert.equal(srv.setting, 'offline', 'a reconnect uploads ordinary pending keys');
+    assert.deepEqual(local.get(PENDING_KEYS_KEY), [key], 'the owned document stays pending');
+    assertNoRecovery('a reconnect never forks a pending document');
+    await kvSet(key, docNamed('online'));
+    assert.deepEqual(srv[key], docNamed('online'));
+    assert.equal(local.has(PENDING_KEYS_KEY), false);
+    resetSharedKvMemory();
+    await kvGet('projects');
+    assertNoRecovery('the next launch has nothing to recover');
+
+    // Ownership really lost while offline: report it and keep the edits.
+    await start();
+    down = true;
+    await assert.rejects(kvSet(key, docNamed('offline-1')));
+    await kvSet(key, docNamed('offline-2'));
+    down = false;
+    srv[ownershipKey] = { ownerId: 'other', epoch: 2 };
+    await assert.rejects(kvSet(key, docNamed('offline-3')), /Another editor/);
+    assert.deepEqual(local.get(key), docNamed('offline-3'), 'a rejected save never overwrites offline edits');
+    assert.deepEqual(local.get(PENDING_KEYS_KEY), [key]);
+    assert.deepEqual(srv[key], docNamed('server'));
   }
 } finally {
   resetSharedKvMemory();

@@ -26,8 +26,8 @@ import {
 } from './sharedKvPending';
 import { recoverUnmergedProjects } from './sharedKvRecovery';
 import {
-  requestEntry, requestMerge, requestMutation, requestProjectDocumentMutation,
-  requestSnapshot, validMutationResponse, type EntryResponse,
+  isAuthError, requestEntry, requestKeys, requestMerge, requestMutation,
+  requestProjectDocumentMutation, requestSnapshot, validMutationResponse, type EntryResponse,
 } from './sharedKvRequests';
 export type { SharedKvBackend } from './sharedKvLocal';
 type AgentRuntimeWriteRequest = Extract<ProjectStoreRequest, { operation: 'agent-runtime-write' }>;
@@ -39,6 +39,9 @@ let remoteCache: Record<string, unknown> | null = null;
 // is silently deleted on the next load.
 const remoteKnown = new Set<string>();
 let readyPromise: Promise<void> | undefined;
+let reconnecting: Promise<void> | undefined;
+const RECONNECT_COOLDOWN_MS = 3_000;
+let disabledAt = 0;
 let projectMigrationPending = false;
 const canSync = (): boolean => !injectedBackend && projectStoreRemoteAvailable();
 export function configureSharedKvBackend(backend: SharedKvBackend | undefined): void {
@@ -47,13 +50,16 @@ export function configureSharedKvBackend(backend: SharedKvBackend | undefined): 
   remoteKnown.clear();
   locallyPendingKeys.clear();
   projectMigrationPending = false;
-  readyPromise = undefined;
+  readyPromise = reconnecting = undefined;
+  disabledAt = 0;
 }
 function cacheEntry(key: string, entry: EntryResponse): void {
+  // Only bootstrap turns remote sync back on: it also merges the pending keys.
+  if (!remoteCache) return;
   remoteKnown.add(key);
   remoteCache = entry.found
     ? { ...remoteCache, [key]: entry.value }
-    : Object.fromEntries(Object.entries(remoteCache ?? {}).filter(([name]) => name !== key));
+    : Object.fromEntries(Object.entries(remoteCache).filter(([name]) => name !== key));
 }
 async function fetchRemoteEntry(key: string): Promise<void> {
   const entry = await requestEntry(key);
@@ -112,7 +118,7 @@ export async function kvUpdateAgentRunLease(
   return result;
 }
 
-async function bootstrap(): Promise<void> {
+async function bootstrap(isReconnect = false): Promise<void> {
   if (!canSync()) return;
   let projects: EntryResponse;
   try {
@@ -124,22 +130,15 @@ async function bootstrap(): Promise<void> {
     if ((!migrated || !projects.found || locallyPendingKeys.size > 0) && canWrite) {
       try {
         const onlyPending = Boolean(migrated) && projects.found;
-        let remoteKeys: Set<string> | undefined;
-        if (!onlyPending && projects.found) {
-          try {
-            const listed = await requestProjectStore({ operation: 'keys' }) as { keys?: unknown };
-            if (Array.isArray(listed?.keys)) {
-              remoteKeys = new Set(listed.keys.filter((k): k is string => typeof k === 'string'));
-            }
-          } catch {
-            // Fall back to full local merge if keys listing is unavailable.
-          }
-        }
-        const local = await localEntriesToMerge(onlyPending, remoteKeys);
+        // Fall back to full local merge if keys listing is unavailable.
+        const listed = !onlyPending && projects.found ? await requestKeys().catch(() => undefined) : undefined;
+        const local = await localEntriesToMerge(onlyPending, listed && new Set(listed));
         if (Object.keys(local).length > 0) {
-          const result = await recoverUnmergedProjects(
-            local, await requestMerge(local, [...locallyPendingKeys].filter(isProjectDocumentKey)),
-            locallyPendingKeys,
+          const merged = await requestMerge(local, [...locallyPendingKeys].filter(isProjectDocumentKey));
+          // Mid-session the editor still owns its unmerged document: leave it
+          // pending for the next save instead of forking a recovery copy.
+          const result = isReconnect ? { snapshot: merged, recovered: new Set<string>() } : await recoverUnmergedProjects(
+            local, merged, locallyPendingKeys,
             (entries) => requestMerge(entries, Object.keys(entries).filter(isProjectDocumentKey)),
             requestEntry,
           );
@@ -181,11 +180,20 @@ async function bootstrap(): Promise<void> {
 async function ready(): Promise<void> {
   readyPromise ??= bootstrap();
   await readyPromise;
+  if (reconnecting || (!remoteCache && canSync() && Date.now() - disabledAt >= RECONNECT_COOLDOWN_MS)) {
+    await reconnect();
+  }
+}
+
+function reconnect(): Promise<void> {
+  reconnecting ??= bootstrap(true).finally(() => { reconnecting = undefined; });
+  return reconnecting;
 }
 
 async function disableRemote(): Promise<void> {
   remoteCache = null;
   remoteKnown.clear();
+  disabledAt = Date.now();
 }
 
 // Fresh reads hit the network, but a short TTL cache absorbs repeated reads
@@ -242,8 +250,7 @@ export async function kvGetLocalFirst<T>(key: string): Promise<T | undefined> {
 
 export async function kvAdoptAuthoritativeValue(key: string, value: unknown): Promise<void> {
   await localSet(key, value);
-  remoteKnown.add(key);
-  remoteCache = { ...(remoteCache ?? {}), [key]: value };
+  cacheEntry(key, { found: true, value });
 }
 
 export function kvForgetCachedAgentSessionEntries(projectId: string): void {
@@ -256,9 +263,7 @@ export function kvForgetCachedAgentSessionEntries(projectId: string): void {
   // Never turn a null remoteCache into an empty object: {} is truthy and
   // makes later kvSet/kvGet take the remote branch (and fail) in
   // environments that never bootstrapped a remote store.
-  remoteCache = remoteCache === null
-    ? null
-    : Object.fromEntries(Object.entries(remoteCache).filter(([key]) => !isSessionEntry(key)));
+  remoteCache &&= Object.fromEntries(Object.entries(remoteCache).filter(([key]) => !isSessionEntry(key)));
   for (const key of [...freshCache.keys()]) {
     if (isSessionEntry(key)) freshCache.delete(key);
   }
@@ -300,19 +305,18 @@ async function setProjectDocument(key: string, value: unknown): Promise<void> {
     if (!injectedBackend) await markPendingKey(key);
     return;
   }
-  if (!remoteCache) {
-    // The remote bootstrap failed (desktop IPC / server briefly unreachable).
-    // Fall back to a local write marked as pending so a later successful
-    // bootstrap merge carries it into the shared store — the same offline
-    // semantics as kvGet's local read fallback. Never hard-fail the editor.
-    await localSet(key, value);
-    await markPendingKey(key);
-    return;
-  }
   const projectId = key.slice('project:'.length);
   let ownership = browserProjectOwnership(projectId);
-  const local = await localGet<unknown>(key);
-  if (!ownership && local !== undefined) {
+  const offline = !remoteCache;
+  // Offline saves stay local and pending, never hard-failing the editor. With
+  // ownership the server is still tried first: only an owned write can land the
+  // edits in the original project, a later merge would fork a recovery copy.
+  const saveOffline = async (): Promise<void> => {
+    await localSet(key, value);
+    await markPendingKey(key);
+  };
+  if (offline && !ownership) return saveOffline();
+  if (!ownership && await localGet<unknown>(key) !== undefined) {
     ownership = await waitForBrowserProjectOwnership(projectId);
     if (!ownership) throw new Error('Project was not saved because editing rights have not been registered');
   }
@@ -331,10 +335,14 @@ async function setProjectDocument(key: string, value: unknown): Promise<void> {
     result = await requestProjectDocumentMutation(request);
   } catch (error) {
     await disableRemote();
+    // A 4xx is an answer, not an outage: report it like an online save would.
+    if (offline && !isAuthError(error)) return saveOffline();
     throw error;
   }
   if (!result.accepted) {
-    await cacheMutation(key, result);
+    // Never replace unsynced offline edits with the server copy.
+    if (locallyPendingKeys.has(key)) await saveOffline();
+    else await cacheMutation(key, result);
     throw new Error('Another editor updated this project. Refresh the page and try again.');
   }
   if (!result.found || typeof result.currentRevision !== 'string') {
@@ -348,6 +356,7 @@ async function setProjectDocument(key: string, value: unknown): Promise<void> {
   }
   await cacheMutation(key, result);
   await clearPendingKey(key);
+  if (offline) await reconnect();
 }
 
 export async function kvSet(key: string, value: unknown): Promise<void> {
@@ -378,8 +387,7 @@ export async function kvSet(key: string, value: unknown): Promise<void> {
   if (isVersionHistoryKey(key)) await localDel(key);
   else await localSet(key, value);
   await clearPendingKey(key);
-  remoteKnown.add(key);
-  remoteCache = { ...remoteCache, [key]: value };
+  cacheEntry(key, { found: true, value });
 }
 
 export async function kvDel(key: string): Promise<void> {
@@ -420,8 +428,8 @@ async function purgeLocalProjectEntries(projectId: string): Promise<void> {
 }
 
 function forgetRemoteProjectEntries(projectId: string): void {
-  remoteCache = Object.fromEntries(
-    Object.entries(remoteCache ?? {}).filter(([key]) =>
+  remoteCache &&= Object.fromEntries(
+    Object.entries(remoteCache).filter(([key]) =>
       projectIdFromProjectStoreKey(key) !== projectId),
   );
   for (const key of remoteKnown) {
@@ -454,19 +462,13 @@ export function kvRemoteMode(): 'remote' | 'local' {
   return remoteCache ? 'remote' : 'local';
 }
 
-function isAuthError(error: unknown): error is Error & { status: number } {
-  if (!(error instanceof Error)) return false;
-  const status = Reflect.get(error, 'status');
-  return typeof status === 'number' && status >= 400 && status < 500;
-}
-
 export async function kvKeys(): Promise<string[]> {
   await ready();
   if (remoteCache) {
     try {
-      const response = await requestProjectStore({ operation: 'keys' }) as { keys?: unknown };
-      if (Array.isArray(response?.keys)) {
-        const all = new Set<string>(response.keys.filter((k): k is string => typeof k === 'string'));
+      const listed = await requestKeys();
+      if (listed) {
+        const all = new Set<string>(listed);
         for (const key of locallyPendingKeys) all.add(key);
         // A listing proves which keys are gone, not that the rest were fetched:
         // marking them known would stop kvGetLocalFirst from ever loading them.
@@ -490,10 +492,6 @@ export async function kvKeys(): Promise<string[]> {
 /** Test helper: reset the Node fallback shared by all persistence modules. */
 export function resetSharedKvMemory(): void {
   resetLocalKvMemory();
-  remoteCache = null;
-  remoteKnown.clear();
-  locallyPendingKeys.clear();
-  readyPromise = undefined;
-  projectMigrationPending = false;
+  configureSharedKvBackend(undefined);
   resetProjectStoreTransport();
 }

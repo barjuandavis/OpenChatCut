@@ -47,6 +47,18 @@ export async function requestEntry(key: string): Promise<EntryResponse> {
   return value;
 }
 
+/** Undefined when the server has no key listing. */
+export async function requestKeys(): Promise<string[] | undefined> {
+  const { keys } = await requestProjectStore({ operation: 'keys' }) as { keys?: unknown };
+  return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === 'string') : undefined;
+}
+
+export function isAuthError(error: unknown): error is Error & { status: number } {
+  if (!(error instanceof Error)) return false;
+  const status = Reflect.get(error, 'status');
+  return typeof status === 'number' && status >= 400 && status < 500;
+}
+
 export function validMutationResponse(value: unknown): value is ProjectStoreMutationResponse {
   return isRecord(value)
     && typeof value.accepted === 'boolean'

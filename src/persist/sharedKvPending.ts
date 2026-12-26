@@ -7,8 +7,8 @@ export const isProjectDocumentKey = (key: string): boolean => /^project:[a-zA-Z0
 export const isVersionHistoryKey = (key: string): boolean =>
   key.startsWith('version:') || key.startsWith('versions:');
 
+/** Adds to the in-memory set: a reconnect must not forget keys marked while offline. */
 export async function loadPendingKeys(): Promise<void> {
-  locallyPendingKeys.clear();
   const saved = await localGet<unknown>(PENDING_KEYS_KEY);
   if (!Array.isArray(saved)) return;
   for (const key of saved) {

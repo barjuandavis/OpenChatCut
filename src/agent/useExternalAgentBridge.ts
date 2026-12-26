@@ -72,6 +72,19 @@ export interface ExternalProposalController {
   confirmGuard: (id: string, allow: boolean) => void;
 }
 
+/** Best-effort and bounded: a stuck save must not hold back the caller. */
+async function settleProjectSaves(projectId: string): Promise<void> {
+  try {
+    const { flushProjectSaves } = await import('../persist/projectStore');
+    await Promise.race([
+      flushProjectSaves(projectId),
+      new Promise<void>((resolve) => setTimeout(resolve, 10_000)),
+    ]);
+  } catch {
+    // The save queue reports its own failures.
+  }
+}
+
 export async function executeExternalCall(
   call: ExternalCall,
   runtime: ExternalCallRuntime,
@@ -105,16 +118,7 @@ export async function executeExternalCall(
       // syncs the registry to the committed store revision, and a follow-up MCP
       // session binding against a pre-autosave revision would be rejected as
       // stale by the ownership renew check.
-      try {
-        const { flushProjectSaves } = await import('../persist/projectStore');
-        // Best-effort and bounded: a stuck save must not hold back the result.
-        await Promise.race([
-          flushProjectSaves(call.binding.projectId),
-          new Promise<void>((resolve) => setTimeout(resolve, 10_000)),
-        ]);
-      } catch {
-        // Save flushing is best-effort; the poll loop still converges afterwards.
-      }
+      await settleProjectSaves(call.binding.projectId);
     } catch (error) {
       const failed = failedOutcome(error, controller.signal);
       outcome = failed.outcome;
@@ -266,6 +270,8 @@ async function runBridgeAttempt(
     controller.abort();
     signal.removeEventListener('abort', cancel);
     cancellations.abortAll(controller.signal.reason);
+    // Leaving the editor: the final save needs the ownership released below.
+    if (signal.aborted && ownership) await settleProjectSaves(projectId);
     await unregisterEditorBridge(
       projectId, editorInstanceId,
       ownership?.registrationCapability,
@@ -398,8 +404,8 @@ function useExternalPolling(
     void runBridge(projectId, slot.runtime, abortController.signal, setError);
     return () => {
       window.removeEventListener('pagehide', close);
+      // runBridgeAttempt flushes the final save, then unregisters.
       abortController.abort();
-      close();
     };
   }, [controller.readiness, controller.runtimeRef, projectId, setError]);
 }
