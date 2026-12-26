@@ -1,4 +1,4 @@
-import { openBrowser } from '@remotion/renderer';
+import { openBrowserOffThread } from './open-browser.mjs';
 
 const IDLE_TIMEOUT_MS = 30_000;
 
@@ -59,7 +59,7 @@ function scheduleIdleClose() {
 export async function acquireSharedStillBrowser({
   browserExecutable,
   gl,
-  openBrowserImpl = openBrowser,
+  openBrowserImpl = openBrowserOffThread,
 }) {
   installExitHook();
   clearIdleTimer();

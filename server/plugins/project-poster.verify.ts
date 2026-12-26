@@ -262,6 +262,51 @@ try {
     assert.equal(audioJson.renderedBy, 'none');
     assert.equal(fallbackCalls, 2);
 
+    // 2g'. Identical concurrent requests share one render; an edited document does not join it.
+    const post = (projectId: string, signal?: AbortSignal) => fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+      body: JSON.stringify({ projectId }),
+      signal,
+    });
+    const until = async (done: () => boolean) => {
+      for (let i = 0; i < 200 && !done(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.ok(done(), 'timed out waiting for the poster queue');
+    };
+    const quickRender = deps.renderRemotionPoster;
+    const readEntry = deps.getEntry!;
+    const renders: { finish: () => void; signal?: AbortSignal }[] = [];
+    let reads = 0;
+    deps.getEntry = async (key) => { reads += 1; return readEntry(key); };
+    deps.renderRemotionPoster = (_doc, _timeline, _frame, signal) => new Promise((resolve, reject) => {
+      renders.push({ finish: () => resolve('data:image/jpeg;base64,/9j/shared=='), signal });
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    const leaving = new AbortController();
+    const first = post('text_only', leaving.signal).catch(() => null);
+    const second = post('text_only');
+    await until(() => reads === 2 && renders.length === 1);
+    leaving.abort();
+    await first;
+    docs['project:text_only'] = structuredClone(docs['project:text_only']);
+    (docs['project:text_only'] as { timelines: { fps: number }[] }).timelines[0]!.fps = 25;
+    const edited = post('text_only');
+    await until(() => renders.length === 2);
+    assert.equal(renders[0]!.signal?.aborted, false, 'one requester leaving must not cancel the shared render');
+    renders.forEach((render) => render.finish());
+    assert.equal(((await (await second).json()) as { dataUrl: string }).dataUrl, 'data:image/jpeg;base64,/9j/shared==');
+    assert.equal((await edited).status, 200);
+
+    // The last requester leaving cancels the render.
+    const alone = new AbortController();
+    const abandoned = post('text_only', alone.signal).catch(() => null);
+    await until(() => renders.length === 3);
+    alone.abort();
+    await abandoned;
+    await until(() => renders[2]!.signal?.aborted === true);
+    deps.getEntry = readEntry;
+    deps.renderRemotionPoster = quickRender;
+
     // 2h. Verify exact seekSec passed to ffmpeg extractor: (10 + 20 * 1.5) / 30 = 40 / 30.
     deps.extractFfmpegPoster = async (_path, seekSec) => {
       lastSeekSec = seekSec;
@@ -275,6 +320,7 @@ try {
     assert.equal(spyRes.status, 200);
     assert.ok(typeof lastSeekSec === 'number' && Math.abs(lastSeekSec - (40 / 30)) < 1e-6);
   } finally {
+    server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 } finally {

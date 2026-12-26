@@ -3,7 +3,7 @@
 // Headless Lambda-style render: templates are compiled
 // at render time in headless Chrome exactly as the Player does, so audio muxes
 // natively and no template porting is needed.
-import { makeCancelSignal, openBrowser, RenderInternals, selectComposition, renderMedia, renderStill } from '@remotion/renderer';
+import { makeCancelSignal, RenderInternals, selectComposition, renderMedia, renderStill } from '@remotion/renderer';
 import { randomUUID } from 'node:crypto';
 import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -22,6 +22,7 @@ import {
 } from './performance.mjs';
 import { compensateAacEncoderDelay, remotionFfRunner, rendersRemotionAacTrack } from './aac-encoder-delay.mjs';
 import { renderDirectHardware } from './direct-hardware.mjs';
+import { openBrowserOffThread } from './open-browser.mjs';
 import { assertMaterializedRenderSnapshot, normalizeH264Profile } from './render-contract.mjs';
 import { prepareRenderInputProps } from './render-props.mjs';
 import { resolveRenderTimeout } from './render-timeout.mjs';
@@ -98,7 +99,7 @@ export async function withAbortableCompositionSelection({
   signal,
   selectionOptions,
   run,
-  openBrowserImpl = openBrowser,
+  openBrowserImpl = openBrowserOffThread,
   selectCompositionImpl = selectComposition,
 }) {
   signal?.throwIfAborted();

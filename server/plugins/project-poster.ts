@@ -3,12 +3,14 @@
 // from the store, extracts a 640px JPEG via a single fast ffmpeg call for local
 // video/image items, and falls back to pooled Remotion renderTimelineStills for
 // text/solid/motion-graphic/unreadable items.
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
+import { derivativeQueue } from '../derivative-queue.ts';
 import { isSafeUploadName, resolveUploadFile } from '../media-dir.ts';
 import { ffmpegBin } from '../media-binaries.ts';
-import { ffmpegThreadArgs, spawnMediaProcess } from '../media-process.ts';
+import { ffmpegThreadArgs, killAfterStart, spawnMediaProcess } from '../media-process.ts';
 import {
   projectStoreHttpAuthorized,
   projectStoreReadAuthorized,
@@ -141,7 +143,6 @@ export function extractPosterViaFfmpeg(
     const finish = (cb: () => void) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       cb();
     };
@@ -151,10 +152,7 @@ export function extractPosterViaFfmpeg(
       finish(() => reject(signal?.reason ?? new Error('aborted')));
     };
 
-    const timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch { /* ignore */ }
-      finish(() => resolve(null));
-    }, FFMPEG_POSTER_TIMEOUT_MS);
+    killAfterStart(child, FFMPEG_POSTER_TIMEOUT_MS);
 
     signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout?.on('data', (chunk: Buffer) => { chunks.push(chunk); });
@@ -194,6 +192,26 @@ async function defaultRenderRemotionPoster(
   });
   const base64 = payload.frames[0]?.base64;
   return base64 ? `data:image/jpeg;base64,${base64}` : null;
+}
+
+/**
+ * Identical posters requested at once share one job, and the shared derivative queue bounds how
+ * many run beside imports. The work is cancelled only when its last requester leaves.
+ */
+async function sharedPoster(
+  key: string,
+  signal: AbortSignal,
+  work: (signal: AbortSignal) => Promise<string | null>,
+): Promise<string | null> {
+  signal.throwIfAborted();
+  const lease = derivativeQueue.acquire(`project-poster:${key}`, work, 'urgent');
+  signal.addEventListener('abort', lease.release, { once: true });
+  try {
+    return await lease.promise;
+  } finally {
+    signal.removeEventListener('abort', lease.release);
+    lease.release();
+  }
 }
 
 export async function handleProjectPosterRequest(
@@ -252,7 +270,11 @@ export async function handleProjectPosterRequest(
           ? computeVideoPosterTimestampSec(posterItem, timeline.fps ?? 30)
           : null;
         const extractFfmpeg = deps.extractFfmpegPoster ?? extractPosterViaFfmpeg;
-        const dataUrl = await extractFfmpeg(filePath, seekSec, signal);
+        const dataUrl = await sharedPoster(
+          `${filePath}:${seekSec}`,
+          signal,
+          (jobSignal) => extractFfmpeg(filePath, seekSec, jobSignal),
+        );
         signal.throwIfAborted();
         if (dataUrl) {
           sendJson(res, 200, { dataUrl, renderedBy: 'ffmpeg' });
@@ -262,7 +284,13 @@ export async function handleProjectPosterRequest(
     }
 
     const renderFallback = deps.renderRemotionPoster ?? defaultRenderRemotionPoster;
-    const dataUrl = await renderFallback(stored.value, timeline, posterFrame, signal);
+    // Keyed by content, not project id: a request made after an edit must not join the older render.
+    const revision = createHash('sha1').update(JSON.stringify(stored.value)).digest('hex');
+    const dataUrl = await sharedPoster(
+      `${projectId}:${revision}`,
+      signal,
+      (jobSignal) => renderFallback(stored.value, timeline, posterFrame, jobSignal),
+    );
     signal.throwIfAborted();
     sendJson(res, 200, { dataUrl, renderedBy: 'remotion' });
   } catch (error) {
