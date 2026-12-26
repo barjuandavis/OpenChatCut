@@ -348,7 +348,7 @@ export async function localTranscribePathResumable(
   // user who downloaded only `small` runs `small` instead of being sent to the
   // un-downloaded default tier. One request serves both the resolution and the
   // per-engine readiness check below.
-  const catalog = await fetchLocalAsrCatalog();
+  const catalog = await fetchLocalAsrCatalog(true);
   assertAnyLocalAsrInstalled(catalog ?? undefined);
   const config = chooseAsrConfig(profile, catalog ?? undefined);
   // Each engine needs only its own files (#168), so readiness is checked per
@@ -402,9 +402,9 @@ export function __resetLocalAsrClient(): void {
 
 /**
  * Initialize the configured model in the desktop utility process or browser
- * worker, each only when its own engine files are verified. `catalog` reuses a
- * GET /api/asr-models snapshot the caller already holds. Failures stay silent;
- * a real transcription reports them.
+ * worker, each only when its own engine files are listed (both paths hash them before
+ * loading). `catalog` reuses a GET /api/asr-models snapshot the caller already holds.
+ * Failures stay silent; a real transcription reports them.
  */
 export async function warmUpLocalAsr(catalog?: readonly LocalAsrModelStatus[]): Promise<void> {
   try {

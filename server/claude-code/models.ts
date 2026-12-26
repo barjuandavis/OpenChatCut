@@ -1,8 +1,11 @@
-import { query as sdkQuery, type Options, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import {
+  query as sdkQuery, type Options, type SDKUserMessage, type SpawnedProcess, type SpawnOptions,
+} from '@anthropic-ai/claude-agent-sdk';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ClaudeCodeAgentModel, ClaudeCodeAgentModelsResponse } from '../../shared/claude-code-agent.ts';
+import { OffThreadProcess } from '../off-thread-process.ts';
 import { childEnvironment } from './turn-runner.ts';
 
 /**
@@ -97,6 +100,14 @@ function idlePrompt(signal: AbortSignal): AsyncIterable<SDKUserMessage> {
   };
 }
 
+function spawnClaudeCodeOffThread({ command, args, cwd, env, signal }: SpawnOptions): SpawnedProcess {
+  const child = new OffThreadProcess(command, args, { cwd, env });
+  // Unread output would never let its stream end.
+  child.stderr.resume();
+  signal.addEventListener('abort', () => child.kill(), { once: true });
+  return child;
+}
+
 export interface ClaudeCodeModelsDeps {
   readonly query?: typeof sdkQuery;
 }
@@ -117,6 +128,7 @@ export async function requestClaudeCodeModels(
     tools: [],
     persistSession: false,
     abortController,
+    spawnClaudeCodeProcess: spawnClaudeCodeOffThread,
     ...(claudePath ? { pathToClaudeCodeExecutable: claudePath } : {}),
   };
   const runQuery = deps?.query ?? sdkQuery;

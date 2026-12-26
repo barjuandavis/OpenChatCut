@@ -152,6 +152,37 @@ try {
   }
 }
 
+// The CLI probes wait for the page's own assets: an idle renderer is not enough while they load.
+{
+  const fetchBeforeLoad = globalThis.fetch;
+  const documentBefore = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const windowBefore = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const page = new EventTarget();
+  const probes: string[] = [];
+  try {
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { readyState: 'interactive' } });
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: page });
+    globalThis.fetch = async (input) => {
+      const path = String(input);
+      if (path.endsWith('/status')) probes.push(path);
+      return Response.json(path === '/api/keys' ? {} : { installed: false, version: null, account: null });
+    };
+    const sync = syncAgentBackends(() => true);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.deepEqual(probes, [], 'no CLI probe starts before the page has loaded');
+    page.dispatchEvent(new Event('load'));
+    await sync;
+    assert.deepEqual(probes.toSorted(),
+      ['/api/antigravity/status', '/api/claude-code/status', '/api/codex/status']);
+  } finally {
+    globalThis.fetch = fetchBeforeLoad;
+    for (const [key, descriptor] of Object.entries({ document: documentBefore, window: windowBefore })) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+}
+
 // Claude Code is discovered on app launch, not on the first Settings mount.
 // Regression guard: the Anthropic entries used to reach the model picker only
 // after the user opened Settings and re-detected the CLI by hand, because

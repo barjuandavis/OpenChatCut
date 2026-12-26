@@ -3,8 +3,10 @@
 // accelerated fetch into the shared disk cache; progress is per-file
 // granularity (bytes of completed files / total bytes).
 //
-//   GET  /api/asr-models              → catalog + per-model, per-engine downloaded state
-//                                       (?refresh=1 hashes every file again)
+//   GET  /api/asr-models              → catalog + per-model, per-engine downloaded state;
+//                                       files not hashed yet count when their size matches
+//                                       (?verify=1 waits for their hash, ?refresh=1 hashes
+//                                       every file again)
 //   POST /api/asr-models/download     → { id } start background download
 //   GET  /api/asr-models/download/:id → task status { status, progress, … }
 //   POST /api/asr-models/delete       → { id } remove cached files
@@ -32,6 +34,10 @@ const MAX_JSON = 8 * 1024;
 const tasks = new Map<string, AsrDownloadTask>();
 /** Last sha256 verdict per file group, reused while the files' stat fingerprint holds. */
 const inspections = new Map<string, { fingerprint: string; verified: boolean }>();
+/** Startup reads the catalog; the first hash of its files waits until startup is over. */
+const BACKGROUND_VERIFY_DELAY_MS = 30_000;
+/** Listed on size alone, waiting for their hash in the background. */
+const unverified = new Map<string, () => Promise<unknown>>();
 /** Hashing in progress per `marker\0fingerprint`, shared by every concurrent caller. */
 const hashing = new Map<string, Promise<boolean>>();
 
@@ -157,8 +163,11 @@ async function hashFiles(
   files: readonly AsrModelDownload[],
 ): Promise<boolean> {
   const passed = await readFile(marker, 'utf8').catch(() => '') === fingerprint;
-  const verified = passed || (await Promise.all(files.map((file) =>
-    modelFileVerified(file.destination, file)))).every(Boolean);
+  let verified = true;
+  if (!passed) {
+    // One file at a time: parallel reads fill libuv's four threads, which also serve static assets.
+    for (const file of files) verified = verified && await modelFileVerified(file.destination, file);
+  }
   inspections.set(marker, { fingerprint, verified });
   if (verified && !passed) {
     // Best-effort: without the marker the next launch only hashes again.
@@ -168,14 +177,32 @@ async function hashFiles(
   return verified;
 }
 
+/** Hash the files that were listed on size alone, one tier after another. */
+function verifyInBackground(key: string, verify: () => Promise<unknown>): void {
+  if (unverified.size === 0) {
+    setTimeout(() => {
+      void (async () => {
+        for (const [listed, run] of unverified) {
+          await run().catch(() => undefined);
+          unverified.delete(listed);
+        }
+      })();
+    }, BACKGROUND_VERIFY_DELAY_MS).unref();
+  }
+  if (!unverified.has(key)) unverified.set(key, verify);
+}
+
 /**
  * Whether every file is present with its catalog size and sha256. Hashing is
  * skipped while the files' stat fingerprint matches the last verdict in `marker`.
+ * With `onUnverified`, files that still need a hash count as present and are
+ * reported there instead.
  */
 async function filesVerified(
   marker: string,
   files: readonly AsrModelDownload[],
   signal?: AbortSignal,
+  onUnverified?: () => void,
 ): Promise<boolean> {
   const stats: string[] = [];
   for (const file of files) {
@@ -195,6 +222,10 @@ async function filesVerified(
   const fingerprint = stats.join('|');
   const cached = inspections.get(marker);
   if (cached?.fingerprint === fingerprint) return cached.verified;
+  if (onUnverified && await readFile(marker, 'utf8').catch(() => '') !== fingerprint) {
+    onUnverified();
+    return true;
+  }
   const flightKey = `${marker}\0${fingerprint}`;
   let flight = hashing.get(flightKey);
   if (!flight) {
@@ -213,6 +244,7 @@ export async function inspectAsrModel(
   entry: AsrModelEntry,
   cacheDir = modelCacheDir(),
   signal?: AbortSignal,
+  onUnverified?: () => void,
 ): Promise<AsrModelInspection> {
   throwIfAborted(signal);
   // Adopt a companion an older build stranded before checking it.
@@ -223,8 +255,8 @@ export async function inspectAsrModel(
   // Each engine is judged on its own files only: a missing companion must not
   // hide a complete ONNX export from the browser engine, nor the reverse (#168).
   const [onnxDownloaded, ggmlDownloaded] = await Promise.all([
-    filesVerified(verdictPath(cacheDir, entry, 'onnx'), onnx, signal),
-    ggml.length > 0 ? filesVerified(verdictPath(cacheDir, entry, 'ggml'), ggml, signal) : false,
+    filesVerified(verdictPath(cacheDir, entry, 'onnx'), onnx, signal, onUnverified),
+    ggml.length > 0 ? filesVerified(verdictPath(cacheDir, entry, 'ggml'), ggml, signal, onUnverified) : false,
   ]);
   return {
     onnxDownloaded,
@@ -234,12 +266,19 @@ export async function inspectAsrModel(
   };
 }
 
-function catalogState(cacheDir = modelCacheDir()): Promise<Array<AsrModelInspection & {
+/**
+ * Without `waitForHash`, files not hashed yet are listed as downloaded when their sizes match.
+ * That is enough for a listing, because the downloader has already checked their digest;
+ * a transcription waits.
+ */
+function catalogState(cacheDir = modelCacheDir(), waitForHash = false): Promise<Array<AsrModelInspection & {
   id: string; modelId: string; label: string; sizeLabel: string; language: string;
   task?: AsrDownloadTask;
 }>> {
   return Promise.all(ASR_MODELS.map(async (entry) => {
-    const state = await inspectAsrModel(entry, cacheDir);
+    const state = await inspectAsrModel(entry, cacheDir, undefined, waitForHash ? undefined : () => {
+      verifyInBackground(`${cacheDir}\0${entry.id}`, () => inspectAsrModel(entry, cacheDir));
+    });
     return {
       id: entry.id,
       modelId: entry.modelId,
@@ -360,10 +399,12 @@ export async function handleAsrModelsRequest(
   pathname: string,
 ): Promise<void> {
   if (pathname === '/api/asr-models' && req.method === 'GET') {
-    if (new URL(req.url ?? '/', 'http://localhost').searchParams.get('refresh') === '1') {
+    const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+    const refresh = query.get('refresh') === '1';
+    if (refresh) {
       await Promise.all(ASR_MODELS.map((entry) => forgetInspections(modelCacheDir(), entry)));
     }
-    sendJson(res, 200, { models: await catalogState() });
+    sendJson(res, 200, { models: await catalogState(modelCacheDir(), refresh || query.get('verify') === '1') });
     return;
   }
   if (pathname === '/api/asr-models/download' && req.method === 'POST') {
@@ -420,11 +461,12 @@ export function asrModelsPlugin(): Plugin {
 export function __resetAsrTasks(): void {
   tasks.clear();
   inspections.clear();
+  unverified.clear();
 }
 
-/** Test seam: the GET /api/asr-models rows for `cacheDir`. */
-export function __asrCatalogForVerify(cacheDir: string): ReturnType<typeof catalogState> {
-  return catalogState(cacheDir);
+/** Test seam: the GET /api/asr-models rows for `cacheDir`, with `waitForHash` those of ?verify=1. */
+export function __asrCatalogForVerify(cacheDir: string, waitForHash = false): ReturnType<typeof catalogState> {
+  return catalogState(cacheDir, waitForHash);
 }
 
 /** Test seam: run the real download routine against `cacheDir` with a stand-in transport. */

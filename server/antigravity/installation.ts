@@ -1,8 +1,8 @@
-import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve, sep } from 'node:path';
+import { runCliOffThread } from '../off-thread-process.ts';
 import { cachedCliVersion } from '../provider-probe-cache.ts';
 
 const VERSION_TIMEOUT_MS = 10_000;
@@ -160,18 +160,13 @@ function parseVersion(output: string): string | null {
 
 async function readVersion(path: string): Promise<string | null> {
   const command = antigravityCommand(path, ['--version']);
-  const { promise, resolve: done } = Promise.withResolvers<string | null>();
-  execFile(command.executable, command.args, {
+  const { ok, stdout, stderr } = await runCliOffThread(command.executable, command.args, {
     env: antigravityChildEnvironment(),
-    encoding: 'utf8',
-    timeout: VERSION_TIMEOUT_MS,
+    timeoutMs: VERSION_TIMEOUT_MS,
     maxBuffer: VERSION_OUTPUT_LIMIT,
-    windowsHide: true,
     windowsVerbatimArguments: command.windowsVerbatimArguments,
-  }, (error, stdout, stderr) => {
-    done(error ? null : parseVersion(`${stdout}\n${stderr}`));
   });
-  return promise;
+  return ok ? parseVersion(`${stdout}\n${stderr}`) : null;
 }
 
 export async function inspectAntigravityInstallation(): Promise<AntigravityInstallation> {

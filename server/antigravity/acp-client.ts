@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +21,7 @@ import {
   type ToolCallUpdate,
 } from '@agentclientprotocol/sdk';
 import type { AntigravityAgentModel } from '../../shared/antigravity-agent.ts';
+import { OffThreadProcess } from '../off-thread-process.ts';
 import { antigravityChildEnvironment, antigravityCommand } from './installation.ts';
 
 export { antigravityChildEnvironment };
@@ -232,7 +234,7 @@ export function extractSessionModels(
   };
 }
 
-function killChildTree(child: ChildProcess): void {
+function killChildTree(child: OffThreadProcess): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32' && child.pid !== undefined) {
     try {
@@ -322,12 +324,10 @@ export async function withAntigravityAcpSession<T>(
     throw new Error('Antigravity ACP session aborted.');
   }
   const command = antigravityCommand(agyPath, ANTIGRAVITY_ACP_ARGS);
-  const child = spawn(command.executable, command.args, {
+  const child = new OffThreadProcess(command.executable, command.args, {
     env: antigravityChildEnvironment(),
     cwd,
-    windowsHide: true,
     windowsVerbatimArguments: command.windowsVerbatimArguments,
-    stdio: ['pipe', 'pipe', 'pipe'],
   });
 
   let stderrTail = '';
@@ -390,6 +390,8 @@ export async function withAntigravityAcpSession<T>(
 
   let timeoutHandle: NodeJS.Timeout | undefined;
   try {
+    // A slow process start does not count towards the timeout.
+    await once(child, 'spawn');
     const runPromise = (async () => {
       const initializeResponse = await connection.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,

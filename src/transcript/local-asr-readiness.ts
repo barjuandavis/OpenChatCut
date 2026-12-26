@@ -64,10 +64,13 @@ function parseModelStatus(value: unknown): LocalAsrModelStatus | null {
   };
 }
 
-/** The catalog rows, or null when the catalog cannot be read. */
-export async function fetchLocalAsrCatalog(): Promise<LocalAsrModelStatus[] | null> {
+/**
+ * The catalog rows, or null when the catalog cannot be read. `verified` waits until every
+ * installed file is hashed, which can take half a minute the first time.
+ */
+export async function fetchLocalAsrCatalog(verified = false): Promise<LocalAsrModelStatus[] | null> {
   try {
-    const response = await fetch('/api/asr-models', { cache: 'no-store' });
+    const response = await fetch(verified ? '/api/asr-models?verify=1' : '/api/asr-models', { cache: 'no-store' });
     if (!response.ok) return null;
     const body: unknown = await response.json();
     if (typeof body !== 'object' || body === null || !('models' in body)
@@ -83,7 +86,7 @@ export async function fetchLocalAsrCatalog(): Promise<LocalAsrModelStatus[] | nu
 
 /** The catalog row of `modelId`, or null when unknown (catalog unreadable or tier not listed). */
 export async function fetchLocalAsrModelStatus(modelId: string): Promise<LocalAsrModelStatus | null> {
-  return (await fetchLocalAsrCatalog())?.find((model) => model.modelId === modelId) ?? null;
+  return (await fetchLocalAsrCatalog(true))?.find((model) => model.modelId === modelId) ?? null;
 }
 
 function browserEngineMissingDetail(

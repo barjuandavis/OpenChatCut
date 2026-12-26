@@ -52,7 +52,7 @@ let catalogRows: unknown[] = [];
 let decodedSources = 0;
 const originalFetch = globalThis.fetch;
 globalThis.fetch = (async (input: RequestInfo | URL) => {
-  if (String(input) === '/api/asr-models') {
+  if (String(input) === '/api/asr-models?verify=1') {
     return new Response(JSON.stringify({ models: catalogRows }), { status: 200 });
   }
   // Only the browser engine fetches the source itself (to decode it); a 404

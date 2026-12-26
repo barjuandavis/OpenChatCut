@@ -16,6 +16,7 @@ import {
 } from '../claude-code/installation.ts';
 import { FALLBACK_CLAUDE_CODE_MODELS, listClaudeCodeModels } from '../claude-code/models.ts';
 import { childEnvironment, runClaudeCodeTurn } from '../claude-code/turn-runner.ts';
+import { runCliOffThread } from '../off-thread-process.ts';
 
 const JSON_BODY_LIMIT = 4 * 1024 * 1024;
 const AUTH_STATUS_TIMEOUT_MS = 8_000;
@@ -120,30 +121,21 @@ function accountSummary(value: Record<string, unknown>): ClaudeCodeAccountSummar
 }
 
 async function readAuthStatus(claudePath: string): Promise<ClaudeCodeAccountSummary | null> {
-  const { execFile } = await import('node:child_process');
   const { claudeCodeCommand } = await import('../claude-code/command.ts');
   const command = claudeCodeCommand(claudePath, ['auth', 'status', '--json']);
-  const { promise, resolve } = Promise.withResolvers<ClaudeCodeAccountSummary | null>();
-  execFile(command.executable, command.args, {
-    encoding: 'utf8',
+  const { stdout } = await runCliOffThread(command.executable, command.args, {
     env: childEnvironment(),
-    timeout: AUTH_STATUS_TIMEOUT_MS,
+    timeoutMs: AUTH_STATUS_TIMEOUT_MS,
     maxBuffer: 64 * 1024,
-    windowsHide: true,
     windowsVerbatimArguments: command.windowsVerbatimArguments,
-  }, (_error, stdout) => {
-    try {
-      const parsed = object(JSON.parse(stdout));
-      if (parsed && typeof parsed.loggedIn === 'boolean') {
-        resolve(accountSummary(parsed));
-        return;
-      }
-    } catch {
-      // Unparseable or empty output — treat as unreadable status.
-    }
-    resolve(null);
   });
-  return promise;
+  try {
+    const parsed = object(JSON.parse(stdout));
+    if (parsed && typeof parsed.loggedIn === 'boolean') return accountSummary(parsed);
+  } catch {
+    // Unparseable or empty output — treat as unreadable status.
+  }
+  return null;
 }
 
 async function claudeCodeStatus(): Promise<ClaudeCodeAgentStatus> {
