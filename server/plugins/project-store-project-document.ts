@@ -1,8 +1,9 @@
+import { setImmediate as nextTick } from 'node:timers/promises';
 import type {
   ProjectDocumentMutationResponse,
   ProjectStoreRequest,
 } from '../../shared/project-store-transport.ts';
-import { revisionOf } from '../../src/agent/external-edit-session.ts';
+import { revisionOfInSlices } from '../../src/agent/external-edit-session.ts';
 import type { ProjectDoc } from '../../src/editor/types.ts';
 import { runProjectMigrations } from '../../src/persist/migrations/index.ts';
 import {
@@ -56,12 +57,13 @@ async function createProjectDocument(
   store: LockedProjectStore,
   request: ProjectDocumentWriteRequest,
   project: ProjectDoc,
+  revision: string,
 ): Promise<ProjectDocumentMutationResponse> {
   const projectId = request.key.slice('project:'.length);
   const ownership = await store.readEntry(projectEditOwnershipKey(projectId));
   if (ownership.found) return mutationResponse({ found: false }, false);
   await store.writeEntryExact(request.key, project);
-  return mutationResponse({ found: true, value: project }, true, revisionOf(project));
+  return mutationResponse({ found: true, value: project }, true, revision);
 }
 
 async function updateProjectDocument(
@@ -69,6 +71,7 @@ async function updateProjectDocument(
   request: ProjectDocumentUpdateRequest,
   current: StoredEntryValue,
   project: ProjectDoc,
+  nextRevision: string,
   projectId: string,
 ): Promise<ProjectDocumentMutationResponse> {
   const ownershipKey = projectEditOwnershipKey(projectId);
@@ -83,7 +86,6 @@ async function updateProjectDocument(
   if (!projectEditOwnershipMatches(ownership.value, claim)) {
     return mutationResponse(current, false, request.expectedRevision);
   }
-  const nextRevision = revisionOf(project);
   try {
     await store.writeEntryExact(request.key, project);
     await store.writeEntryExact(
@@ -106,21 +108,26 @@ async function updateProjectDocument(
 export function createProjectDocumentStoreOperation(withStoreLock: WithStoreLock) {
   return async (request: ProjectDocumentWriteRequest): Promise<ProjectDocumentMutationResponse> => (
     withStoreLock(async (store) => {
-      const current = await store.readEntry(request.key);
-      const currentDoc = current.found ? normalizedProject(current.value) : null;
-      if (current.found && !currentDoc) {
-        throw new Error('stored project document is corrupt or unsupported');
-      }
       // CAS removed: writes are serialized by the store lock (single local
       // instance); the revision still increments for audit/ordering but is
       // no longer compared against the request's expected revision, so a
       // concurrent save can no longer fail with a revision mismatch.
       const project = normalizedProject(request.value);
       if (!project) throw new Error('project document CAS value is invalid or unsupported');
+      // In the desktop app this is Electron's main process, so yield between the heavy steps.
+      // The store lock keeps other mutations out; the ownership check and the writes that
+      // depend on it still run in one turn, after the last yield.
+      const revision = await revisionOfInSlices(project, nextTick);
+      await nextTick();
+      const current = await store.readEntry(request.key);
+      if (current.found && !normalizedProject(current.value)) {
+        throw new Error('stored project document is corrupt or unsupported');
+      }
+      await nextTick();
       const projectId = request.key.slice('project:'.length);
       return current.found
-        ? updateProjectDocument(store, request as ProjectDocumentUpdateRequest, current, project, projectId)
-        : createProjectDocument(store, request, project);
+        ? updateProjectDocument(store, request as ProjectDocumentUpdateRequest, current, project, revision, projectId)
+        : createProjectDocument(store, request, project, revision);
     })
   );
 }

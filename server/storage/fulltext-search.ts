@@ -113,20 +113,34 @@ function textOfProject(value: unknown): { captions: string; transcript: string }
   };
 }
 
-/** Index (or refresh) one store key's searchable content. Hash-gated. */
+interface SearchRow { kind: SearchHit['kind']; ref: string; text: string }
+
+function searchRows(key: string, value: unknown): SearchRow[] {
+  if (key.startsWith('chat:')) {
+    return textOfChat(value).map((row) => ({ kind: 'chat', ref: `${key}:${row.ref}`, text: row.text }));
+  }
+  const { captions, transcript } = textOfProject(value);
+  return [
+    { kind: 'caption', ref: `${key}:captions`, text: captions },
+    { kind: 'transcript', ref: `${key}:transcript`, text: transcript },
+  ];
+}
+
+/** Index (or refresh) one store key's searchable content. The gate hashes only the text that
+ * gets indexed: a project's full JSON repeats its transcript in every clip (tens of megabytes)
+ * and differs on every autosave, so hashing that was slow and never skipped a rebuild. */
 export function indexStoreKey(key: string, value: unknown): void {
+  if (!key.startsWith('chat:') && !key.startsWith('project:')) return;
   const db = openSearchConnection();
   if (!db) return;
-  if (!key.startsWith('chat:') && !key.startsWith('project:')) return;
-  const digest = sha256(JSON.stringify(value ?? null));
+  const rows = searchRows(key, value);
+  const digest = sha256(JSON.stringify(rows));
   const state = db.prepare(`SELECT sha256 FROM ${STATE_TABLE} WHERE k = ?`).get(key) as
     | { sha256: string }
     | undefined;
   if (state && state.sha256 === digest) return;
 
-  const projectId = key.startsWith('chat:')
-    ? key.slice('chat:'.length)
-    : key.slice('project:'.length);
+  const projectId = key.slice(key.indexOf(':') + 1);
 
   db.exec('BEGIN');
   try {
@@ -134,17 +148,9 @@ export function indexStoreKey(key: string, value: unknown): void {
     const insert = db.prepare(
       `INSERT INTO ${FTS_TABLE} (kind, project_id, content, ref) VALUES (?, ?, ?, ?)`,
     );
-    if (key.startsWith('chat:')) {
-      for (const row of textOfChat(value)) {
-        const content = segmentForIndex(row.text);
-        if (content) insert.run('chat', projectId, content, `${key}:${row.ref}`);
-      }
-    } else {
-      const { captions, transcript } = textOfProject(value);
-      const captionContent = segmentForIndex(captions);
-      if (captionContent) insert.run('caption', projectId, captionContent, `${key}:captions`);
-      const transcriptContent = segmentForIndex(transcript);
-      if (transcriptContent) insert.run('transcript', projectId, transcriptContent, `${key}:transcript`);
+    for (const { kind, ref, text } of rows) {
+      const content = segmentForIndex(text);
+      if (content) insert.run(kind, projectId, content, ref);
     }
     db.prepare(
       `INSERT INTO ${STATE_TABLE} (k, sha256) VALUES (?, ?)
