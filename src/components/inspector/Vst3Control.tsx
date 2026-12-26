@@ -24,7 +24,8 @@ export function Vst3Control({ item, onChange }: {
   const pendingScanRef = useRef<Vst3Effect[] | null>(null);
   const host = typeof window === 'undefined' ? undefined : window.openChatCutDesktop;
   const canRender = host?.platform === 'win32' && !!host.listVst3Effects;
-  if (!canRender && !item.processedAudioSrc) return null;
+  const rendered = !!item.processedAudioSrc && !item.voiceCleanup;
+  if (!canRender && !rendered) return null;
   const { effects, selected, values } = scanState;
   const effect = effects.find((entry) => entry.id === selected);
 
@@ -68,7 +69,7 @@ export function Vst3Control({ item, onChange }: {
 
   return <>
     <SectionLabel>{t('VST3 effects')}</SectionLabel>
-    {item.processedAudioSrc && <>
+    {rendered && <>
       <button type="button" className="cc-insp-btn" disabled={applying}
         onClick={() => void runApply(async () => { await onChange(item, undefined); })}>
         {t('Remove rendered effect')}
@@ -102,6 +103,7 @@ export function Vst3Control({ item, onChange }: {
         </div>
         <p className="cc-insp-muted" role="note">
           {t('Renders from the original audio. Replaces the current effect and clears voice isolation and audio normalization.')}
+          {item.voiceCleanup && <> {t('It also turns off Echo reduction and Enhance voice.')}</>}
         </p>
         <button className="cc-insp-btn" type="button" disabled={applying} onClick={() => void runApply(async () => {
           const receipt = await renderVst3(host, item.src!, effect.id, values);

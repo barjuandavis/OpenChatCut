@@ -30,7 +30,7 @@ export function IsolateVoiceControl({
   const [strength, setStrength] = useState(item.denoiseStrength ?? 70);
   const active = Boolean(item.denoisedSrc);
   const canApply = Boolean(item.src?.startsWith('/media/uploads/'));
-  const hasVst3 = Boolean(item.processedAudioSrc);
+  const hasVst3 = Boolean(item.processedAudioSrc && !item.voiceCleanup);
   const hasNorm = Boolean(item.normalizedAudioSrc);
   const clearNotice = hasVst3 && hasNorm
     ? (active
@@ -104,6 +104,11 @@ export function IsolateVoiceControl({
       </div>
       {clearNotice && (
         <div className="cc-insp-muted" role="note" style={{ fontSize: 10, marginTop: 4 }}>{clearNotice}</div>
+      )}
+      {item.voiceCleanup && (
+        <div className="cc-insp-muted" role="note" style={{ fontSize: 10, marginTop: 4 }}>
+          {t('Changing voice isolation turns off Echo reduction and Enhance voice.')}
+        </div>
       )}
       {err && (
         <div style={{ fontSize: 10, color: 'var(--cc-danger, #f66)', marginTop: 4 }}>{err}</div>

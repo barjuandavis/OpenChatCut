@@ -15,6 +15,7 @@ import type {
   TimelineItem,
   TransitionItem,
   TransitionType,
+  VoiceCleanup,
   ZoomEffect,
 } from '../../editor/types';
 import type { FlexCropEdge } from '../../editor/flexCrop';
@@ -54,6 +55,12 @@ export interface NormalizeAudioControlProps {
   onCancel: () => void;
 }
 
+export interface VoiceCleanupControlProps {
+  /** The change being rendered now, and the clips it is for. */
+  pending: { itemIds: readonly string[]; patch: Partial<VoiceCleanup> } | null;
+  onChange: (items: readonly TimelineItem[], patch: Partial<VoiceCleanup>) => Promise<void>;
+}
+
 export interface InspectorPanelProps {
   templates: Tpl[];
   selectedItem: TimelineItem | null;
@@ -68,6 +75,7 @@ export interface InspectorPanelProps {
   onCollapsedChange: (collapsed: boolean) => void;
   onItemPropChange: (key: string, value: unknown) => void;
   normalizeAudio?: NormalizeAudioControlProps;
+  voiceCleanup?: VoiceCleanupControlProps;
   onItemVolumeChange: (volume: number) => void;
   onItemFadeChange: (fade: FadePatch) => void;
   onItemMotionChange?: (motion: { entrance?: ClipMotionPreset | null; exit?: ClipMotionPreset | null }) => void;

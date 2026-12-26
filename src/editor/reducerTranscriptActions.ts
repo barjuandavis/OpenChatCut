@@ -212,7 +212,7 @@ export function applyTranscriptAction(s: TimelineState, a: Action): TimelineStat
         return {
           ...s,
           items: s.items.map((item) =>
-            item.id === a.id ? { ...item, normalizedAudioSrc: undefined, normalizedAudioStartFrame: undefined, denoisedSrc: null, denoiseStrength: null } : item,
+            item.id === a.id ? { ...item, processedAudioSrc: undefined, voiceCleanup: undefined, normalizedAudioSrc: undefined, normalizedAudioStartFrame: undefined, denoisedSrc: null, denoiseStrength: null } : item,
           ),
         };
       }
@@ -225,6 +225,7 @@ export function applyTranscriptAction(s: TimelineState, a: Action): TimelineStat
             ? {
                 ...item,
                 processedAudioSrc: undefined,
+                voiceCleanup: undefined,
                 normalizedAudioSrc: undefined,
                 normalizedAudioStartFrame: undefined,
                 denoisedSrc: a.denoisedSrc,

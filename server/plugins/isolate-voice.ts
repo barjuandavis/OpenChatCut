@@ -22,13 +22,13 @@ const MAX_JSON = 8 * 1024;
 const FFMPEG_TIMEOUT_MS = 30 * 60_000;
 export const VOICE_ISOLATION_ENGINE_VERSION = 'ffmpeg-afftdn-v3';
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
+export function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(body));
 }
 
-function readJson(req: IncomingMessage, max = MAX_JSON): Promise<unknown> {
+export function readJson(req: IncomingMessage, max = MAX_JSON): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -52,7 +52,7 @@ function readJson(req: IncomingMessage, max = MAX_JSON): Promise<unknown> {
   });
 }
 
-function uploadNameFromSrc(src: string): string | null {
+export function uploadNameFromSrc(src: string): string | null {
   const clean = decodeURIComponent((src.split('?')[0] ?? '').trim());
   const m = clean.match(/^\/media\/uploads\/([^/]+)$/);
   if (!m) return null;
@@ -85,7 +85,7 @@ export function voiceIsolationArtifactName(
   return `${identity.join('.')}.m4a`;
 }
 
-function runFfmpeg(args: string[], timeoutMs: number): Promise<string> {
+export function runFfmpeg(args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawnMediaProcess(ffmpegBin(), [...ffmpegThreadArgs(), ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
@@ -133,7 +133,8 @@ function filterChains(strength: number): string[] {
   ];
 }
 
-const alignAudio = 'aresample=async=1:first_pts=0';
+/** Put the first audio sample back at its container time, so a render shares the source clock. */
+export const alignAudio = 'aresample=async=1:first_pts=0';
 
 export async function isolateToFile(
   inputPath: string,
@@ -249,12 +250,30 @@ async function vst3Input(req: IncomingMessage, res: ServerResponse) {
   }
 }
 
+/** Move a finished render into the uploads; the returned token lets the client delete an unused one. */
+export async function publishAudioRender(part: string, name: string): Promise<string> {
+  const directory = uploadDir();
+  const output = join(directory, name);
+  const rollbackToken = randomUUID();
+  await enqueueUploadMutation(name, async () => {
+    const identity = await publishPartIfAbsent(part, output);
+    if (!identity) throw new Error('Rendered audio file already exists');
+    try {
+      if (!await writeUploadOwner(directory, name, output, rollbackToken, identity)) {
+        throw new Error('Rendered audio file replaced');
+      }
+    } catch (error) {
+      await deleteLocalUploadIfIdentity(output, identity);
+      throw error;
+    }
+  });
+  return rollbackToken;
+}
+
 async function normalizeAudio(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST' });
   const name = `normalized-${randomUUID()}.m4a`;
-  const directory = uploadDir();
-  const output = join(directory, name);
-  const part = join(directory, `.${randomUUID()}.part.m4a`);
+  const part = join(uploadDir(), `.${randomUUID()}.part.m4a`);
   try {
     const body = await readJson(req, 128 * 1024) as Record<string, unknown>;
     const resolve = (src: unknown) => {
@@ -275,19 +294,7 @@ async function normalizeAudio(req: IncomingMessage, res: ServerResponse) {
     }
     await normalizeAudioFile(input, part, start, end, wet || undefined,
       typeof body.strength === 'number' ? body.strength : undefined, ranges as [number, number][] | undefined);
-    const rollbackToken = randomUUID();
-    await enqueueUploadMutation(name, async () => {
-      const identity = await publishPartIfAbsent(part, output);
-      if (!identity) throw new Error('Normalized file already exists');
-      try {
-        if (!await writeUploadOwner(directory, name, output, rollbackToken, identity)) {
-          throw new Error('Normalized file replaced');
-        }
-      } catch (error) {
-        await deleteLocalUploadIfIdentity(output, identity);
-        throw error;
-      }
-    });
+    const rollbackToken = await publishAudioRender(part, name);
     sendJson(res, 200, { path: `/media/uploads/${name}`, rollbackToken });
   } catch {
     sendJson(res, 422, { error: 'Could not normalize this audio track' });

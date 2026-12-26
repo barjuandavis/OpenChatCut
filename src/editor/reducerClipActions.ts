@@ -69,6 +69,7 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
         normalizedAudioSrc: _normalizedAudioSrc,
         normalizedAudioStartFrame: _normalizedAudioStartFrame,
         processedAudioSrc: _processedAudioSrc,
+        voiceCleanup: _voiceCleanup,
         denoisedSrc: _denoisedSrc,
         denoiseStrength: _denoiseStrength,
         sourceTimecode: _sourceTimecode,
@@ -155,8 +156,10 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
         && (processed || item.normalizedAudioStartFrame === nextStartFrame)
         && !(processed && a.src && (item.denoisedSrc || item.normalizedAudioSrc))) return s;
       const patch = processed
-        ? { processedAudioSrc: a.src, normalizedAudioSrc: undefined, normalizedAudioStartFrame: undefined,
-            ...(a.src && { denoisedSrc: null, denoiseStrength: null }) }
+        ? { processedAudioSrc: a.src, voiceCleanup: a.src ? a.voiceCleanup : undefined,
+            normalizedAudioSrc: undefined, normalizedAudioStartFrame: undefined,
+            // Voice cleanup is rendered from the isolated voice, so turning it off returns to that.
+            ...(a.src && !a.voiceCleanup && { denoisedSrc: null, denoiseStrength: null }) }
         : { normalizedAudioSrc: a.src, normalizedAudioStartFrame: nextStartFrame };
       return { ...s, items: s.items.map((it) => it === item ? { ...it, ...patch } : it) };
     }

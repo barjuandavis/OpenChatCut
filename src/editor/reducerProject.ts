@@ -216,6 +216,7 @@ function projectReduceStep(p: ProjectDoc, a: AnyAction, magnetise: boolean): Pro
             normalizedAudioSrc: _normalizedAudioSrc,
             normalizedAudioStartFrame: _normalizedAudioStartFrame,
             processedAudioSrc: _processedAudioSrc,
+            voiceCleanup: _voiceCleanup,
             denoisedSrc: _staleDenoisedSrc,
             denoiseStrength: _staleDenoiseStrength,
             sourceTimecode: _staleSourceTimecode,

@@ -23,6 +23,7 @@ import type {
   TrackUpdate,
   TransitionItem,
   TransitionType,
+  VoiceCleanup,
   Watermark,
   ZoomEffect,
 } from './types';
@@ -38,7 +39,7 @@ export type Action =
   | { type: 'move'; id: string; track?: TrackId; startFrame?: number }
   | { type: 'retime'; id: string; startFrame?: number; durationInFrames?: number; srcInFrame?: number; ripple?: boolean }
   | { type: 'slip'; id: string; deltaInFrames: number }
-  | { type: 'setProcessedAudio' | 'setNormalizedAudio'; id: string; src: string | undefined; startFrame?: number }
+  | { type: 'setProcessedAudio' | 'setNormalizedAudio'; id: string; src: string | undefined; startFrame?: number; voiceCleanup?: VoiceCleanup }
   | { type: 'setVolume'; id: string; volume: number }
   | { type: 'setFade'; id: string; fadeInFrames?: number; fadeOutFrames?: number }
   | { type: 'setMotion'; id: string; entrance?: ClipMotionPreset | null; exit?: ClipMotionPreset | null }

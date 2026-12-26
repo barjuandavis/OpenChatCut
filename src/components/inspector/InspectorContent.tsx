@@ -16,6 +16,7 @@ import { CaptionAnchorControl } from './CaptionAnchorControl';
 import type { InspectorPanelProps } from './InspectorTypes';
 import { Vst3Control } from './Vst3Control';
 import { NormalizeAudioControl } from './NormalizeAudioControl';
+import { VoiceCleanupControl } from './VoiceCleanupControl';
 import { InspectorSlipControl } from './InspectorSlipControl';
 import { groupInspectorPropSchema } from './inspectorPropSchemaLayout';
 
@@ -224,6 +225,7 @@ function AudioTab({ panel, item, playheadLocal }: InspectorContentProps) {
       {panel.selectedItems.length === 1 && panel.onProcessedAudio && item.src &&
         (item.kind === 'audio' || item.kind === 'video') &&
         <Vst3Control key={`vst3:${item.id}`} item={item} onChange={panel.onProcessedAudio} />}
+      {panel.voiceCleanup && allAudioOrVideo && <><SectionLabel>{t('Voice Cleanup')}</SectionLabel><VoiceCleanupControl items={selection} control={panel.voiceCleanup} /></>}
       {panel.onIsolateVoice && panel.selectedItems.length === 1 && <><SectionLabel>{t('Voice Isolation')}</SectionLabel><IsolateVoiceControl item={item} onIsolate={panel.onIsolateVoice} /></>}
     </>
   );

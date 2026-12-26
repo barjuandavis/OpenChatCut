@@ -1,6 +1,12 @@
 import type { TranscriptCarrier, TranscriptVariant } from '../transcript/types.js';
 import type { TrackId } from './trackTypes.js';
 
+/** Inspector voice switches; both can be on, and a render exists only while one is. */
+export interface VoiceCleanup {
+  echoReduction: boolean;
+  enhanceVoice: boolean;
+}
+
 /** per-clip color/blur adjustments (CSS filter) — special effects (blur)/LUT(color) */
 export interface ClipFilters {
   /** 1 = normal */
@@ -240,8 +246,10 @@ export interface TimelineItem extends TranscriptCarrier {
   multicamAngleId?: string;
   /** 0..1 playback volume (default 1) — audio + video */
   volume?: number;
-  /** Full-length VST3 audio render, aligned to the original media's source clock. */
+  /** Full-length VST3 or voice cleanup render, aligned to the original media's source clock. */
   processedAudioSrc?: string;
+  /** Set when `processedAudioSrc` is a voice cleanup render: the switches it was made with. */
+  voiceCleanup?: VoiceCleanup;
   /** Normalized audio render (compact trimmed .m4a, or legacy full-length .wav). */
   normalizedAudioSrc?: string;
   /** Source frame where `normalizedAudioSrc` begins (0 / undefined for legacy full-length WAVs). */
