@@ -110,50 +110,56 @@ function hashFnv1a(hash: number, text: string): number {
   return hash;
 }
 
-function hashCanonicalValue(value: unknown, hash: number, arrayCache: Map<readonly unknown[], string>): number {
-  if (value === null) return hashFnv1a(hash, 'null');
-  const type = typeof value;
-  if (type === 'string') return hashFnv1a(hash, JSON.stringify(value));
-  if (type === 'number') return hashFnv1a(hash, Number.isFinite(value as number) ? String(value) : 'null');
-  if (type === 'boolean') return hashFnv1a(hash, value ? 'true' : 'false');
-  if (type !== 'object') return hashFnv1a(hash, 'null');
+/** A timeline's clips, as opposed to a transcript's words. */
+const holdsArrays = (value: readonly unknown[]): boolean =>
+  value.some((el) => !!el && typeof el === 'object' && Object.values(el).some(Array.isArray));
+
+/** Emit the canonical JSON of `value` in pieces. A large flat array is one string, cached because
+ * clips share transcripts; an array of clips is not, or the whole timeline would be one string. */
+function emitCanonicalValue(
+  value: unknown,
+  emit: (text: string) => void,
+  arrayCache: Map<readonly unknown[], string>,
+): void {
+  if (value === null || typeof value !== 'object'
+    || (Array.isArray(value) && value.length >= 32 && (arrayCache.has(value) || !holdsArrays(value)))) {
+    emit(canonicalStringOf(value, arrayCache));
+    return;
+  }
   const maybeToJson = (value as { toJSON?: unknown }).toJSON;
   if (typeof maybeToJson === 'function') {
-    return hashCanonicalValue((maybeToJson as () => unknown).call(value), hash, arrayCache);
+    emitCanonicalValue((maybeToJson as () => unknown).call(value), emit, arrayCache);
+    return;
   }
   if (Array.isArray(value)) {
-    if (value.length >= 32) {
-      let cached = arrayCache.get(value);
-      if (cached === undefined) {
-        cached = canonicalStringOf(value, arrayCache);
-        arrayCache.set(value, cached);
-      }
-      return hashFnv1a(hash, cached);
-    }
-    hash = hashFnv1a(hash, '[');
+    emit('[');
     for (let i = 0; i < value.length; i += 1) {
-      if (i > 0) hash = hashFnv1a(hash, ',');
-      const el = value[i];
-      hash = (el === undefined || typeof el === 'function' || typeof el === 'symbol')
-        ? hashFnv1a(hash, 'null')
-        : hashCanonicalValue(el, hash, arrayCache);
+      if (i > 0) emit(',');
+      emitCanonicalValue(value[i], emit, arrayCache);
     }
-    return hashFnv1a(hash, ']');
+    emit(']');
+    return;
   }
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record).sort();
-  hash = hashFnv1a(hash, '{');
+  emit('{');
   let first = true;
   for (let i = 0; i < keys.length; i += 1) {
     const key = keys[i]!;
     const prop = record[key];
     if (prop === undefined || typeof prop === 'function' || typeof prop === 'symbol') continue;
-    if (!first) hash = hashFnv1a(hash, ',');
+    if (!first) emit(',');
     first = false;
-    hash = hashFnv1a(hash, JSON.stringify(key) + ':');
-    hash = hashCanonicalValue(prop, hash, arrayCache);
+    emit(JSON.stringify(key) + ':');
+    emitCanonicalValue(prop, emit, arrayCache);
   }
-  return hashFnv1a(hash, '}');
+  emit('}');
+}
+
+function rememberRevision(doc: ProjectDoc, hash: number): string {
+  const revision = `v${doc.version}-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  revisionCache.set(doc, revision);
+  return revision;
 }
 
 export function revisionOf(doc: ProjectDoc): string {
@@ -162,11 +168,38 @@ export function revisionOf(doc: ProjectDoc): string {
   // Stream canonical JSON directly into FNV-1a while caching large shared arrays
   // (e.g. asset.transcript shared across 100+ clips) so the hash stays bit-for-bit
   // identical to legacy canonicalProjectJson without allocating 50+ MB strings.
-  const arrayCache = new Map<readonly unknown[], string>();
-  const hash = hashCanonicalValue(doc, 0x811c9dc5, arrayCache);
-  const revision = `v${doc.version}-${(hash >>> 0).toString(16).padStart(8, '0')}`;
-  revisionCache.set(doc, revision);
-  return revision;
+  let hash = 0x811c9dc5;
+  emitCanonicalValue(doc, (text) => { hash = hashFnv1a(hash, text); }, new Map());
+  return rememberRevision(doc, hash);
+}
+
+/** Roughly 5 ms of hashing. */
+const REVISION_SLICE_CHARS = 4_000_000;
+
+/** revisionOf() for a host that must stay responsive: the same result, awaiting `tick` between
+ * slices of hashing. The caller must not change `doc` meanwhile. */
+export async function revisionOfInSlices(doc: ProjectDoc, tick: () => Promise<unknown>): Promise<string> {
+  const cached = revisionCache.get(doc);
+  if (cached !== undefined) return cached;
+  // A shared array repeats as the same string, so this holds references, not 50+ MB of text.
+  // ponytail: one piece is never split; do that if a single transcript reaches tens of MB.
+  const slices: string[][] = [[]];
+  let sliced = 0;
+  emitCanonicalValue(doc, (text) => {
+    if (sliced >= REVISION_SLICE_CHARS) {
+      slices.push([]);
+      sliced = 0;
+    }
+    slices.at(-1)!.push(text);
+    sliced += text.length;
+  }, new Map());
+  let hash = 0x811c9dc5;
+  for (const slice of slices) {
+    await tick();
+    // Not a loop here: V8 runs a hot loop inside an async function several times slower.
+    hash = slice.reduce(hashFnv1a, hash);
+  }
+  return rememberRevision(doc, hash);
 }
 
 function normalizedClientName(value: unknown): string {

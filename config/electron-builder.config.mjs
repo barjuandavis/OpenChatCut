@@ -82,6 +82,7 @@ export default {
     'desktop-dist/main.mjs',
     'desktop-dist/app-main.mjs',
     'desktop-dist/preload.cjs',
+    'desktop-dist/project-version-split-worker.mjs',
     ...nativeInferenceWorkers,
     'package.json',
     // Keep only the target compositor; renderer selects its package from process.platform at runtime.

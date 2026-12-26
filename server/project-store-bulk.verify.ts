@@ -12,6 +12,9 @@ const root = mkdtempSync(join(tmpdir(), 'occ-store-bulk-'));
 const restoreHome = isolateVerifyHome(root);
 // Runtime profile is cached at module load; import only after HOME isolation.
 const { executeProjectStoreRequest } = await import('./project-store-transport.ts');
+const { VERSION_SPLIT_WORKER_BYTES } = await import('./project-store-bulk.ts');
+const { revisionOf } = await import('../src/agent/external-edit-session.ts');
+const { runProjectMigrations } = await import('../src/persist/migrations/index.ts');
 const { getStoredEntry, listStoredKeys, mergeStoredEntries } = await import('./plugins/project-store.ts');
 const { DELETED_PROJECTS_KV_KEY } = await import('./storage/sqlite-migration.ts');
 const { searchContent, unindexedStoreKeys } = await import('./storage/fulltext-search.ts');
@@ -113,6 +116,52 @@ try {
   await sqliteWriteEntry('versions:q', [snapshot(1)]);
   assert.deepEqual(await executeProjectStoreRequest({ operation: 'entry', key: 'versions:q' }), { found: false });
   assert.deepEqual((await getStoredEntry('version:q:1-m-v1')).value, snapshot(1));
+
+  // A large array is split by the worker, with the same result; none of its writes run here.
+  const large = Array.from({ length: 4 }, (_, i) => ({ ...snapshot(i + 1), extra: `${i}`.repeat(VERSION_SPLIT_WORKER_BYTES / 2) }));
+  await sqliteWriteEntry('versions:w', [...large, future]);
+  const splitByWorker = executeProjectStoreRequest({ operation: 'entry', key: 'versions:w' });
+  assert.ok(await ticksDuring(splitByWorker) > 0);
+  assert.deepEqual(await splitByWorker, { found: true, value: [future] });
+  for (const entry of large) {
+    const key = `version:w:${entry.createdAt}-${entry.automatic ? 'a' : 'm'}-${entry.id}`;
+    assert.deepEqual((await getStoredEntry(key)).value, entry);
+  }
+
+  // Saving a project whose clips repeat a long transcript hashes tens of megabytes: the loop
+  // keeps running meanwhile, and the revision is the one the editor computes for itself.
+  const words = Array.from({ length: 20_000 }, (_, i) => ({ id: `w${i}`, text: `word${i}`, start: i, end: i + 1 }));
+  const talk = (width: number) => ({
+    ...doc(width),
+    assets: [{ id: 'a', name: 'a', kind: 'video', src: '/a.mp4', durationInFrames: 300, transcript: words }],
+    timelines: [{
+      ...doc(width).timelines[0]!,
+      tracks: [{ id: 'V1', kind: 'video' }],
+      items: Array.from({ length: 40 }, (_, i) => ({
+        id: `c${i}`, name: 'c', kind: 'video', track: 'V1', src: '/a.mp4', sourceAssetId: 'a',
+        startFrame: i * 10, durationInFrames: 10, transcript: words,
+      })),
+    }],
+  });
+  const save = (width: number) => executeProjectStoreRequest({
+    operation: 'project-document-write', key: 'project:talk', expectedRevision: null, value: talk(width),
+  });
+  const saving = save(1);
+  assert.ok(await ticksDuring(saving) >= 5, 'the loop runs while a large project is hashed');
+  const saved = await saving as { accepted: boolean; currentRevision: string };
+  assert.equal(saved.accepted, true);
+  const normalized = runProjectMigrations(talk(1))!.doc;
+  assert.equal(saved.currentRevision, revisionOf(normalized));
+  // Revisions are persisted, so the value itself is a contract: FNV-1a of key-sorted JSON.
+  const canonical = JSON.stringify(normalized, (_key, value: unknown) => (
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value
+  ));
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < canonical.length; i += 1) hash = Math.imul(hash ^ canonical.charCodeAt(i), 0x01000193);
+  assert.equal(saved.currentRevision, `v${normalized.version}-${(hash >>> 0).toString(16).padStart(8, '0')}`);
+  assert.equal(revisionOf(runProjectMigrations((await getStoredEntry('project:talk')).value)!.doc), saved.currentRevision);
 
   // Anything that is not an array is left exactly as it was.
   await sqliteWriteEntry('versions:r', { not: 'an array' });

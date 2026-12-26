@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { isolateVerifyHome } from '../../shared/verify-home.ts';
 
 async function main(): Promise<void> {
@@ -15,7 +16,7 @@ async function main(): Promise<void> {
 
   try {
     // Runtime profile is cached at module load; install the isolated HOME first.
-    const { initializeSqliteProjectStore, resetSqliteStoreForTests, sqliteWriteEntry } = await import('./sqlite-store.ts');
+    const { initializeSqliteProjectStore, resetSqliteStoreForTests, sqliteWriteEntry, storePath } = await import('./sqlite-store.ts');
     const {
       indexStoreKey,
       removeStoreKey,
@@ -69,6 +70,23 @@ async function main(): Promise<void> {
     const transcriptHits = searchContent('转场');
     assert.ok(transcriptHits.some((hit) => hit.kind === 'transcript'),
       'transcript words must be searchable');
+
+    // ── an edit that leaves the text alone must not rebuild the rows ──
+    const probe = new DatabaseSync(storePath(), { readOnly: true });
+    // Changes whenever another connection commits.
+    const commits = () => probe.prepare('PRAGMA data_version').get()?.data_version;
+    const save = (width: number, text: string) => {
+      const before = commits();
+      indexStoreKey('project:gate', {
+        timelines: [{ width, items: [] }], assets: [{ id: 'g', transcript: [{ text }] }],
+      });
+      return commits() !== before;
+    };
+    const writes = [save(1, 'steady'), save(2, 'steady'), save(2, 'changed')];
+    probe.close();
+    assert.deepEqual(writes, [true, false, true], 'only a text edit re-indexes a project');
+    assert.equal(searchContent('changed', { projectId: 'gate' }).length, 1);
+    assert.equal(searchContent('steady', { projectId: 'gate' }).length, 0);
 
     // ── project scoping ──
     const scoped = searchContent('字幕', { projectId: 'project-b' });
