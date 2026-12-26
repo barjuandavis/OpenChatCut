@@ -20,6 +20,8 @@ import {
   type ExportFailureStage,
 } from '../../src/export/exportFailure.ts';
 import type { ExportPlan } from './export-plan.ts';
+import { planFfmpegFastExport } from './export-ffmpeg-plan.ts';
+import { runFfmpegFastExport } from './export-ffmpeg-runner.ts';
 import {
   createRenderProgress,
   exportOutputSize,
@@ -90,6 +92,46 @@ export async function h264RenderOptions(
   return resolveH264RenderOptions(ffmpegBin(), remotionHardwareFfmpegPath(), process.platform, preferredEncoder);
 }
 
+/**
+ * Plain cuts-and-overlays timelines skip the browser and go straight through FFmpeg, already at the
+ * final frame rate. Null means "use Remotion": not eligible, switched off, or failed on the way.
+ */
+async function renderFastExport(
+  plan: ExportPlan,
+  filepath: string,
+  update: UpdateGenerationJob,
+  meta: Record<string, string | number | null>,
+  signal?: AbortSignal,
+): Promise<H264EncoderOutcome | null> {
+  if (process.env.OPENCHATCUT_DISABLE_FFMPEG_FAST_EXPORT === '1') return null;
+  const fast = planFfmpegFastExport(plan);
+  if (!fast.eligible) {
+    console.info(`[export] fast FFmpeg export not used: ${fast.reason}`);
+    return null;
+  }
+  const fastMeta: Record<string, string | number | null> = { ...meta, engine: 'ffmpeg-fast', segments: fast.segments.length };
+  try {
+    return await timePerfSpan({ cat: 'export', op: 'export.render', minMs: 0, meta: fastMeta }, async () => {
+      const { h264Profile } = await h264RenderOptions(plan.media.codec, plan.encoder);
+      const outcome = await runFfmpegFastExport({
+        plan: fast,
+        state: plan.state,
+        output: filepath,
+        encoder: h264Profile?.id ?? 'libx264',
+        videoBitrate: plan.videoBitrate,
+        onProgress: createRenderProgress(update, plan.totalFrames, 90),
+        signal,
+      });
+      fastMeta.encoder = outcome.encoder.id;
+      return outcome;
+    });
+  } catch (error) {
+    signal?.throwIfAborted();
+    console.warn('[export] fast FFmpeg export failed, rendering with Remotion instead:', error instanceof Error ? error.message : String(error));
+    return null;
+  }
+}
+
 export async function renderExportPlan(
   plan: ExportPlan,
   filepath: string,
@@ -116,6 +158,12 @@ export async function renderExportPlan(
       retimeFps: plan.retimeFps ?? null,
       freeMemMB: Math.round(freemem() / 1e6),
     };
+    const fastOutcome = await renderFastExport(plan, filepath, update, renderMeta, signal);
+    signal?.throwIfAborted();
+    if (fastOutcome) {
+      update({ phase: 'finalizing', progress: 99, processedFrames: plan.totalFrames });
+      return fastOutcome;
+    }
     const rendered = await timePerfSpan({ ...perfSpan('export.render'), meta: renderMeta }, async () => {
       const h264Options = await h264RenderOptions(plan.media.codec, plan.encoder);
       // Refined as it becomes known: the attempted encoder, then the one that finished.

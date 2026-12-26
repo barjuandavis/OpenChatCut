@@ -405,6 +405,7 @@ export async function renderClip({
  * @param {unknown} [args.puppeteerInstance] Reused headless browser (when rendering thumbnails in batches
  *   Every cold start of Chrome is too slow); the caller passes in openBrowser once and closes it after use.
  * @param {AbortSignal} [args.signal]
+ * @param {number} [args.pngScale] render transparent PNGs at this scale instead of thumbnail JPEGs
  */
 /** Cap stills per call (contact-sheet path further compresses into one image). */
 const STILL_MAX_FRAMES = 16;
@@ -416,6 +417,7 @@ export async function renderTimelineStills({
   frames,
   puppeteerInstance,
   signal,
+  pngScale,
 }) {
   if (!state || !Array.isArray(state.items)) throw new Error('renderTimelineStills: state.items required');
   if (!Array.isArray(frames) || !frames.length) throw new Error('renderTimelineStills: frames[] required');
@@ -424,7 +426,7 @@ export async function renderTimelineStills({
   if (project) assertMaterializedRenderSnapshot(project, 'renderTimelineStills', timelineId);
   const serveUrl = await getServeUrl();
   signal?.throwIfAborted();
-  const inputProps = serverInputProps({ state, project, timelineId });
+  const inputProps = serverInputProps({ state, project, timelineId, ...(pngScale ? { transparent: true } : {}) });
   // Lease the shared still browser (30 s idle timeout) when caller doesn't pass one —
   // spawning and tearing down Chrome per poster/still request was the dominant cost.
   const pooledBrowser = !puppeteerInstance;
@@ -459,9 +461,9 @@ export async function renderTimelineStills({
       const f = Math.max(0, Math.min(composition.durationInFrames - 1, Math.round(frame)));
       const { buffer } = await renderStill({
         serveUrl, composition, inputProps, frame: f,
-        imageFormat: 'jpeg', jpegQuality: 72,
+        ...(pngScale ? { imageFormat: 'png' } : { imageFormat: 'jpeg', jpegQuality: 72 }),
         // Slightly smaller cells when many frames → cheaper vision payload
-        scale: (list.length > 6 ? 480 : 640) / composition.width,
+        scale: pngScale ?? (list.length > 6 ? 480 : 640) / composition.width,
         chromiumOptions: { gl: resolveRenderGlBackend() },
         browserExecutable: browserExecutable(),
         binariesDirectory: binariesDirectory(),
