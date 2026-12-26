@@ -110,7 +110,8 @@ export async function splitLegacyVersions(key: string): Promise<void> {
 
 /** Above every compacted record seen (6 MB), below the expanded ones (32 MB each). */
 export const COMPACT_WORKER_BYTES = 10_000_000;
-const compactionTried = new Set<string>();
+/** One attempt per row and process; a request that finds one running waits for it. */
+const compactions = new Map<string, Promise<void>>();
 
 /** Snapshot rows. Filtering by project parses every row under the prefix, even other projects'
  * (95 MB of old export records held Electron's main process for 1.1 s), so rows stored before
@@ -118,14 +119,16 @@ const compactionTried = new Set<string>();
 export async function readProjectSnapshot(prefix?: string, projectId?: string): ReturnType<typeof readStore> {
   if (prefix) {
     await initializeSqliteProjectStore();
-    const compactKeys = sqliteKeysByPrefix(prefix, COMPACT_WORKER_BYTES).filter((key) => !compactionTried.has(key));
+    const oversized = sqliteKeysByPrefix(prefix, COMPACT_WORKER_BYTES);
+    const compactKeys = oversized.filter((key) => !compactions.has(key));
     if (compactKeys.length > 0) {
-      for (const key of compactKeys) compactionTried.add(key);
       // No store lock: a rewrite applies only if the row is still the one that was read.
-      await runStoreWorker({ compactKeys }).catch((err: unknown) => {
+      const running = runStoreWorker({ compactKeys }).catch((err: unknown) => {
         console.warn('[project-store] row compaction skipped:', err);
       });
+      for (const key of compactKeys) compactions.set(key, running);
     }
+    await Promise.all(oversized.map((key) => compactions.get(key)));
   }
   return readStore(prefix, projectId);
 }

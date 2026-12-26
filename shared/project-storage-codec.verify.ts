@@ -205,4 +205,32 @@ assert.deepEqual(hydrateStoredKvValue('export-recovery:r', JSON.parse(JSON.strin
 const retired = { version: 1, renderId: 'r', projectId: 'p1', stage: 'retired', updatedAt: 1 };
 assert.strictEqual(compactStoredKvValue('export-recovery:r', retired), retired);
 
+// 14. Each distinct transcript is stringified once per pass, not once per earlier distinct one:
+// clips with their own mid-transcript edit agree on length and on the first and last word.
+let serialized = 0;
+const counted = sharedWords.map((w, i) => (i === 0 ? { ...w, toJSON() { serialized += 1; return w; } } : w));
+const edits = Array.from({ length: 60 }, (_, n) => counted.map((w, i) => (i === 100 ? { ...w, text: `edit_${n % 50}` } : w)));
+const manyEdits = {
+  ...doc,
+  assets: [{ ...doc.assets[0]!, transcript: counted }],
+  timelines: [{ id: 'tl', items: [...edits, edits[0]!, counted].map((transcript, i) => ({ id: `e${i}`, sourceAssetId: 'asset_1', transcript })) }],
+};
+const manyCompact = compactProjectDocForStorage(manyEdits) as unknown as {
+  transcriptPool: unknown[]; timelines: Array<{ items: Array<{ transcript?: unknown; transcriptRef?: unknown }> }>;
+};
+assert.equal(serialized, 61, 'one pass over 60 distinct arrays and their asset');
+const manyItems = manyCompact.timelines[0]!.items;
+assert.equal(manyCompact.transcriptPool.length, 10, 'edits held by two clips are pooled');
+assert.deepEqual(manyItems.map((item) => item.transcriptRef), manyItems.map((_, i) => (
+  i === 61 ? 'asset' : i === 60 ? 0 : i % 50 < 10 ? i % 50 : undefined
+)));
+assert.deepEqual(manyItems.slice(10, 50).map((item) => item.transcript), edits.slice(10, 50), 'a unique edit stays inline');
+serialized = 0;
+hydrateProjectDocFromStorage(manyEdits);
+assert.equal(serialized, 61, 'hydration has the same bound');
+assert.deepEqual(
+  hydrateProjectDocFromStorage(JSON.parse(JSON.stringify(manyCompact))),
+  JSON.parse(JSON.stringify(manyEdits)),
+);
+
 console.log('project-storage-codec.verify.ts passed');

@@ -192,6 +192,21 @@ try {
   await executeProjectStoreRequest({ operation: 'snapshot', prefix: 'export-recovery:', projectId: 'other' });
   assert.deepEqual(writtenKeys(), [], 'a compacted row is not rewritten');
 
+  // A second request arriving meanwhile waits for the same worker instead of parsing the rows here.
+  setRaw({ 'export-recovery:busy': JSON.stringify(recovery('busy')) });
+  const first = executeProjectStoreRequest({ operation: 'snapshot', prefix: 'export-recovery:', projectId: 'mine' });
+  await executeProjectStoreRequest({ operation: 'snapshot', prefix: 'export-recovery:', projectId: 'mine' });
+  assert.ok(rows()['export-recovery:busy']!.length < COMPACT_WORKER_BYTES / 20, 'an overlapping request waits for the compaction');
+  await first;
+
+  // One unreadable row does not keep the worker from compacting the rows after it.
+  setRaw({
+    'export-recovery:a-bad': '{not json'.padEnd(COMPACT_WORKER_BYTES),
+    'export-recovery:b-good': JSON.stringify(recovery('good')),
+  });
+  await assert.rejects(executeProjectStoreRequest({ operation: 'snapshot', prefix: 'export-recovery:', projectId: 'mine' }), /malformed JSON/);
+  assert.ok(rows()['export-recovery:b-good']!.length < COMPACT_WORKER_BYTES / 20, 'rows after a bad one are compacted');
+
   // Anything that is not an array is left exactly as it was.
   await sqliteWriteEntry('versions:r', { not: 'an array' });
   assert.deepEqual([...sqliteArrayElements('versions:r')], []);

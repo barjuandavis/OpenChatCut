@@ -51,6 +51,12 @@ assert.equal(
   JSON.stringify(compactStoredKvValue('project:p', unshared)),
 );
 
+// Clips that each have their own mid-transcript edit stay distinct and are sent exactly as edited.
+const manyEdits = project((i) => (i < 40 ? words.map((word, n) => (n === 1_300 ? { ...word, text: `edit${i}` } : word)) : words));
+const sentEdits = await savedSnapshot(manyEdits);
+assert.equal(arrays(sentEdits), 41);
+assert.deepEqual(sentEdits, manyEdits);
+
 // The snapshot is still a copy, so a later mutation cannot reach a queued save.
 const mutable = project(() => cloned(words));
 const isolated = await savedSnapshot(mutable, () => { mutable.timelines[0]!.items[0]!.transcript![0]!.text = 'late'; });

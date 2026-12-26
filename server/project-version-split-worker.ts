@@ -56,8 +56,14 @@ async function runAsWorker(job: StoreWorkerJob): Promise<void> {
   await initializeSqliteProjectStore();
   try {
     if ('splitVersionsKey' in job) await splitVersionArray(job.splitVersionsKey);
-    // Reading a row stored before its compact form existed rewrites it.
-    else for (const key of job.compactKeys) await sqliteReadEntry(key);
+    else for (const key of job.compactKeys) {
+      // Reading a row stored before its compact form existed rewrites it.
+      try {
+        await sqliteReadEntry(key);
+      } catch (err) {
+        console.warn(`[project-store] ${key} not compacted:`, err);
+      }
+    }
   } finally {
     closeSqliteProjectStore();
   }
