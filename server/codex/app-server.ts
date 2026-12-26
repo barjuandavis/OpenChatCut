@@ -1,9 +1,10 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFile, mkdir, mkdtemp, readFile, rm, chmod } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { CodexLoginMode } from '../../shared/codex-agent.ts';
+import { OffThreadProcess } from '../off-thread-process.ts';
 import { codexCommand } from './command.ts';
 
 const INITIALIZE_TIMEOUT_MS = 10_000;
@@ -139,7 +140,7 @@ function safeTimeout(value: number | undefined): number {
 }
 
 export class CodexAppServerClient {
-  private child: ChildProcessWithoutNullStreams | null = null;
+  private child: OffThreadProcess | null = null;
   private runtimeCwd: string | null = null;
   private startPromise: Promise<void> | null = null;
   private initialized = false;
@@ -265,18 +266,17 @@ export class CodexAppServerClient {
     await this.seedCredentials();
     const runtimeCwd = await mkdtemp(join(tmpdir(), 'openchatcut-codex-runtime-'));
     const command = codexCommand(this.executablePath, [...this.argsPrefix, ...APP_SERVER_ARGS]);
-    const child = spawn(command.executable, command.args, {
+    const child = new OffThreadProcess(command.executable, command.args, {
       cwd: runtimeCwd,
       env: childEnvironment(),
-      shell: false,
       windowsVerbatimArguments: command.windowsVerbatimArguments,
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;
     this.runtimeCwd = runtimeCwd;
     this.attachProcess(child);
     try {
+      // A slow process start does not count towards the initialize timeout.
+      await once(child, 'spawn').catch(() => { throw new CodexProcessError(); });
       await this.rawRequest('initialize', {
         clientInfo: { name: 'openchatcut', title: 'OpenChatCut', version: '1' },
         capabilities: { experimentalApi: true, requestAttestation: false },
@@ -289,7 +289,7 @@ export class CodexAppServerClient {
     }
   }
 
-  private attachProcess(child: ChildProcessWithoutNullStreams): void {
+  private attachProcess(child: OffThreadProcess): void {
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     lines.on('line', (line) => this.handleLine(child, line));
     child.stderr.resume();
@@ -297,7 +297,7 @@ export class CodexAppServerClient {
     child.once('close', () => this.handleProcessExit(child));
   }
 
-  private handleLine(child: ChildProcessWithoutNullStreams, line: string): void {
+  private handleLine(child: OffThreadProcess, line: string): void {
     if (this.child !== child || !line.trim()) return;
     if (Buffer.byteLength(line) > MAX_PROTOCOL_LINE_BYTES) {
       this.resetProcess(child, new CodexProcessError('Codex app-server sent an oversized response.'));
@@ -444,11 +444,11 @@ export class CodexAppServerClient {
     }
   }
 
-  private handleProcessExit(child: ChildProcessWithoutNullStreams): void {
+  private handleProcessExit(child: OffThreadProcess): void {
     if (this.child === child) this.resetProcess(child, new CodexProcessError());
   }
 
-  private resetProcess(child: ChildProcessWithoutNullStreams, error: Error): void {
+  private resetProcess(child: OffThreadProcess, error: Error): void {
     if (this.child !== child) return;
     this.child = null;
     this.initialized = false;

@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, readFile, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { unpackedPath } from '../media-binaries.ts';
+import { runCliOffThread } from '../off-thread-process.ts';
 import { cachedCliVersion } from '../provider-probe-cache.ts';
 import { claudeCodeCommand } from './command.ts';
 
@@ -145,17 +145,12 @@ export function isSupportedClaudeCodeVersion(version: string | null): boolean {
 
 async function readVersion(path: string): Promise<string | null> {
   const command = claudeCodeCommand(path, ['--version']);
-  const { promise, resolve } = Promise.withResolvers<string | null>();
-  execFile(command.executable, command.args, {
-    encoding: 'utf8',
-    timeout: VERSION_TIMEOUT_MS,
+  const { ok, stdout, stderr } = await runCliOffThread(command.executable, command.args, {
+    timeoutMs: VERSION_TIMEOUT_MS,
     maxBuffer: VERSION_OUTPUT_LIMIT,
-    windowsHide: true,
     windowsVerbatimArguments: command.windowsVerbatimArguments,
-  }, (error, stdout, stderr) => {
-    resolve(error ? null : parseVersion(`${stdout}\n${stderr}`));
   });
-  return promise;
+  return ok ? parseVersion(`${stdout}\n${stderr}`) : null;
 }
 
 export async function inspectClaudeCodeInstallation(): Promise<ClaudeCodeInstallation> {

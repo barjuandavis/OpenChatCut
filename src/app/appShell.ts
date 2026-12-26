@@ -131,10 +131,16 @@ async function syncAntigravityBackend(
   }
 }
 
-/** First paint and project hydration go before the CLI probes, each of which starts a process. */
-function startupIdle(): Promise<void> {
-  if (typeof requestIdleCallback !== 'function') return Promise.resolve();
-  return new Promise((resolve) => { requestIdleCallback(() => resolve(), { timeout: 2_000 }); });
+/**
+ * The page's own assets, first paint and project hydration go before the CLI probes, each of
+ * which starts a process. An idle renderer alone is no signal: it is idle while assets load.
+ */
+async function startupIdle(): Promise<void> {
+  if (typeof document !== 'undefined' && document.readyState !== 'complete') {
+    await new Promise((resolve) => { window.addEventListener('load', resolve, { once: true }); });
+  }
+  if (typeof requestIdleCallback !== 'function') return;
+  await new Promise<void>((resolve) => { requestIdleCallback(() => resolve(), { timeout: 2_000 }); });
 }
 
 export async function syncAgentBackends(isActive: () => boolean): Promise<void> {
