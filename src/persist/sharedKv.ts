@@ -20,9 +20,9 @@ import {
   type SharedKvBackend,
 } from './sharedKvLocal';
 import {
-  acknowledgePendingKeys, clearPendingKey, isProjectDocumentKey,
-  loadPendingKeys, localEntries, locallyPendingKeys, markPendingKey,
-  MIGRATION_KEY, PENDING_KEYS_KEY,
+  acknowledgePendingKeys, clearPendingKey, isProjectDocumentKey, isVersionHistoryKey,
+  loadPendingKeys, localEntriesToMerge, locallyPendingKeys, markPendingKey,
+  MIGRATION_KEY, PENDING_KEYS_KEY, pruneCachedVersionRows,
 } from './sharedKvPending';
 import { recoverUnmergedProjects } from './sharedKvRecovery';
 import {
@@ -66,7 +66,7 @@ async function fetchRemoteEntry(key: string): Promise<void> {
   }
   cacheEntry(key, entry);
   if (entry.found) {
-    await localSet(key, entry.value);
+    if (!isVersionHistoryKey(key)) await localSet(key, entry.value);
   } else {
     await localDel(key);
   }
@@ -123,18 +123,32 @@ async function bootstrap(): Promise<void> {
     let mergeFailed = false;
     if ((!migrated || !projects.found || locallyPendingKeys.size > 0) && canWrite) {
       try {
-        const local = await localEntries();
-        const result = await recoverUnmergedProjects(
-          local, await requestMerge(local, [...locallyPendingKeys].filter(isProjectDocumentKey)),
-          locallyPendingKeys,
-          (entries) => requestMerge(entries, Object.keys(entries).filter(isProjectDocumentKey)),
-          requestEntry,
-        );
-        const { snapshot } = result;
-        projects = 'projects' in snapshot.entries
-          ? { found: true, value: snapshot.entries.projects }
-          : { found: false };
-        await acknowledgePendingKeys(local, snapshot.entries, result.recovered);
+        const onlyPending = Boolean(migrated) && projects.found;
+        let remoteKeys: Set<string> | undefined;
+        if (!onlyPending && projects.found) {
+          try {
+            const listed = await requestProjectStore({ operation: 'keys' }) as { keys?: unknown };
+            if (Array.isArray(listed?.keys)) {
+              remoteKeys = new Set(listed.keys.filter((k): k is string => typeof k === 'string'));
+            }
+          } catch {
+            // Fall back to full local merge if keys listing is unavailable.
+          }
+        }
+        const local = await localEntriesToMerge(onlyPending, remoteKeys);
+        if (Object.keys(local).length > 0) {
+          const result = await recoverUnmergedProjects(
+            local, await requestMerge(local, [...locallyPendingKeys].filter(isProjectDocumentKey)),
+            locallyPendingKeys,
+            (entries) => requestMerge(entries, Object.keys(entries).filter(isProjectDocumentKey)),
+            requestEntry,
+          );
+          const { snapshot } = result;
+          projects = 'projects' in snapshot.entries
+            ? { found: true, value: snapshot.entries.projects }
+            : { found: false };
+          await acknowledgePendingKeys(local, snapshot.entries, result.recovered);
+        }
       } catch {
         // Merge failure (lease contention, transient 5xx, timeout): keep the
         // remote cache usable for reads and retry the merge on a later load.
@@ -161,6 +175,7 @@ async function bootstrap(): Promise<void> {
   if (projects.found) await localSet('projects', projects.value);
   else await localDel('projects');
   await localSet(MIGRATION_KEY, true);
+  if (projects.found) void pruneCachedVersionRows();
 }
 
 async function ready(): Promise<void> {
@@ -171,11 +186,6 @@ async function ready(): Promise<void> {
 async function disableRemote(): Promise<void> {
   remoteCache = null;
   remoteKnown.clear();
-  try {
-    await localDel(MIGRATION_KEY);
-  } catch {
-    // Local writes remain usable; the next successful page load can retry migration.
-  }
 }
 
 // Fresh reads hit the network, but a short TTL cache absorbs repeated reads
@@ -365,7 +375,8 @@ export async function kvSet(key: string, value: unknown): Promise<void> {
     await markPendingKey(key);
     return;
   }
-  await localSet(key, value);
+  if (isVersionHistoryKey(key)) await localDel(key);
+  else await localSet(key, value);
   await clearPendingKey(key);
   remoteKnown.add(key);
   remoteCache = { ...remoteCache, [key]: value };

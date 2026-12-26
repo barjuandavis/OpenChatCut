@@ -4,6 +4,8 @@ export const MIGRATION_KEY = '__openchatcut_shared_store_v1__';
 export const PENDING_KEYS_KEY = '__openchatcut_shared_pending_v1__';
 export const locallyPendingKeys = new Set<string>();
 export const isProjectDocumentKey = (key: string): boolean => /^project:[a-zA-Z0-9_-]{1,160}$/.test(key);
+export const isVersionHistoryKey = (key: string): boolean =>
+  key.startsWith('version:') || key.startsWith('versions:');
 
 export async function loadPendingKeys(): Promise<void> {
   locallyPendingKeys.clear();
@@ -27,12 +29,46 @@ export async function clearPendingKey(key: string): Promise<void> {
   else await localDel(PENDING_KEYS_KEY);
 }
 
-export async function localEntries(): Promise<Record<string, unknown>> {
+/** Read only the local IndexedDB entries that actually need to be merged into the shared store.
+ * - When already migrated to an existing remote library, only `locallyPendingKeys` (plus `'projects'`
+ *   for offline-recovery metadata if a project doc is pending) are read.
+ * - When re-migrating against an existing remote library (`remoteKeys`), rows already on the server
+ *   and not locally pending (except `'projects'`) are skipped so cached snapshots/docs never freeze startup. */
+export async function localEntriesToMerge(
+  onlyPending: boolean,
+  remoteKeys?: ReadonlySet<string>,
+): Promise<Record<string, unknown>> {
+  const keys = onlyPending
+    ? [
+      ...locallyPendingKeys,
+      ...([...locallyPendingKeys].some(isProjectDocumentKey) && !locallyPendingKeys.has('projects')
+        ? ['projects']
+        : []),
+    ]
+    : (await localKeys()).filter((key) => {
+      if (key === MIGRATION_KEY || key === PENDING_KEYS_KEY) return false;
+      if (!remoteKeys || key === 'projects' || locallyPendingKeys.has(key)) return true;
+      return !remoteKeys.has(key);
+    });
   const entries: Record<string, unknown> = {};
-  for (const key of await localKeys()) {
-    if (key !== MIGRATION_KEY && key !== PENDING_KEYS_KEY) entries[key] = await localGet(key);
+  for (const key of keys) {
+    const value = await localGet(key);
+    if (value !== undefined) entries[key] = value;
   }
   return entries;
+}
+
+/** Drop cached version snapshots from IndexedDB once the shared SQLite store is authoritative. */
+export async function pruneCachedVersionRows(): Promise<void> {
+  try {
+    for (const key of await localKeys()) {
+      if (isVersionHistoryKey(key) && !locallyPendingKeys.has(key)) {
+        await localDel(key);
+      }
+    }
+  } catch {
+    // Best-effort cleanup only.
+  }
 }
 
 /** Project bodies must be acknowledged individually; a successful merge can skip them. */

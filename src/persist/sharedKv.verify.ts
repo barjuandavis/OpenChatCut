@@ -452,6 +452,46 @@ try {
   assert.equal(local.has(PENDING_KEYS_KEY), false, 'all three pending documents have explicit confirmation');
   await verifyEditedRecovery(false);
   await verifyEditedRecovery(true);
+
+  // Startup regression: cached version snapshots and already-synced project docs in IndexedDB
+  // must never be read or merged during bootstrap when the remote library already has them.
+  {
+    local.clear();
+    local.set('projects', [{ id: 'p1', name: 'P1', updatedAt: 1 }]);
+    local.set('project:p1', { version: 1, big: true });
+    local.set('version:p1:1-a-v1', { id: 'v1', name: 'Auto', createdAt: 1, doc: { huge: true } });
+    local.set('local-only-setting', 'keep-me');
+    const mergedKeys: string[] = [];
+    const srv: Record<string, unknown> = {
+      projects: [{ id: 'p1', name: 'P1', updatedAt: 1 }],
+      'project:p1': { version: 1, big: true },
+      'version:p1:1-a-v1': { id: 'v1', name: 'Auto', createdAt: 1, doc: { huge: true } },
+    };
+    installGlobal('window', { openChatCutDesktop: {
+      projectStore: async (request: unknown) => {
+        const input = request as { operation: string; key?: string; entries?: Record<string, unknown> };
+        if (input.operation === 'entry' && input.key) {
+          return Object.hasOwn(srv, input.key) ? { found: true, value: srv[input.key] } : { found: false };
+        }
+        if (input.operation === 'keys') return { keys: Object.keys(srv) };
+        if (input.operation === 'merge' && input.entries) {
+          mergedKeys.push(...Object.keys(input.entries));
+          Object.assign(srv, input.entries);
+          return { version: 1, entries: { projects: srv.projects } };
+        }
+        return { version: 1, entries: { ...srv } };
+      },
+    } });
+    resetSharedKvMemory();
+    await kvGet('projects');
+    assert.ok(!mergedKeys.includes('project:p1'), 'already-synced project doc is skipped during re-migration');
+    assert.ok(!mergedKeys.includes('version:p1:1-a-v1'), 'cached version snapshot is skipped during re-migration');
+    assert.ok(mergedKeys.includes('local-only-setting'), 'un-migrated local-only entry still merges');
+    // Remote version reads must not re-populate IndexedDB.
+    await kvGet('version:p1:1-a-v1');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(local.has('version:p1:1-a-v1'), false, 'cached version snapshot is pruned and not re-cached in IndexedDB');
+  }
 } finally {
   resetSharedKvMemory();
   restoreGlobals();
