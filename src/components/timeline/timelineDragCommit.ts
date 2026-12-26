@@ -1,11 +1,11 @@
 import { trackKind, type TimelineItem, type TimelineState, type TrackId } from '../../editor/types';
-import { expandSyncLockShifts, linkedItemIds } from '../../editor/linkGroups';
+import { expandSyncLockShifts, linkedItemIds, moveLockedItemIds } from '../../editor/linkGroups';
 import { isMagnetisedTrack } from '../../editor/reducerTrackActions';
 import { groupMoveIds, moveItemsByDelta } from '../../editor/multiSelect';
 import { rateStretchItem } from '../../editor/rateStretch';
 import { sourceFramesToTimelineFrames, sourceWindowForTimelineRange } from '../../editor/sourceLimit';
 import type { EditorCommands } from '../../editor/store';
-import { hasOperationalTranscript } from '../../transcript/types';
+import { isWordDriven } from '../../transcript/types';
 import type { Drag, EditMode } from './timelineUtil';
 import { isWindowedMotionGraphic } from '../../editor/motionGraphicTime';
 
@@ -15,7 +15,7 @@ function isSourceTimedItem(item: TimelineItem): boolean {
 }
 
 function sourceBacktrackFrames(item: TimelineItem, srcInFrame: number): number {
-  const wordDriven = item.kind === 'audio' && hasOperationalTranscript(item);
+  const wordDriven = isWordDriven(item);
   return wordDriven ? srcInFrame : sourceFramesToTimelineFrames(item, srcInFrame);
 }
 
@@ -67,6 +67,30 @@ export interface MagnetisedTrimPreview {
 }
 
 /** All item IDs that move or resize during a magnetised trim (excluded from snap targets). */
+/** Clips that travel with the gesture. Where they were is no snap target: a linked pair would stick to its own old place. */
+export function gestureSnapExcludeIds(
+  state: TimelineState,
+  id: string,
+  mode: Drag['mode'],
+  selectedIds: readonly string[],
+  editMode: EditMode,
+): string[] {
+  if (mode === 'move') return moveLockedItemIds(state, selectedIds.includes(id) ? selectedIds : [id]);
+  if (editMode === 'rate-stretch') return [id];
+  return isMagnetisedTrimTarget(state, id) ? magnetisedTrimSnapExcludeIds(state, id) : linkedItemIds(state, [id]);
+}
+
+/** The lane change a move would commit, or null when it stays on (or falls back to) its own lane. */
+export function dragTrackShift(
+  state: TimelineState,
+  from: TrackId,
+  to: TrackId | undefined,
+): { from: TrackId; to: TrackId } | null {
+  return to && to !== from && trackKind(state, to) === trackKind(state, from) && !state.tracks?.[to]?.locked
+    ? { from, to }
+    : null;
+}
+
 export function magnetisedTrimSnapExcludeIds(state: TimelineState, id: string): string[] {
   const linkedIds = new Set(linkedItemIds(state, [id]));
   const linkedMembers = state.items.filter((item) => linkedIds.has(item.id));
@@ -183,7 +207,7 @@ function commitTrimGesture(
     const target = state.items.find((item) => item.id === id);
     if (!target) return;
     const sourceTimed = isSourceTimedItem(target);
-    const wordDriven = target.kind === 'audio' && hasOperationalTranscript(target);
+    const wordDriven = isWordDriven(target);
     const earliestDelta = leftTrimFloor(state, id, baseStart, baseSrcIn, baseTrack, editMode);
     const delta = Math.max(Math.min(deltaF, baseDur - 1), earliestDelta);
     if (delta === 0) return;

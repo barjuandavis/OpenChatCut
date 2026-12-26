@@ -3,8 +3,9 @@
 // It will shake back and forth; (2) Weighted by type - the adsorption radius of the play head is larger, and it wins when it is equidistant.
 import assert from 'node:assert/strict';
 import {
-  findClosestSnapPoint, snapDraggedEdges, sortTimelineSnapPoints, STICKY_RELEASE, type SnapPoint,
+  collectTimelineSnapPoints, findClosestSnapPoint, snapDraggedEdges, sortTimelineSnapPoints, STICKY_RELEASE, type SnapPoint,
 } from './snap';
+import type { TimelineState } from './types';
 
 const THRESHOLD = 4; // frame
 const base = { baseStart: 100, baseDuration: 50, points: [] as SnapPoint[], thresholdFrames: THRESHOLD };
@@ -91,6 +92,34 @@ const base = { baseStart: 100, baseDuration: 50, points: [] as SnapPoint[], thre
   const after = probes.map((frame) => findClosestSnapPoint(sorted, frame, 10));
   assert.deepEqual(after, before, '排序后二分搜索必须保持相等距离与边界结果');
   assert.equal(findClosestSnapPoint(sorted, 100, 10)?.itemId, 'earlier-in-registry');
+}
+
+// ── A held target must not hide a clearly closer one (this used to make edges near the playhead unreachable) ──
+{
+  const points: SnapPoint[] = [{ frame: 120, type: 'playhead' }, { frame: 127, type: 'item-start', itemId: 'x' }];
+  const first = snapDraggedEdges({ ...base, points, mode: 'move', rawDelta: 20 });
+  assert.equal(first.snapAt, 120);
+  const near = snapDraggedEdges({ ...base, points, mode: 'move', rawDelta: 27, hold: first.hold });
+  assert.equal(near.snapAt, 127, 'standing on a clip edge snaps to it, still inside the release radius of the playhead');
+  const between = snapDraggedEdges({ ...base, points, mode: 'move', rawDelta: 24, hold: first.hold });
+  assert.equal(between.snapAt, 120, 'about as close to both: the held one wins, so it does not flicker');
+}
+
+// ── Only what the timeline draws is a target: the user's own numbers, a keyframe 4 frames before the cut ──
+{
+  const state = {
+    fps: 30, width: 1920, height: 1080, selectedId: null,
+    items: [{
+      id: 'v', track: 'V1', kind: 'video', name: 'v', startFrame: 10586, durationInFrames: 101,
+      keyframes: { scale: [{ frame: 0, value: 1 }, { frame: 97, value: 1 }, { frame: 98, value: 1.2 }] },
+    }],
+  } as TimelineState;
+  const points = sortTimelineSnapPoints(collectTimelineSnapPoints(state, {}));
+  assert.deepEqual(points.map((point) => point.frame), [0, 10586, 10687]);
+  const trimmed = snapDraggedEdges({
+    mode: 'trim-right', baseStart: 10398, baseDuration: 333, rawDelta: -47, points, thresholdFrames: 7,
+  });
+  assert.equal(trimmed.snapAt, 10687, 'the audio end lands on the cut, not on the keyframe at 10683');
 }
 
 console.log('snap.verify: ok (类型加权/迟滞保持与释放/目标消失即松开/边归属/trim-right)');

@@ -139,6 +139,7 @@ export function replaceTimelineItemAsset(
           transcript: _transcript,
           transcriptGenerationId: _transcriptGenerationId,
           transcriptStale: _transcriptStale,
+          continuousAudio: _continuousAudio,
           deletedWordIdx: _deletedWordIdx,
           variants: _variants,
           silenceFrames: _silenceFrames,
@@ -174,6 +175,7 @@ export function replaceTimelineItemAsset(
             : undefined,
           volume: asset.kind === 'video' || asset.kind === 'audio' ? item.volume ?? 1 : undefined,
           ...copyTranscriptIdentity(asset),
+          ...(asset.kind === 'audio' && { continuousAudio: true as const }),
         };
       }),
     }),

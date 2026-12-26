@@ -4,7 +4,7 @@
 // The applySnap and multi-select click semantics are also here - they are only used by this machine.
 import { useCallback, useEffect, useRef, useState, type RefObject, type SetStateAction } from 'react';
 import {
-  isItemSelected, selectedIdsOf, trackKind,
+  isItemSelected, selectedIdsOf,
   type KeyframeEasing, type KeyframeProp, type TimelineItem, type TimelineState, type TrackId,
 } from '../../editor/types';
 import { upsertKeyframe } from '../../editor/keyframes';
@@ -25,10 +25,12 @@ import { emitSelectionRef, resolveTimelinePick, type TimelinePickDrag } from '..
 import { SNAP_PX, type Drag, type DragMode, type EditMode } from './timelineUtil';
 import {
   commitTimelineDragGesture,
+  dragTrackShift,
+  gestureSnapExcludeIds,
   isMagnetisedTrimTarget,
   leftTrimFloor,
-  magnetisedTrimSnapExcludeIds,
 } from './timelineDragCommit';
+import { timelineGestureHasDragged } from './timelineSeek';
 export { commitTimelineDragGesture } from './timelineDragCommit';
 
 export interface PenDrag {
@@ -97,6 +99,8 @@ export function useTimelinePointer(deps: PointerDeps) {
   /** The currently sucked target is held (hysteresis) across pointermove within one drag, and cleared when released. */
   const snapHold = useRef<SnapHold | null>(null);
   const gestureSnapPoints = useRef<SnapPoint[]>([]);
+  /** Where the clip was pressed; `moved` once the pointer has really left that spot. */
+  const pressRef = useRef({ x: 0, y: 0, moved: false });
   const pendingMove = useRef<{ clientX: number; clientY: number } | null>(null);
   const pointerMoveRaf = useRef(0);
 
@@ -158,17 +162,10 @@ export function useTimelinePointer(deps: PointerDeps) {
     }
     // Only start move drag when not pure multi-toggle without drag intent — still allow drag
     snapHold.current = null;
-    const magnetisedTrim = (mode === 'trim-left' || mode === 'trim-right')
-      && editMode !== 'rate-stretch'
-      && isMagnetisedTrimTarget(state, id);
-    const excluded = mode === 'move' && dragSelectionRef.current.itemIds.includes(id)
-      ? dragSelectionRef.current.itemIds
-      : magnetisedTrim
-        ? magnetisedTrimSnapExcludeIds(state, id)
-        : [id];
-    gestureSnapPoints.current = sortTimelineSnapPoints(
-      collectTimelineSnapPoints(state, { excludeItemIds: excluded }),
-    );
+    pressRef.current = { x: e.clientX, y: e.clientY, moved: false };
+    gestureSnapPoints.current = sortTimelineSnapPoints(collectTimelineSnapPoints(state, {
+      excludeItemIds: gestureSnapExcludeIds(state, id, mode, dragSelectionRef.current.itemIds, editMode),
+    }));
     setDrag({ id, mode, baseStart, baseDur, baseTrack, baseSrcIn, startX: e.clientX, deltaF: 0, targetTrack: baseTrack, snapAt: null });
   };
   // All snap targets come from the editor snap registry. Group moves exclude
@@ -254,6 +251,10 @@ export function useTimelinePointer(deps: PointerDeps) {
     }
     const currentDrag = dragRef.current;
     if (!currentDrag) return;
+    // A click is never perfectly still: without this it could snap the clip to a nearby edge.
+    const press = pressRef.current;
+    press.moved ||= timelineGestureHasDragged(press.x, press.y, clientX, clientY);
+    if (!press.moved) return;
     const rawDelta = Math.round((clientX - currentDrag.startX) / px);
     if (currentDrag.mode === 'slip') {
       setDrag({ ...currentDrag, deltaF: rawDelta, targetTrack: currentDrag.baseTrack, snapAt: null }, publish);
@@ -266,19 +267,21 @@ export function useTimelinePointer(deps: PointerDeps) {
     const floor = currentDrag.mode === 'trim-left'
       ? trimLeftFloor(currentDrag.id, currentDrag.baseStart)
       : -Infinity;
+    const targetTrack = currentDrag.mode === 'move'
+      ? trackFromClientY(clientY)
+      : currentDrag.baseTrack;
     const selectionDelta = currentDrag.mode === 'move'
       ? clampTimelineSelectionDelta(
         state,
         dragSelectionRef.current.itemIds,
         dragSelectionRef.current.captionSelections,
         snapped.deltaF,
+        // Collide with the clips of the lane under the pointer, as the drop will.
+        dragTrackShift(state, currentDrag.baseTrack, targetTrack),
       )
       : snapped.deltaF;
     const deltaF = Math.min(Math.max(selectionDelta, floor), cap);
     const snapAt = deltaF === snapped.deltaF ? snapped.snapAt : null;
-    const targetTrack = currentDrag.mode === 'move'
-      ? trackFromClientY(clientY)
-      : currentDrag.baseTrack;
     setDrag({ ...currentDrag, deltaF, targetTrack, snapAt }, publish);
   };
   const flushPointerMove = (publish: boolean) => {
@@ -395,16 +398,12 @@ export function useTimelinePointer(deps: PointerDeps) {
         setDrag(null);
         return;
       }
-      const validTrack = !!currentDrag.targetTrack
-        && trackKind(state, currentDrag.targetTrack) === trackKind(state, currentDrag.baseTrack)
-        && !state.tracks?.[currentDrag.targetTrack]?.locked;
-      const track = validTrack ? currentDrag.targetTrack : currentDrag.baseTrack;
       const next = moveTimelineSelectionByDelta(
         state,
         dragSelectionRef.current.itemIds,
         dragSelectionRef.current.captionSelections,
         currentDrag.deltaF,
-        track !== currentDrag.baseTrack ? { from: currentDrag.baseTrack, to: track } : null,
+        dragTrackShift(state, currentDrag.baseTrack, currentDrag.targetTrack),
       );
       if (next !== state) commands.applyState(next);
     } else {

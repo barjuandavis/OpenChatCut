@@ -2,7 +2,7 @@ export { HIGHLIGHT_TOOL_SCHEMAS, HIGHLIGHT_TOOL_NAMES } from './schemas/highligh
 import type { AgentContext } from '../context';
 import { ASPECT_PRESETS, type AspectPreset, type TimelineItem } from '../../editor/types';
 import { sourceWindowForTimelineRange } from '../../editor/sourceLimit';
-import { hasOperationalTranscript, msToFrame, type TranscriptWord } from '../../transcript/types';
+import { hasOperationalTranscript, isWordDriven, msToFrame, type TranscriptWord } from '../../transcript/types';
 import { generateAgentText } from '../client';
 
 // find_highlights - smart slicing / convert long to short into slices.
@@ -330,7 +330,7 @@ function trimCopyToHighlight(
       durationInFrames: oEnd - oStart,
       srcInFrame: it.src
         ? sourceWindowForTimelineRange(
-            it.kind === 'audio' && hasOperationalTranscript(it) ? { ...it, playbackRate: 1 } : it,
+            isWordDriven(it) ? { ...it, playbackRate: 1 } : it,
             leftTrim,
             oEnd - oStart,
           ).startFrame

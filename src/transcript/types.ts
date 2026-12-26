@@ -25,6 +25,17 @@ export function hasOperationalTranscript<T extends TranscriptCarrier>(
   return !!item && item.transcriptStale !== true && Array.isArray(item.transcript) && item.transcript.length > 0;
 }
 
+/**
+ * True when an audio clip plays its edited word stream, so its srcInFrame counts
+ * frames of that stream. A clip nobody has word-edited plays its media instead
+ * (see TimelineItem.continuousAudio).
+ */
+export function isWordDriven<T extends TranscriptCarrier & { kind: string; continuousAudio?: true }>(
+  item: T,
+): item is T & { transcript: TranscriptWord[]; transcriptStale?: false } {
+  return item.kind === 'audio' && !item.continuousAudio && hasOperationalTranscript(item);
+}
+
 /** One speaker turn (AssemblyAI utterance) = a "segment" in segment view. */
 export interface TranscriptUtterance {
   speaker: string;

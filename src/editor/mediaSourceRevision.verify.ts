@@ -293,8 +293,8 @@ assert.equal(
   const freshSlip = planSlip({ ...freshTimeline, assets: refreshed.assets }, freshItem.id, 20);
   assert.equal(freshSlip.ok, true);
   if (freshSlip.ok) {
-    assert.equal(freshSlip.sourceDomain, 'edited-stream');
-    assert.equal(freshSlip.srcInFrame, 20, 'fresh current-source transcript starts in, and slips through, the new edited stream');
+    assert.equal(freshSlip.sourceDomain, 'media');
+    assert.equal(freshSlip.srcInFrame, 20 * (freshItem.playbackRate ?? 1), 'fresh current-source transcript leaves the clip on its media until someone edits the words');
   }
   assert.ok(resolveCaptionWords(
     { enabled: true, template: 'plain', pacing: 'phrase', sourceItemId: freshItem.id },

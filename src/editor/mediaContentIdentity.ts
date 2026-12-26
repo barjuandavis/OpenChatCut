@@ -34,6 +34,7 @@ export function canonicalizeMediaAsset(
   const useCanonical = (item: TimelineItem): TimelineItem => ({
     ...item,
     ...copiedTranscript(item),
+    ...(item.kind === 'audio' && !item.transcript?.length && { continuousAudio: true as const }),
     sourceAssetId: canonical.id,
     src: canonical.src,
     sourceRevision: canonicalRevision,

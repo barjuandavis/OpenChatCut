@@ -1,6 +1,6 @@
 import type { AgentContext } from '../context';
 import { resolveTrackId, trackAlias, type TimelineItem, type TimelineState } from '../../editor/types';
-import { itemEditOpts, itemWindow, keptSegments, type EditOpts } from '../../transcript/edit';
+import { itemEditOpts, itemWindow, keptSegments, projectMediaWindowWords, type EditOpts } from '../../transcript/edit';
 import { hasOperationalTranscript, msToFrame, type TranscriptWord } from '../../transcript/types';
 
 // find_transcript — Parameter surface: query (required) + asset / track / fuzzy /
@@ -47,6 +47,14 @@ export function findPhrase(words: TranscriptWord[], query: string): { start: num
 export function makeWordFrameMapper(item: TimelineItem, fps: number): (gi: number) => { fromFrame: number; toFrame: number } | null {
   if (!hasOperationalTranscript(item)) return () => null;
   const words = item.transcript ?? [];
+  if (item.continuousAudio) {
+    const heard = projectMediaWindowWords(words, fps, item);
+    const byIndex = new Map(heard.indices.map((index, at) => [index, heard.words[at]!]));
+    return (gi: number) => {
+      const word = byIndex.get(gi);
+      return word ? { fromFrame: msToFrame(word.start, fps), toFrame: msToFrame(word.end, fps) } : null;
+    };
+  }
   const deleted = new Set(item.deletedWordIdx ?? []);
   // The trimmed words no longer produce frame bits (consistent with the playback layer)
   const opts: EditOpts = { ...itemEditOpts(item), window: itemWindow(item) };

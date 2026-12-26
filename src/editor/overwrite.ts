@@ -1,7 +1,7 @@
 import { applyOverwriteLaneAction, type Action, type OverwriteLaneAction } from './reduce';
 import { sourceWindowForTimelineRange } from './sourceLimit';
 import type { TimelineItem, TimelineState } from './types';
-import { hasOperationalTranscript } from '../transcript/types';
+import { isWordDriven } from '../transcript/types';
 
 export interface OverwritePlan {
   actions: Action[];
@@ -13,7 +13,7 @@ function trimStartAction(item: TimelineItem, startFrame: number, endFrame: numbe
   const localStartFrame = startFrame - item.startFrame;
   const durationInFrames = endFrame - startFrame;
   const sourceWindow = sourceWindowForTimelineRange(
-    item.kind === 'audio' && hasOperationalTranscript(item) ? { ...item, playbackRate: 1 } : item,
+    isWordDriven(item) ? { ...item, playbackRate: 1 } : item,
     localStartFrame,
     durationInFrames,
   );

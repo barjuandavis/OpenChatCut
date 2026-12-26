@@ -4,10 +4,10 @@
 // Drag outward to pull out a clip that is longer than the asset, and the excess part will only be frozen in the last frame. The upper bound is given by reduce's
 // Retime is executed uniformly - pointer drag and agent's cropping tools are all merged into that road.
 import type { MediaAsset, TimelineItem } from './types.js';
-import { hasOperationalTranscript } from '../transcript/types.js';
+import { isWordDriven } from '../transcript/types.js';
 import { isWindowedMotionGraphic } from './motionGraphicTime.js';
 
-type SourceItem = Pick<TimelineItem, 'kind' | 'src' | 'sourceAssetId' | 'playbackRate' | 'transcript' | 'transcriptStale' | 'designDurationInFrames'>;
+type SourceItem = Pick<TimelineItem, 'kind' | 'src' | 'sourceAssetId' | 'playbackRate' | 'transcript' | 'transcriptStale' | 'continuousAudio' | 'designDurationInFrames'>;
 export type SourceTimingItem = Pick<TimelineItem, 'srcInFrame' | 'playbackRate'>;
 export interface SourceFrameWindow {
   startFrame: number;
@@ -63,6 +63,16 @@ export function sourceWindowForTimelineRange(
   return { startFrame, endFrame: Math.max(startFrame, endFrame) };
 }
 
+/** The pool asset a clip plays, when the pool still has it. */
+export function sourceAssetOf(
+  item: Pick<TimelineItem, 'src' | 'sourceAssetId'>,
+  assets: readonly MediaAsset[] | undefined,
+): MediaAsset | undefined {
+  return item.sourceAssetId
+    ? assets?.find((asset) => asset.id === item.sourceAssetId)
+    : assets?.find((asset) => asset.src === item.src);
+}
+
 /**
  * How many timeline frames can be played starting from `srcInFrame`; if the length cannot be determined, null (no limit) is returned.
  *
@@ -80,12 +90,9 @@ export function remainingSourceFrames(
     return Math.max(1, Math.floor(item.designDurationInFrames! - Math.max(0, srcInFrame)));
   }
   if (item.kind !== 'video' && item.kind !== 'audio') return null;
-  if (item.kind === 'audio' && hasOperationalTranscript(item)) return null;
+  if (isWordDriven(item)) return null;
   if (!item.src || !assets?.length) return null;
-  const sourceAsset = item.sourceAssetId
-    ? assets.find((asset) => asset.id === item.sourceAssetId)
-    : assets.find((asset) => asset.src === item.src);
-  const total = sourceAsset?.durationInFrames ?? 0;
+  const total = sourceAssetOf(item, assets)?.durationInFrames ?? 0;
   if (!(total > 0)) return null;
   return Math.max(1, Math.floor(sourceFramesToTimelineFrames(item, total - Math.max(0, srcInFrame))));
 }
