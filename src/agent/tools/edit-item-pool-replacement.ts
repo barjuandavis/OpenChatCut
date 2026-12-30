@@ -154,6 +154,7 @@ export function replaceTimelineItemAsset(
           denoiseStrength: _denoiseStrength,
           templateId: _templateId,
           code: _code,
+          graphic: _graphic,
           props: _props,
           ...preserved
         } = item;

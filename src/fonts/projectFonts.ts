@@ -1,6 +1,8 @@
 import { effectivePreset } from '../captions/renderStyles';
 import type { CaptionsData } from '../captions/types';
 import { captionTrackEntries, type TimelineItem, type TimelineState } from '../editor/types';
+import { normalizeGraphicInstance } from '../graphic-host/structure';
+import type { GraphicInstance } from '../graphic-host/types';
 import { ensureFont } from './googleFonts';
 
 const FONT_PROP_KEYS = new Set([
@@ -35,8 +37,26 @@ function scanCodeForFonts(code: string | undefined, into: Set<string>): void {
   while ((match = re.exec(code)) !== null) pushFamily(into, match[1]);
 }
 
+/** Catalog families a declarative graphic uses. Files listed in its `fonts` load separately. */
+function fontsFromGraphic(graphic: GraphicInstance, into: Set<string>): void {
+  // Drafts and imports can reach this without passing the project normalizer.
+  const { definition, propOverrides, partOverrides } = normalizeGraphicInstance(graphic);
+  const used = new Set<string>();
+  for (const [, families] of definition.css.matchAll(/font-family\s*:\s*([^;}]+)/gi)) pushFamily(used, families);
+  const props = { ...definition.props, ...propOverrides };
+  for (const [key, def] of Object.entries(definition.propSchema)) if (def.type === 'font') pushFamily(used, props[key]);
+  for (const styles of Object.values(partOverrides ?? {})) pushFamily(used, styles.fontFamily);
+  const bundled = new Set(definition.fonts?.map((font) => font.family));
+  // `var(--x)` names a prop, whose value was collected above.
+  for (const family of used) if (!bundled.has(family) && !/[()]/.test(family)) into.add(family);
+}
+
 function fontsFromItem(item: TimelineItem, into: Set<string>): void {
   if (item.kind !== 'motion-graphic' && item.kind !== 'text') return;
+  if (item.graphic) {
+    fontsFromGraphic(item.graphic, into);
+    return;
+  }
   scanObjectForFonts(item.props, into);
   scanCodeForFonts(item.code, into);
 }

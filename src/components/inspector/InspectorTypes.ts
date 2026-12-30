@@ -22,6 +22,7 @@ import type { FlexCropEdge } from '../../editor/flexCrop';
 import type { AudioRenderReceipt } from '../../audio/normalizeAudio';
 import type { SelectedCaptionInspector } from '../../captions/captionSelection';
 import type { CaptionsData } from '../../captions/types';
+import type { GraphicInstance } from '../../graphic-host/types';
 
 export interface FadePatch {
   fadeInFrames?: number;
@@ -75,6 +76,10 @@ export interface InspectorPanelProps {
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
   onItemPropChange: (key: string, value: unknown) => void;
+  /** Replaces the selected clip's declarative graphic: definition and all override maps. */
+  onGraphicChange?: (next: GraphicInstance) => void;
+  /** Pulls the media pool's current definition into the selected clip, keeping compatible edits. */
+  onSyncGraphicFromAsset?: () => void;
   normalizeAudio?: NormalizeAudioControlProps;
   voiceCleanup?: VoiceCleanupControlProps;
   onItemVolumeChange: (volume: number) => void;

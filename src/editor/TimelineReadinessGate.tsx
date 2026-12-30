@@ -2,7 +2,9 @@ import { startTransition, useEffect, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { AbsoluteFill, cancelRender, continueRender, delayRender, useRemotionEnvironment } from 'remotion';
 import { loadTimelineFonts } from '../fonts/projectFonts';
+import { loadGraphicFonts } from '../graphic-host/renderer';
 import { prepareTemplate } from '../template-host';
+import { graphicFontsOf } from './timelineReadinessKey';
 import type { TimelineState } from './types';
 
 interface TimelineReadinessGateProps {
@@ -16,7 +18,7 @@ interface TimelineReadinessGateProps {
 const yieldToMain = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 async function prepareTimelineTemplates(state: TimelineState): Promise<void> {
-  const templates = state.items.filter((item) => item.kind === 'motion-graphic' && item.code);
+  const templates = state.items.filter((item) => item.kind === 'motion-graphic' && item.code && !item.graphic);
   for (let i = 0; i < templates.length; i += 1) {
     const item = templates[i]!;
     if (i > 0) await yieldToMain();
@@ -55,7 +57,15 @@ export function TimelineReadinessGate({ state, dependencies = [], openedRef, chi
       }
     };
     Promise.resolve()
-      .then(() => Promise.all(readinessStates.flatMap((entry) => [loadTimelineFonts(entry), prepareTimelineTemplates(entry)])))
+      .then(() => Promise.all(readinessStates.flatMap((entry) => [
+        loadTimelineFonts(entry),
+        prepareTimelineTemplates(entry),
+        Promise.all(graphicFontsOf(entry).map((fonts) => loadGraphicFonts(fonts))).catch((reason: unknown) => {
+          // The editor stays usable with a fallback font; an export must not ship one.
+          if (!isPlayer) throw reason;
+          console.warn(reason);
+        }),
+      ])))
       .then(
       () => {
         // The first open mounts in slices so a long timeline does not freeze the editor. Later gates

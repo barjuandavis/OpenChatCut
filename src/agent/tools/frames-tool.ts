@@ -2,6 +2,7 @@ export { FRAMES_TOOL_SCHEMAS, FRAMES_TOOL_NAMES } from './schemas/frames-tool';
 import type { AgentContext } from '../context';
 import type { MediaAsset, ProjectDoc, Timeline, TimelineItem, TimelineState, TrackId } from '../../editor/types';
 import { defaultTrackId } from '../../editor/types';
+import { graphicFromAsset } from '../../editor/graphicItem';
 import { resolveTimelineRenderPlan } from '../../editor/sequenceGraph';
 import { sourceWindowForTimelineRange } from '../../editor/sourceLimit';
 import type { SourceFrameWindow } from '../../editor/sourceLimit';
@@ -382,6 +383,7 @@ function assetPreviewState(base: TimelineState, asset: MediaAsset, track: TrackI
       kind: 'motion-graphic',
       templateId: asset.id,
       code: asset.code,
+      graphic: graphicFromAsset(asset),
       props: asset.props ?? {},
       width: asset.width,
       height: asset.height,

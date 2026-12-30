@@ -1,4 +1,5 @@
 import type { MediaAsset, TimelineItem, TimelineState } from '../editor/types';
+import { graphicFromAsset } from '../editor/graphicItem';
 import { t } from '../i18n/locale';
 import { exportClipMov } from './clipExport';
 import { sanitizeFileName } from './fileName';
@@ -14,14 +15,14 @@ export function mediaAssetDownloadName(asset: MediaAsset): string {
 }
 
 export function motionGraphicExport(asset: MediaAsset, fps: number): { state: TimelineState; item: TimelineItem } {
-  if (asset.kind !== 'motion-graphic' || !asset.code) throw new Error(t('The MG asset is missing animation code'));
+  if (asset.kind !== 'motion-graphic' || !(asset.code || asset.graphicSpec)) throw new Error(t('The MG asset is missing animation code'));
   const width = asset.width && asset.width > 0 ? asset.width : DEFAULT_CANVAS.width;
   const height = asset.height && asset.height > 0 ? asset.height : DEFAULT_CANVAS.height;
   const durationInFrames = asset.durationInFrames > 0 ? Math.round(asset.durationInFrames) : Math.round(fps * 3);
   const item: TimelineItem = {
     id: `asset-export-${asset.id}`, track: 'V1', startFrame: 0, durationInFrames,
     name: asset.name, kind: 'motion-graphic', templateId: asset.id,
-    code: asset.code, props: { ...asset.props }, width, height,
+    code: asset.code, props: { ...asset.props }, graphic: graphicFromAsset(asset), width, height,
   };
   return { state: { fps, width, height, items: [item], selectedId: null }, item };
 }

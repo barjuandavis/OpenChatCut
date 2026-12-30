@@ -4,6 +4,8 @@ import { planAnchoredMotionSync } from './captionAnchor';
 import { bindDesignStyleToTemplateProps } from './editorialTemplates';
 import type { AtomicAction, ProjectDispatch } from './reduce';
 import { maxOrder, projectReduce } from './reduce';
+import { graphicFromAsset, syncGraphicItem } from './graphicItem';
+import { lockedItem } from './reducerTimelineHelpers';
 import { sourceRevisionOf } from './mediaSourceRevision';
 import { isTimelineMediaAssetKind } from './mediaTypes';
 import { planOverwrite } from './overwrite';
@@ -278,6 +280,7 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
               sourceContentHash: asset.sourceContentHash,
               code: asset.code,
               props: { ...asset.props },
+              graphic: graphicFromAsset(asset),
               width: asset.width,
               height: asset.height,
             }
@@ -348,6 +351,20 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
         return { ok: true, itemId: id };
       },
       updateItemProps: (id, patch) => dispatch({ type: 'updateProps', id, patch }),
+      updateGraphicInstance: (id, patch) => dispatch({
+        type: 'updateGraphicInstance',
+        id,
+        // `{}` clears a map like `undefined` does, but survives the JSON a stored proposal passes through.
+        patch: Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value === undefined && key.endsWith('Overrides') ? {} : value])),
+      }),
+      syncGraphicFromAsset: (id) => {
+        const state = activeEditorState(getDoc());
+        if (lockedItem(state, id)) return { ok: false, error: 'The clip is on a locked track' };
+        const result = syncGraphicItem(state.items.find((item) => item.id === id), state.assets ?? []);
+        if (!result.ok) return result;
+        dispatch({ type: 'syncGraphicFromAsset', id });
+        return { ok: true, dropped: result.dropped };
+      },
       moveItem: (id, to) => {
         const item = activeTimeline(getDoc()).items.find((candidate) => candidate.id === id);
         const track = to.track && item ? pickTrack(to.track, item.kind === 'audio' ? 'audio' : 'video') : to.track;

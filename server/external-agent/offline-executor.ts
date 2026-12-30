@@ -84,6 +84,10 @@ export async function executeOfflineTool(
     const { execMgCodeTool } = await import('../../src/agent/tools/mg-code-tools.js');
     return execMgCodeTool(name, args, ctx);
   }
+  if (name === 'create_graphic' || name === 'inspect_graphic' || name === 'edit_graphic') {
+    const { execGraphicTool } = await import('../../src/agent/tools/graphic-tools.js');
+    return execGraphicTool(name, args, ctx);
+  }
   if (name === 'edit_asset') {
     const { execEditAssetTool } = await import('../../src/agent/tools/edit-asset-tools.js');
     return execEditAssetTool(name, args, ctx);

@@ -13,6 +13,7 @@ import { BackgroundFillControl, EffectsControl, FilterControl, MotionPresetContr
 import { SolidLayerControl } from './SolidLayerControl';
 import { FocusWindowsControl } from './FocusWindowsControl';
 import { CaptionAnchorControl } from './CaptionAnchorControl';
+import { GraphicInspector } from './GraphicInspector';
 import type { InspectorPanelProps } from './InspectorTypes';
 import { Vst3Control } from './Vst3Control';
 import { NormalizeAudioControl } from './NormalizeAudioControl';
@@ -152,6 +153,9 @@ function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps)
         </>
       )}
       {item.kind === 'text' && panel.selectedItems.every((entry) => entry.kind === 'text') && <><SectionLabel>{t('Text')}</SectionLabel><TextControl item={item} mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])} onPropChange={panel.onItemPropChange} getLocalFrame={() => playheadLocal.localFrame} /></>}
+      {item.kind === 'motion-graphic' && item.graphic && (panel.selectedItems.length > 1
+        ? <div className="cc-insp-muted">{t('Select a single graphic to edit its content, parts and motion.')}</div>
+        : <GraphicInspector key={item.id} graphic={item.graphic} onChange={panel.onGraphicChange} onSyncFromAsset={panel.onSyncGraphicFromAsset} />)}
       {panel.selectedItems.every((entry) => entry.kind !== 'audio') && <><SectionLabel onReset={() => panel.onResetItemKeyframes(transformProps)} resetDisabled={resetDisabled && !transformProps.some((prop) => isMixed(panel, (entry) => getKeyframePropertyDefinition(prop).getBaseValue(entry))) && !isMixed(panel, (entry) => entry.transform?.crop)}>{t('Transform')}</SectionLabel><TransformControl item={item} mixed={(prop) => {
         const definition = getKeyframePropertyDefinition(prop);
         return isMixed(panel, (entry) => entry.keyframes?.[prop] ?? definition.getBaseValue(entry));
@@ -162,7 +166,7 @@ function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps)
         seekLocal: (frame) => panel.onSeek(item.startFrame + frame),
       }} /><TransformSurfaceControl item={item} mixedOrigin={isMixed(panel, (entry) => entry.transform?.transformOrigin ?? '50% 50%')} mixedElevation={isMixed(panel, (entry) => entry.transform?.elevation ?? 'none')} mixedBorder={isMixed(panel, (entry) => entry.transform?.border ?? null)} onChange={panel.onItemTransformChange} /></>}
       {item.kind === 'solid' && panel.selectedItems.every((entry) => entry.kind === 'solid') && <><SectionLabel>{t('Solid')}</SectionLabel><SolidLayerControl item={item} mixed={isMixed(panel, (entry) => entry.props?.color ?? '#1a1a1a')} onChange={panel.onItemPropChange} /></>}
-      {item.kind === 'motion-graphic' && panel.selectedItems.every((entry) => entry.kind === 'motion-graphic' && entry.templateId === item.templateId) && <MotionGraphicFields item={item} schema={schema} mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])} onChange={panel.onItemPropChange} localFrame={playheadLocal.localFrame} onSeekLocal={(frame) => panel.onSeek(item.startFrame + frame)} />}
+      {item.kind === 'motion-graphic' && !item.graphic && panel.selectedItems.every((entry) => entry.kind === 'motion-graphic' && entry.templateId === item.templateId) && <MotionGraphicFields item={item} schema={schema} mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])} onChange={panel.onItemPropChange} localFrame={playheadLocal.localFrame} onSeekLocal={(frame) => panel.onSeek(item.startFrame + frame)} />}
     </>
   );
 }

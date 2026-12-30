@@ -1,5 +1,6 @@
 import { useContext, type CSSProperties, type ReactNode } from 'react';
 import { AbsoluteFill, Internals } from 'remotion';
+import { GraphicLayer } from '../graphic-host/GraphicLayer';
 import { getCompiledTemplate } from '../template-host';
 import type { AspectFit, TimelineItem, Watermark } from './types';
 import { VisualClipSurface } from './TimelineMediaLayer';
@@ -402,13 +403,15 @@ export function ItemLayer({ item, canvasW, canvasH, fit, borderRadius }: {
   const dh = item.height ?? 1080;
   const scale = fit === 'cover' ? Math.max(canvasW / dw, canvasH / dh) : Math.min(canvasW / dw, canvasH / dh);
   try {
-    const Template = getCompiledTemplate(item.code ?? '');
+    const Template = item.graphic ? null : getCompiledTemplate(item.code ?? '');
     return (
       <VisualClipSurface item={item} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
         <div style={{ position: 'absolute', inset: 0, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
           <div style={{ width: dw, height: dh, position: 'relative', flexShrink: 0, transform: `scale(${scale})` }}>
             <MotionGraphicWindow item={item}>
-              <Template item={{ props: item.props ?? {}, width: dw, height: dh }} />
+              {Template
+                ? <Template item={{ props: item.props ?? {}, width: dw, height: dh }} />
+                : <GraphicLayer graphic={item.graphic!} />}
             </MotionGraphicWindow>
           </div>
         </div>

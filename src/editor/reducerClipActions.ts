@@ -2,6 +2,7 @@ import type { TimelineItem, TimelineState } from './types';
 import { trackEnd } from './types';
 import { isWordDriven } from '../transcript/types';
 import { capFade } from './clipFit';
+import { patchGraphicInstance, syncGraphicItem } from './graphicItem';
 import { scaleItemKeyframes, upsertKeyframe } from './keyframes';
 import { sourceSpanForSpeed } from './sourceLimit';
 import { coerceKeyframeValue, supportsKeyframeProperty } from './keyframeRegistry';
@@ -64,6 +65,19 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
           return { ...it, props: nextProps };
         }),
       };
+    case 'updateGraphicInstance':
+      if (lockedItem(s, a.id) || !s.items.some((it) => it.id === a.id && it.graphic)) return s;
+      return {
+        ...s,
+        items: s.items.map((it) => (it.id === a.id && it.graphic
+          ? { ...it, graphic: patchGraphicInstance(it.graphic, a.patch) }
+          : it)),
+      };
+    case 'syncGraphicFromAsset': {
+      if (lockedItem(s, a.id)) return s;
+      const synced = syncGraphicItem(s.items.find((it) => it.id === a.id), s.assets ?? []);
+      return synced.ok ? { ...s, items: s.items.map((it) => (it.id === a.id ? synced.item : it)) } : s;
+    }
     case 'relinkTimelineItem': {
       const target = s.items.find((item) => item.id === a.id);
       if (!target || s.tracks?.[target.track]?.locked || !isRelinkableMediaKind(target.kind)) return s;

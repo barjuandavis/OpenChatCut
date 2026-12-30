@@ -54,6 +54,8 @@ export interface BuiltProposal extends Proposal {
 const VERB: Record<string, string> = {
   add_motion_graphic: 'Add motion graphic',
   create_motion_graphic: 'Generate motion graphic',
+  create_graphic: 'Create graphic',
+  edit_graphic: 'Edit graphic',
   add_audio: 'Add audio',
   update_item_props: 'Change properties',
   move_item: 'Move clip',

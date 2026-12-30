@@ -148,12 +148,22 @@ function currentBrowserPlatform(): string {
   return typeof window === 'undefined' ? '' : `${window.navigator.platform} ${window.navigator.userAgent}`;
 }
 
+/** @remotion/web-renderer does not walk shadow trees, so a declarative graphic would vanish from its output. */
+export const GRAPHIC_WEB_RENDERER_BLOCKER = 'Motion graphics on this timeline need the local renderer';
+
+// ponytail: with nested sequences any timeline's graphic blocks, not just reachable ones. The local renderer handles both.
+function hasDeclarativeGraphic(state: TimelineState, project?: ProjectDoc): boolean {
+  const nested = state.items.some((item) => item.kind === 'sequence') ? project?.timelines ?? [] : [];
+  return [state, ...nested].some((timeline) => timeline.items.some((item) => item.graphic));
+}
+
 export function browserTimelineBlocker(
   state: TimelineState,
   project?: ProjectDoc,
   timelineId?: string,
   platform = currentBrowserPlatform(),
 ): string | null {
+  if (hasDeclarativeGraphic(state, project)) return GRAPHIC_WEB_RENDERER_BLOCKER;
   if (/windows|win(?:32|64)/i.test(platform)
     && hasOverlappingVideoSources({ ...state, id: timelineId }, project)) {
     return WINDOWS_MULTISTREAM_WEBCODECS_BLOCKER;

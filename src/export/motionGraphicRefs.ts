@@ -22,7 +22,8 @@ export function motionGraphicRenderKey(item: TimelineItem): string {
   const assetId = item.templateId ?? item.id;
   const properties = stableJson(item.props);
   const duration = Math.max(1, Math.round(item.durationInFrames));
-  return hashRenderIdentity(`${assetId}\0${properties}\0${duration}`);
+  const graphic = item.graphic ? `\0${stableJson(item.graphic)}` : '';
+  return hashRenderIdentity(`${assetId}\0${properties}\0${duration}${graphic}`);
 }
 
 export function motionGraphicRenderFilename(itemOrKey: TimelineItem | string): string {

@@ -96,6 +96,7 @@ const ROUTING_GROUPS: readonly RoutingGroup[] = [
       'list_templates', 'search_templates', 'browse_library', 'manage_effects', 'manage_template',
       'update_watermark', 'search_fonts', 'add_motion_graphic', 'create_motion_graphic',
       'submit_motion_graphic', 'create_motion_graphic_from_code',
+      'create_graphic', 'inspect_graphic', 'edit_graphic',
     ],
   },
   {

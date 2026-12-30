@@ -17,6 +17,7 @@ export interface MediaSourceDescriptor {
   height?: number;
   code?: string;
   props?: Record<string, unknown>;
+  graphicSpec?: object;
   sourceRevision?: MediaSourceRevision;
 }
 
@@ -70,6 +71,8 @@ export function createMediaSourceRevision(source: MediaSourceDescriptor): MediaS
     finite(source.height),
     source.code ?? '',
     source.props === undefined ? '' : stableValue(source.props),
+    // Appended only when present, so existing revisions keep their value.
+    ...(source.graphicSpec ? [stableValue(source.graphicSpec)] : []),
   ].join('\u0000');
   return `source-v1-${hash32(identity, 0x811c9dc5)}${hash32(identity, 0x9e3779b9)}`;
 }
@@ -162,6 +165,7 @@ export function sourceRevisionForTimelineItem(
     height: item.height,
     code: item.code,
     props: item.props,
+    graphicSpec: item.graphic?.definition,
   });
 }
 

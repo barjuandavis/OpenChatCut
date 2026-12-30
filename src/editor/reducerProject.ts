@@ -132,7 +132,7 @@ function projectReduceStep(p: ProjectDoc, a: AnyAction, magnetise: boolean): Pro
         const asset = p.assets.find((item) => item.id === a.id);
         if (!asset || Object.entries(a.patch).every(([key, value]) => asset[key as keyof MediaAsset] === value)) return p;
         const next = { ...asset, ...a.patch };
-        const sourceChanged = 'code' in a.patch || 'props' in a.patch;
+        const sourceChanged = 'code' in a.patch || 'props' in a.patch || 'graphicSpec' in a.patch;
         const updated = sourceChanged
           ? { ...next, sourceRevision: revisionAfterRelink(asset, { ...next, sourceRevision: undefined }) }
           : next;

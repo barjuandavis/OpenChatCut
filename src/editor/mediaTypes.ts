@@ -1,3 +1,4 @@
+import type { GraphicSpec } from '../graphic-host/types.js';
 import type { TranscriptCarrier } from '../transcript/types.js';
 
 /** An imported media file in the project's media pool. */
@@ -56,6 +57,9 @@ export interface MediaAsset extends TranscriptCarrier {
   height?: number;
   code?: string;
   props?: Record<string, unknown>;
+  /** Declarative graphic definition. Placing the asset snapshots it onto the clip. */
+  graphicSpec?: GraphicSpec;
+  graphicRevision?: string;
   /** media-pool organization only; does not affect timeline clips */
   folderId?: string;
   favorite?: boolean;

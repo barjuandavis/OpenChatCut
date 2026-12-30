@@ -15,6 +15,7 @@ import {
 import { isBackgroundFillStrength } from '../../editor/backgroundFill.js';
 import { isSourceClockMetadata } from '../../editor/timecode.js';
 import { withMediaSourceRevision } from '../../editor/mediaSourceRevision.js';
+import { normalizeGraphicInstance, normalizeGraphicSpec } from '../../graphic-host/structure.js';
 import { normalizeSha256Hash } from '../../../shared/content-hash.js';
 import { safeSourceFilename, stripInvalidXml10Characters } from '../../media/sourceFilename.js';
 
@@ -109,6 +110,7 @@ function isMediaAssetKind(
 
 function normalizeTimelineMediaItem(item: TimelineItem): TimelineItem {
   const normalized = normalizeSourceMetadata(item);
+  if (normalized.graphic) normalized.graphic = normalizeGraphicInstance(normalized.graphic);
   if (!normalized.src
     || !normalized.sourceContentHash
     || !isMediaAssetKind(normalized.kind)) return normalized;
@@ -189,7 +191,9 @@ export function isMediaAsset(value: unknown): value is MediaAsset {
       || asset.kind === 'motion-graphic' || asset.kind === 'document' || asset.kind === 'file')
     && typeof asset.src === 'string'
     && finite(asset.durationInFrames) && asset.durationInFrames > 0
-    && (asset.kind !== 'motion-graphic' || typeof asset.code === 'string');
+    && (asset.kind !== 'motion-graphic' || typeof asset.code === 'string'
+      // A damaged definition is repaired in dedupeAssets rather than costing the user the asset.
+      || !!asset.graphicSpec);
 }
 
 function normalizeAssetClocks(asset: MediaAsset): MediaAsset {
@@ -209,6 +213,7 @@ export function dedupeAssets(values: readonly unknown[]): MediaAsset[] {
   for (const value of values) {
     if (isMediaAsset(value) && !unique.has(value.id)) {
       const normalized = normalizeAssetClocks(normalizeSourceMetadata(value));
+      if (normalized.graphicSpec) normalized.graphicSpec = normalizeGraphicSpec(normalized.graphicSpec);
       unique.set(value.id, withMediaSourceRevision(normalized));
     }
   }

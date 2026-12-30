@@ -2,9 +2,13 @@
 // (The resource library template card comes with a preview image, and there is no customized MG in the pool). Here is the code scene
 // prepareTemplate renders a mini Remotion Player after the lazy compiler gate.
 // Only words are in the middle frame), hover to play, move back to the middle frame. If compilation fails, it will fall back to the star placeholder (consistent with the old look and feel).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
-import { prepareTemplate, type MgComponent } from '../template-host';
+import { prepareTemplate, type MgComponent, type MgItem } from '../template-host';
+import { GraphicLayer } from '../graphic-host/GraphicLayer';
+import { loadGraphicFonts } from '../graphic-host/renderer';
+import type { GraphicInstance } from '../graphic-host/types';
+import { graphicFromAsset } from '../editor/graphicItem';
 import type { MediaAsset } from '../editor/types';
 import { Icon } from '../components/icons';
 import { motionGraphicPreviewFrame } from './mgPreview';
@@ -16,20 +20,29 @@ interface MgThumbProps {
   posterSrc?: string;
 }
 
+function MgScene({ graphic, Template, item }: { graphic?: GraphicInstance; Template: MgComponent | null; item: MgItem }) {
+  if (graphic) return <GraphicLayer graphic={graphic} />;
+  return Template && <Template item={item} />;
+}
+
 export function MgThumb({ asset, fps, active, posterSrc }: MgThumbProps) {
   const playerRef = useRef<PlayerRef | null>(null);
   const [compiled, setCompiled] = useState<MgComponent | null>(null);
+  const { graphicSpec, graphicRevision } = asset;
+  const graphic = useMemo(() => graphicFromAsset({ graphicSpec, graphicRevision }), [graphicSpec, graphicRevision]);
   useEffect(() => {
     let alive = true;
     setCompiled(null);
-    if (active && asset.code) {
+    // The thumbnail falls back to a default font when one cannot load.
+    if (active && graphic) void loadGraphicFonts(graphic.definition.fonts).catch(() => undefined);
+    else if (active && asset.code) {
       void prepareTemplate(asset.code).then(
         (component) => { if (alive) setCompiled(() => component); },
         () => undefined,
       );
     }
     return () => { alive = false; };
-  }, [active, asset.code]);
+  }, [active, asset.code, graphic]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -41,17 +54,16 @@ export function MgThumb({ asset, fps, active, posterSrc }: MgThumbProps) {
       ? <img src={posterSrc} alt={asset.name} draggable={false} />
       : <Icon name="sparkles" size={30} strokeWidth={0.9} />;
   }
-  if (!compiled) return <Icon name="sparkles" size={30} strokeWidth={0.9} />;
+  if (!compiled && !graphic) return <Icon name="sparkles" size={30} strokeWidth={0.9} />;
 
   const width = asset.width ?? 1920;
   const height = asset.height ?? 1080;
   const duration = Math.max(1, asset.durationInFrames || 60);
-  const Template = compiled;
   return (
     <Player
       ref={playerRef}
-      component={Template}
-      inputProps={{ item: { props: asset.props ?? {}, width, height } }}
+      component={MgScene}
+      inputProps={{ graphic, Template: compiled, item: { props: asset.props ?? {}, width, height } }}
       durationInFrames={duration}
       compositionWidth={width}
       compositionHeight={height}

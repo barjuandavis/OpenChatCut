@@ -10,6 +10,7 @@ const READ_ONLY_TOOL_NAMES = new Set([
   'search_media', 'search_stock_media', 'search_fonts', 'analyze_music', 'inspect_music', 'music_edit_plan', 'music_image_plan',
   'read_agent_artifact', 'browse_local_media', 'read_local_text_file',
   'get_audio_waveform', 'measure_loudness', 'detect_silence', 'inspect_speech_take', 'get_safe_zone',
+  'inspect_graphic',
 ]);
 
 const DRAFT_EDIT_TOOL_NAMES = new Set([
@@ -17,7 +18,7 @@ const DRAFT_EDIT_TOOL_NAMES = new Set([
   'duplicate_item', 'remove_item', 'split_item', 'add_audio', 'clear_timeline',
   'set_aspect_ratio', 'manage_timelines', 'edit_track', 'apply_script',
   'edit_item', 'manage_effects', 'edit_captions', 'update_watermark',
-  'create_motion_graphic_from_code', 'edit_asset',
+  'create_motion_graphic_from_code', 'create_graphic', 'edit_graphic', 'edit_asset',
   'manage_markers', 'apply_layout', 'apply_caption_avoidance', 'place_graphics_in_safe_zone', 'auto_reframe', 'track_subject',
   'manage_design_style',
   'import_timeline',
@@ -59,6 +60,7 @@ const SERVER_DIRECT_READ_TOOL_NAMES: Record<string, true> = {
   // Pure-data font catalog search and platform safe-zone bounds.
   search_fonts: true,
   get_safe_zone: true,
+  inspect_graphic: true,
 };
 
 const SERVER_DIRECT_EDIT_TOOL_NAMES: Record<string, true> = {
@@ -93,6 +95,9 @@ const SERVER_DIRECT_EDIT_TOOL_NAMES: Record<string, true> = {
   // creation, and media-pool asset updates all run against the draft's commands.
   add_motion_graphic: true,
   create_motion_graphic_from_code: true,
+  // Declarative graphics: a pure validator plus draft commands, with no sandbox or DOM.
+  create_graphic: true,
+  edit_graphic: true,
   edit_asset: true,
   add_audio: true,
   // Local-path media import (desktop agent tools until now). Reviewed for

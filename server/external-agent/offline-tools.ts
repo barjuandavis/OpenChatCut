@@ -17,6 +17,7 @@ import { LAYOUT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/layout-tools.
 import { LIBRARY_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/library-tools.js';
 import { MARKERS_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/markers-tools.js';
 import { MG_CODE_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/mg-code-tools.js';
+import { GRAPHIC_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/graphic-tools.js';
 import { READ_PROJECT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/read-project-tools.js';
 import { REFRAME_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/reframe-tools.js';
 import { SCRIPT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/script-tools.js';
@@ -54,6 +55,7 @@ const OFFLINE_SCHEMA_GROUPS = [
   LOCAL_TEXT_TOOL_SCHEMAS,
   CORE_TOOL_SCHEMAS,
   MG_CODE_TOOL_SCHEMAS,
+  GRAPHIC_TOOL_SCHEMAS,
   EDIT_ASSET_TOOL_SCHEMAS,
   EDIT_ITEM_TOOL_SCHEMAS,
   EFFECT_TOOL_SCHEMAS,

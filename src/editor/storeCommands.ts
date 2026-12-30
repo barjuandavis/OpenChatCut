@@ -1,6 +1,8 @@
 import type { AudioAsset } from '../audio/library';
 import type { CaptionsData } from '../captions/types';
 import type { SerializableFxDef } from '../gl/fx/uniforms';
+import type { DroppedOverride } from '../graphic-host/overrides';
+import type { GraphicInstance } from '../graphic-host/types';
 import type { TranscriptWord, TranscriptVariant } from '../transcript/types';
 import type { Tpl } from '../types';
 import type { AtomicAction } from './reduce';
@@ -36,6 +38,10 @@ export type AddSequenceResult =
   | { ok: true; itemId: string }
   | { ok: false; error: string; sequenceError?: SequenceGraphErrorDetails };
 
+export type SyncGraphicResult =
+  | { ok: true; dropped: DroppedOverride[] }
+  | { ok: false; error: string };
+
 export interface AddAudioResult {
   itemId: string;
   sourceAssetId: string;
@@ -65,7 +71,7 @@ export interface EditorCommands {
   setMediaAssetFavorite: (id: string, favorite: boolean) => void;
   setMediaAssetsFavorite: (ids: string[], favorite: boolean) => void;
   /** Edit library metadata, code defaults, or exact ingest clocks. */
-  editMediaAsset: (id: string, patch: Partial<Pick<MediaAsset, 'name' | 'code' | 'props' | 'favorite' | 'sourceTimecode' | 'captureClock'>>) => void;
+  editMediaAsset: (id: string, patch: Partial<Pick<MediaAsset, 'name' | 'code' | 'props' | 'graphicSpec' | 'graphicRevision' | 'favorite' | 'sourceTimecode' | 'captureClock'>>) => void;
   /** Remove a library asset from the media pool. */
   removeMediaAsset: (id: string) => void;
   /** Remove selected assets and all linked timeline references as one undoable action. */
@@ -129,6 +135,16 @@ export interface EditorCommands {
     maxWidth?: number;
   }) => string;
   updateItemProps: (id: string, patch: Record<string, unknown>) => void;
+  /**
+   * Shallow patch of a clip's graphic: each present key replaces that whole override map or definition,
+   * and a key present with `undefined` or `{}` removes it. An absent key keeps its map. The patch is not validated here.
+   */
+  updateGraphicInstance: (itemId: string, patch: Partial<GraphicInstance>) => void;
+  /**
+   * Move a placed graphic to its pool asset's current definition. Compatible human overrides are kept;
+   * `dropped` lists the ones that no longer apply.
+   */
+  syncGraphicFromAsset: (itemId: string) => SyncGraphicResult;
   moveItem: (id: string, to: { track?: TrackId; startFrame?: number }) => void;
   setItemTiming: (id: string, timing: { startFrame?: number; durationInFrames?: number; srcInFrame?: number; ripple?: boolean }) => void;
   slipItem: (id: string, deltaInFrames: number) => SlipResult;

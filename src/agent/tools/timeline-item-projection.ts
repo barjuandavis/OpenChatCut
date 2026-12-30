@@ -57,5 +57,14 @@ export function projectTimelineItem(
     exit: item.exit ?? null,
     focusWindows: item.focusWindows ?? null,
     anchor: item.anchor ?? null,
+    // Declarative graphics only. inspect_graphic returns the source and the edited values.
+    ...(item.graphic ? {
+      graphic: {
+        definitionRevision: item.graphic.definitionRevision ?? null,
+        editedProps: Object.keys(item.graphic.propOverrides ?? {}),
+        editedParts: Object.keys(item.graphic.partOverrides ?? {}),
+        editedTracks: Object.keys(item.graphic.trackOverrides ?? {}),
+      },
+    } : {}),
   };
 }

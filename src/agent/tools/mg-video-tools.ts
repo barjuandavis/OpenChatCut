@@ -8,6 +8,7 @@ import {
   type TimelineItem,
 } from '../../editor/types';
 import type { Tpl } from '../../types';
+import { graphicFromAsset } from '../../editor/graphicItem';
 import { bakeClipToVideo, bakeClipToAlphaWebm, exportClipMov } from '../../media/clipExport';
 import { sanitizeFileName } from '../../media/fileName';
 import { motionGraphicRenderFilename, motionGraphicRenderKey } from '../../export/motionGraphicRefs';
@@ -200,6 +201,7 @@ function assetDefaultItem(state: Timeline, asset: MediaAsset): TimelineItem {
     kind: 'motion-graphic',
     templateId: asset.id,
     code: asset.code,
+    graphic: graphicFromAsset(asset),
     props: { ...(asset.props ?? {}) },
     width: asset.width ?? state.width,
     height: asset.height ?? state.height,

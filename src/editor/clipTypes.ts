@@ -1,3 +1,4 @@
+import type { GraphicInstance } from '../graphic-host/types.js';
 import type { TranscriptCarrier, TranscriptVariant } from '../transcript/types.js';
 import type { TrackId } from './trackTypes.js';
 
@@ -217,6 +218,8 @@ export interface TimelineItem extends TranscriptCarrier {
   templateId?: string;
   code?: string;
   props?: Record<string, unknown>;
+  /** Declarative graphic: a definition snapshot plus human overrides. Takes the place of `code`. */
+  graphic?: GraphicInstance;
   /**
    * Set on the pieces of a motion graphic that was split: the length of the whole design, which
    * every piece plays a window of (starting at srcInFrame). Without it each piece restarted the

@@ -11,6 +11,8 @@ export interface FontFamilyPickerProps {
   style?: CSSProperties;
   showRefresh?: boolean;
   className?: string;
+  /** What no selection means, when that is not the system font. */
+  emptyLabel?: string;
 }
 
 export function FontFamilyPicker({
@@ -20,6 +22,7 @@ export function FontFamilyPicker({
   style,
   showRefresh = true,
   className,
+  emptyLabel,
 }: FontFamilyPickerProps) {
   const t = useT();
   const { userFonts, systemFonts, customFonts, refresh, addCustomFont } = useSystemFonts();
@@ -87,7 +90,7 @@ export function FontFamilyPicker({
           }}
         >
           {mixed && <option value="__mixed" disabled>—</option>}
-          <option value="">{t('Default system font')}</option>
+          <option value="">{emptyLabel ?? t('Default system font')}</option>
 
           {/* If the current value is not known yet, render it as an option */}
           {!isKnown && value && (
