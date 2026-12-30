@@ -235,7 +235,7 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
                   rippleOnDrop={placeMode === 'insert'}
                   overwriteOnDrop={placeMode === 'overwrite'}
                   onDropExternalFiles={onDropExternalFiles}
-                  frameFromClientX={frameFromClientX} onContextMenu={(menu) => { setTrackMenu(null); setTransitionMenu(null); setCtxMenu(menu); }}
+                  frameFromClientX={frameFromClientX} onSeekFrame={seekFrame} onContextMenu={(menu) => { setTrackMenu(null); setTransitionMenu(null); setCtxMenu(menu); }}
                   onTransitionContextMenu={(menu) => {
                     setCtxMenu(null);
                     setCaptionMenu(null);

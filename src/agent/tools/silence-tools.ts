@@ -29,7 +29,7 @@ function targetItems(ctx: AgentContext, itemId: unknown): SilenceTargetItem[] | 
 }
 
 export async function browserFetchWaveform(src: string): Promise<WaveformPayload> {
-  const res = await fetch(`/api/waveform?src=${encodeURIComponent(src)}&waveform=2`);
+  const res = await fetch(`/api/waveform?src=${encodeURIComponent(src)}&waveform=3`);
   if (!res.ok) {
     const body = await res.json().catch(() => null) as { error?: string } | null;
     throw new Error(body?.error ?? `waveform HTTP ${res.status}`);

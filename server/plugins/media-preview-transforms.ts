@@ -6,6 +6,7 @@ import { ffmpegBin, ffprobeBin } from '../media-binaries.ts';
 import { resolveHwDecodeArgs } from '../media-acceleration.ts';
 import { ffmpegThreadArgs, spawnMediaProcess } from '../media-process.ts';
 import { runPreviewProcess } from '../preview-proxy.ts';
+import { alignAudio } from './isolate-voice.ts';
 
 export const PEAKS_PER_SECOND = 100;
 const MAX_PEAK_BINS = 120_000; // Keep 10 ms resolution up to 20 minutes, then reduce peak density.
@@ -129,7 +130,8 @@ export function computePeaks(
     const child = spawnMediaProcess(ffmpegBin(), [
       '-nostdin', '-hide_banner', '-loglevel', 'error',
       ...ffmpegThreadArgs(),
-      '-i', file, '-vn', '-ac', '1', '-ar', String(PCM_RATE), '-f', 's16le', '-',
+      // The track players use, with its late start and timestamp gaps kept as silence.
+      '-i', file, '-map', '0:a:0', '-af', alignAudio, '-ac', '1', '-ar', String(PCM_RATE), '-f', 's16le', '-',
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
     let stderr = '';
     let timedOut = false;

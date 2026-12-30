@@ -15,11 +15,13 @@ export const MCP_CONTROL_TOOLS: Tool[] = [
   },
   {
     name: 'list_projects',
-    description: 'List OpenChatCut projects, newest first.',
+    description: 'List OpenChatCut projects, newest first. Large libraries are paged: when truncated is true, call again with offset=nextOffset. Long names and descriptions are shortened.',
     inputSchema: {
       type: 'object',
       properties: {
         includeDeleted: { type: 'boolean' },
+        limit: { type: 'number', description: 'Maximum projects to return. A page may hold fewer to stay within the result size limit.' },
+        offset: { type: 'number', description: 'Projects to skip; use nextOffset from the previous page.' },
         editorBaseUrl: { type: 'string' },
       },
     },

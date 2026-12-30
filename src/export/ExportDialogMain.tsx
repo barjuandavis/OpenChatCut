@@ -105,10 +105,9 @@ export function ExportDialogMain({ state, project, model }: { state: TimelineSta
         aria-labelledby={`cc-export-tab-${model.tab}`}>
         <ExportTabContent
           tab={model.tab} state={state} project={project} video={model.video} subtitles={model.subtitles}
-          busy={!!workflow.busy} enabled={workflow.autoQaEnabled} qa={workflow.qa}
+          busy={!!workflow.busy}
           qualityMode={model.qualityMode} setQualityMode={model.setQualityMode}
-          onToggle={workflow.toggleAutoQa} nleFormat={model.nleFormat}
-          setNleFormat={model.setNleFormat} includeMg={model.includeMg}
+          nleFormat={model.nleFormat} setNleFormat={model.setNleFormat} includeMg={model.includeMg}
           setIncludeMg={model.setIncludeMg} mgCount={model.mgItems.length} base={model.base}
         />
         <StructuredExportFailure model={model} />

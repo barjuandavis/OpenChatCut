@@ -255,7 +255,7 @@ export async function loadWaveformPeaksForSrc(
   signal: AbortSignal = new AbortController().signal,
 ): Promise<WaveformPeaksPayload> {
   const hit = await resolveUploadMedia(src);
-  const cache = previewCachePath(hit.name, hit.source, 'waveform-v2.peaks', 'json');
+  const cache = previewCachePath(hit.name, hit.source, 'waveform-v3.peaks', 'json');
   if (existsSync(cache)) {
     return JSON.parse(await readFile(cache, 'utf8')) as WaveformPeaksPayload;
   }

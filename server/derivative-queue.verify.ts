@@ -287,7 +287,7 @@ try {
   const firstBody = await first.text();
 
   // #282 versioned the waveform cache name; the verify must follow production.
-  const cache = previewCachePath('verify-tone.wav', await stat(tone).then((s) => ({ size: s.size, mtimeMs: s.mtimeMs })), 'waveform-v2.peaks', 'json');
+  const cache = previewCachePath('verify-tone.wav', await stat(tone).then((s) => ({ size: s.size, mtimeMs: s.mtimeMs })), 'waveform-v3.peaks', 'json');
   assert.ok(await stat(cache).then((s) => s.isFile(), () => false), 'the completed build is cached');
 
   const second = await waveform('/media/uploads/verify-tone.wav');

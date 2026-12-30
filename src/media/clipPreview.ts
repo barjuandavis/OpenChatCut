@@ -130,7 +130,7 @@ async function responseError(response: Response): Promise<string> {
 
 async function fetchWaveform(query: string, signal: AbortSignal): Promise<WaveResult> {
   try {
-    const response = await fetch(`/api/waveform?${query}&waveform=2`, { signal });
+    const response = await fetch(`/api/waveform?${query}&waveform=3`, { signal });
     if (!response.ok) return { data: null, error: await responseError(response) };
     return { data: await response.json() as WaveResult['data'] };
   } catch (error) {
@@ -258,12 +258,13 @@ export function filmstripBackground(
 /**
  * The sonic path within the clip's visible window (same mapping as the frame strip). Returns the SVG path; returns an empty string without peaks.
  * The vertical coordinate is symmetrical with height/2 as the axis, and x takes the largest peak value covered by the column column by pixel (to avoid sampling flicker).
+ * xOffset shifts the path right, so several source spans can share one SVG.
  */
 export function peaksPath(
   preview: ClipPreview,
-  { widthPx, height, fps, srcInFrame, durationInFrames, playbackRate }: {
+  { widthPx, height, fps, srcInFrame, durationInFrames, playbackRate, xOffset = 0 }: {
     widthPx: number; height: number; fps: number;
-    srcInFrame: number; durationInFrames: number; playbackRate: number;
+    srcInFrame: number; durationInFrames: number; playbackRate: number; xOffset?: number;
   },
 ): string {
   const { peaks, peaksPerSecond } = preview;
@@ -282,7 +283,7 @@ export function peaksPath(
     const hi = Math.min(peaks.length - 1, Math.max(lo, Math.ceil(to) - 1));
     for (let i = lo; i <= hi; i += 1) if (peaks[i]! > peak) peak = peaks[i]!;
     const amp = Math.max(0.5, peak * (mid - 0.5));
-    const x = ((c + 0.5) / cols) * widthPx;
+    const x = xOffset + ((c + 0.5) / cols) * widthPx;
     out.push(`M${x.toFixed(1)} ${(mid - amp).toFixed(1)}V${(mid + amp).toFixed(1)}`);
   }
   return out.join(' ');

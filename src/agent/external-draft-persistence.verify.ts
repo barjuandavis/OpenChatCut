@@ -240,6 +240,54 @@ assert.equal(malformed?.draftCheckpoint, undefined);
   await after.disconnect();
 }
 
+// An MCP disconnect discards the agent's unfinished draft, but a submitted
+// manual proposal belongs to the human reviewer and survives, even when the
+// transport drops while the review call is still saving it.
+{
+  const submitThenDisconnect = async (label: string, approvalMode: 'manual' | 'auto', submit: boolean) => {
+    const id = `${projectId}-${label}`;
+    const draft = makeDraft(base);
+    const transport = new AbortController();
+    let published: StoredExternalProposal['proposal'] = null;
+    const bridge = new ExternalBridgeRuntime(
+      id, label, () => ({ ...context(draft), getProjectId: () => id }),
+      (snapshot) => { published = snapshot.proposal; },
+      {
+        ...persistence,
+        saveExternalProposal: async (target: string, record: StoredExternalProposal) => {
+          await saveExternalProposal(target, record);
+          if (record.status === 'awaiting_review') transport.abort('MCP transport session closed');
+        },
+      },
+    );
+    const bridgeBinding = { projectId: id, editorInstanceId: label, baseRevision: revisionOf(draft.getDoc()) };
+    const draftId = sessionId(await bridge.execute('begin_edit_session', { approvalMode }, bridgeBinding));
+    await setRatio(bridge, bridgeBinding, draftId, '1:1');
+    if (submit) {
+      const review = bridge.execute('review_edit_session', { editSessionId: draftId }, bridgeBinding, transport.signal);
+      if (approvalMode === 'auto') await assert.rejects(review, /cancelled/);
+      else await review;
+      assert.equal(transport.signal.aborted, true);
+    }
+    await bridge.discardOwnerSessions([draftId]);
+    const info = await bridge.execute('get_edit_session', { editSessionId: draftId }, bridgeBinding);
+    const stored = await loadExternalProposal(id);
+    await bridge.disconnect();
+    return { live: (info as { status: string }).status, stored: stored?.status, published };
+  };
+  globalThis.requestAnimationFrame = (callback) => { callback(performance.now()); return 1; };
+  const drafting = await submitThenDisconnect('gone-drafting', 'manual', false);
+  assert.deepEqual([drafting.live, drafting.stored], ['cancelled', 'cancelled'], 'disconnect discards a drafting session');
+  const manual = await submitThenDisconnect('gone-manual', 'manual', true);
+  assert.deepEqual([manual.live, manual.stored], ['awaiting_review', 'awaiting_review'],
+    'disconnect preserves a proposal awaiting human review');
+  assert(manual.published, 'the preserved proposal is still shown to the reviewer');
+  const auto = await submitThenDisconnect('gone-auto', 'auto', true);
+  assert.deepEqual([auto.live, auto.stored], ['cancelled', 'cancelled'],
+    'a cancelled auto review still never applies unattended');
+  globalThis.requestAnimationFrame = originalAnimationFrame;
+}
+
 await reloaded.disconnect();
 await staleRuntime.disconnect();
 resetAgentRuntimeStoreMemory();

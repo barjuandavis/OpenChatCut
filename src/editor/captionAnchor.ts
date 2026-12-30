@@ -1,6 +1,7 @@
 import { segmentWords } from '../captions/segmenter';
 import type { CaptionsData } from '../captions/types';
-import type { ClipCaptionAnchor, TimelineState } from './types';
+import { visibleRectOf } from './layouts';
+import type { ClipCaptionAnchor, TimelineItem, TimelineState } from './types';
 import { captionOverlayVisible, captionTrackEntries, isVisualItemKind } from './types';
 import type { AtomicAction } from './reducerActions';
 
@@ -171,6 +172,24 @@ export interface LayoutPreflightWarning {
   message: string;
 }
 
+/** Overlays must stay inside the frame; every other visual kind is footage, where punching in past the edges is normal. */
+const STAGE_BOUND_KINDS: ReadonlySet<TimelineItem['kind']> = new Set(['text', 'motion-graphic', 'svg']);
+
+/** True when a footage layer never touches the stage, so the viewer would see none of it. */
+function footageFullyOffStage(item: TimelineItem, width: number, height: number): boolean {
+  const tr = item.transform;
+  // Animated position overrides the static x/y (e.g. slide-ins), so the static value proves nothing.
+  if (!tr || item.keyframes?.x?.length || item.keyframes?.y?.length) return false;
+  if (tr.rotation) {
+    // ponytail: circumscribed circle, may miss a barely off-stage rotated clip; use rotated corners if that matters.
+    const reach = Math.hypot((tr.scaleX ?? tr.scale ?? 1) * width, (tr.scaleY ?? tr.scale ?? 1) * height) / 2;
+    return (Math.abs(tr.x ?? 0) / 100) * width >= width / 2 + reach
+      || (Math.abs(tr.y ?? 0) / 100) * height >= height / 2 + reach;
+  }
+  const rect = visibleRectOf(tr);
+  return rect.x >= 1 || rect.y >= 1 || rect.x + rect.w <= 0 || rect.y + rect.h <= 0;
+}
+
 /**
  * Preflight check for overlay clips against canvas stage bounds and the active caption plate.
  * Works identically in Preview UI overlays and MCP read_timeline / get_safe_zone responses.
@@ -198,12 +217,13 @@ export function checkLayoutPreflight(state: TimelineState): {
     const halfH = 50 * scaleY;
     const outX = Math.abs(xPct) > 48 && (Math.abs(xPct) + halfW > 105);
     const outY = Math.abs(yPct) > 48 && (Math.abs(yPct) + halfH > 105);
-    if (outX || outY) {
+    const isOverlay = STAGE_BOUND_KINDS.has(item.kind);
+    if (isOverlay ? outX || outY : footageFullyOffStage(item, state.width, state.height)) {
       warnings.push({
         itemId: item.id,
         name: item.name,
         code: 'stage_overflow',
-        message: `"${item.name}" transform (x:${xPct}%, y:${yPct}%, scale:${scaleX}x${scaleY}) extends outside stage bounds.`,
+        message: `"${item.name}" transform (x:${xPct}%, y:${yPct}%, scale:${scaleX}x${scaleY}) ${isOverlay ? 'extends outside' : 'is completely outside'} stage bounds.`,
       });
     }
 

@@ -73,6 +73,8 @@ const {
   mcpSessionsForTest,
   resetMcpSessionsForTest,
 } = await import('./mcp.ts');
+const { projectMcpReply } = await import('./mcp-result.ts');
+const { listExternalProjects } = await import('./projects.ts');
 
 const projectId = 'offline-mcp-project';
 await setStoredEntry(`project:${projectId}`, projectDoc());
@@ -391,6 +393,41 @@ try {
   const afterCloseClient = await connect('agent-gamma');
   const afterCloseTarget = await afterCloseClient.callTool({ name: 'target_project', arguments: { projectId } });
   assert.notEqual(afterCloseTarget.isError, true, JSON.stringify(afterCloseTarget.structuredContent));
+
+  // A large library pages through list_projects instead of failing the result size guard.
+  const library = Array.from({ length: 250 }, (_, index) => ({
+    id: `library-${index}`, name: `Project ${index}`, updatedAt: 10_000 - index, description: '"长"'.repeat(400),
+  }));
+  // The store only indexes projects whose document exists, and keeps the one already there.
+  for (const { id } of library) await setStoredEntry(`project:${id}`, projectDoc());
+  await setStoredEntry('projects', library);
+  const expectedIds = [projectId, ...library.map((project) => project.id)];
+  const unpaged = await listExternalProjects();
+  assert.throws(() => projectMcpReply(unpaged), /too large/, 'the unpaged library trips the size guard');
+  type ProjectPage = {
+    result: Array<{ id: string; editorUrl: string; description: string }>;
+    totalCount: number; truncated: boolean; nextOffset: number | null;
+  };
+  const listPage = async (args: Record<string, unknown>): Promise<ProjectPage> => {
+    const page = await afterCloseClient.callTool({ name: 'list_projects', arguments: args });
+    assert.notEqual(page.isError, true, JSON.stringify(page.structuredContent));
+    return page.structuredContent as unknown as ProjectPage;
+  };
+  const seen: string[] = [];
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const page: ProjectPage = await listPage({ offset });
+    assert.equal(page.totalCount, expectedIds.length);
+    assert.equal(page.truncated, page.nextOffset !== null);
+    assert(page.result.length > 0 && page.result.every((row) => row.editorUrl.endsWith(row.id)));
+    seen.push(...page.result.map((row) => row.id));
+    offset = page.nextOffset;
+  }
+  assert.deepEqual(seen, expectedIds, 'paging returns every project once, newest first');
+  const limited = await listPage({ limit: 3, offset: 249 });
+  assert.deepEqual(limited.result.map((row) => row.id), ['library-248', 'library-249']);
+  assert.equal(limited.nextOffset, null);
+  assert.equal((await listPage({ limit: 3 })).nextOffset, 3);
 } finally {
   await resetMcpSessionsForTest();
   await Promise.all(clients.map(({ client }) => client.close().catch(() => undefined)));

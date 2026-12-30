@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { ffmpegBin } from '../media-binaries.ts';
 import { computePeaks } from './media-preview-transforms.ts';
 
 const sampleRate = 8_000;
@@ -26,6 +29,14 @@ async function writePulseWave(file: string, sampleCount: number, pulses: number[
   await writeFile(file, wave);
 }
 
+const ffmpeg = (...args: string[]) => promisify(execFile)(ffmpegBin(), ['-nostdin', '-loglevel', 'error', '-y', ...args]);
+
+/** Seconds at which the waveform shows a pulse, to the 10 ms bin. */
+async function pulseTimes(file: string, durationMs: number): Promise<number[]> {
+  const { peaks, peaksPerSecond } = await computePeaks(file, durationMs, new AbortController().signal);
+  return peaks.flatMap((peak, index) => peak > 0.5 ? [index / peaksPerSecond] : []);
+}
+
 const temp = await mkdtemp(join(tmpdir(), 'openchatcut-waveform-verify-'));
 try {
   const file = join(temp, 'pulses.wav');
@@ -43,8 +54,26 @@ try {
       pulseSamples.map((sample) => Math.floor(sample / samplesPerBin)),
     );
   }
+
+  // Containers: a 4 s picture from time 0 plus audio whose timestamps or tracks are not trivial.
+  const video = ['-f', 'lavfi', '-i', 'color=c=black:s=64x64:r=10:d=4'];
+  const early = join(temp, 'early.wav');
+  const late = join(temp, 'late.wav');
+  await writePulseWave(early, 2 * sampleRate, [0.5 * sampleRate, 1.5 * sampleRate]);
+  await writePulseWave(late, 2 * sampleRate, [1.25 * sampleRate]);
+  const [lateStart, gap, multiTrack] = ['late-start.mkv', 'gap.mkv', 'multi-track.mkv'].map((name) => join(temp, name));
+  await Promise.all([
+    ffmpeg(...video, '-itsoffset', '1', '-i', early, '-map', '0:v', '-map', '1:a', '-c:v', 'mpeg4', '-c:a', 'pcm_s16le', lateStart!),
+    ffmpeg(...video, '-i', early, '-map', '0:v', '-map', '1:a', '-c:v', 'mpeg4', '-c:a', 'pcm_s16le',
+      '-af', "asetnsamples=800,asetpts='PTS+gte(T,1)/TB'", gap!),
+    ffmpeg(...video, '-i', early, '-i', late, '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'mpeg4', '-c:a', 'pcm_s16le',
+      '-ac:a:0', '1', '-ac:a:1', '2', multiTrack!),
+  ]);
+  assert.deepEqual(await pulseTimes(lateStart!, 4_000), [1.5, 2.5], 'audio that starts late keeps its lead-in silence');
+  assert.deepEqual(await pulseTimes(gap!, 4_000), [0.5, 2.5], 'a hole in the audio timestamps stays a hole');
+  assert.deepEqual(await pulseTimes(multiTrack!, 4_000), [0.5, 1.5], 'the first audio track is drawn, not the one with most channels');
 } finally {
   await rm(temp, { recursive: true, force: true });
 }
 
-console.log('media-preview-transforms.verify: waveform peak timestamps follow the decoded PCM');
+console.log('media-preview-transforms.verify: waveform peak timestamps follow the decoded PCM, source timestamps and first track');

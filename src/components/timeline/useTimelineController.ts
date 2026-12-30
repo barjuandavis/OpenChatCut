@@ -27,6 +27,7 @@ import { createFrameCoalescer, type FrameCoalescer } from './frameCoalescer';
 import { useTimelineShortcuts } from './useTimelineShortcuts';
 import { useTimelinePointer } from './useTimelinePointer';
 import { normalizedAudioOffsetFrame } from '../../audio/normalizeAudio';
+import { isWordDriven } from '../../transcript/types';
 import { usePlayheadPaint, type AudibleAudioItem } from './usePlayheadPaint';
 import { useTimelineZoomController } from './useTimelineZoomController';
 import { timelineFitTotalFrames } from './timelineFitRange';
@@ -114,7 +115,9 @@ export function useTimelineController({
       && playheadFrame >= it.startFrame && playheadFrame < it.startFrame + it.durationInFrames
       && !s.tracks?.[it.track]?.muted && !s.tracks?.[it.track]?.hidden,
     );
-    if (!audible) return null;
+    // A word-driven clip plays reordered/cut source spans, so its media clock is not linear in
+    // timeline frames: leave the playhead on the Player's frame clock.
+    if (!audible || isWordDriven(audible)) return null;
     return {
       startFrame: audible.startFrame,
       playbackRate: audible.playbackRate ?? 1,

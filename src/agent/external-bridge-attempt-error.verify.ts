@@ -4,9 +4,10 @@
 import assert from 'node:assert/strict';
 
 let reloadCalls = 0;
-(globalThis as unknown as { window?: unknown }).window = {
+(globalThis as unknown as { window?: unknown; document?: unknown }).window = {
   location: { reload: () => { reloadCalls += 1; } },
 };
+(globalThis as unknown as { document?: unknown }).document ??= { documentElement: { lang: '' } };
 
 const { handleExternalBridgeAttemptError } = await import('./external-bridge-attempt-error.ts');
 const { EditorBridgeRequestError } = await import('./external-bridge-registration.ts');

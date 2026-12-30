@@ -1,4 +1,5 @@
 import { memo, useMemo } from 'react';
+import { playedWaveformSegments, sameTranscriptEdits } from '../../audio/waveformSegments';
 import type { TimelineItem } from '../../editor/types';
 import { filmstripBackground, peaksPath, useClipPreview } from '../../media/clipPreview';
 import type { TimelineFrameWindow } from './timelineUtil';
@@ -71,10 +72,12 @@ interface ClipMediaLayersProps {
   srcInFrame: number;
   playbackRate: number;
   visibleWindow: TimelineFrameWindow;
+  /** Length of the underlying media, when the pool knows it: the same value AudioClip gets. */
+  sourceDurationInFrames?: number;
 }
 
 export const ClipMediaLayers = memo(function ClipMediaLayers({ item, px, fps, height, clipStartFrame, durationInFrames,
-  srcInFrame, playbackRate, visibleWindow }: ClipMediaLayersProps) {
+  srcInFrame, playbackRate, visibleWindow, sourceDurationInFrames }: ClipMediaLayersProps) {
   const preview = useClipPreview(item.src, item.kind, item.sourceRevision);
   const geometry = useMemo(() => clipMediaGeometry({
     clipStartFrame, durationInFrames, srcInFrame, playbackRate, px, visibleWindow,
@@ -91,14 +94,33 @@ export const ClipMediaLayers = memo(function ClipMediaLayers({ item, px, fps, he
 
   const hasWave = Boolean(preview && preview.peaks.length > 0);
   const waveH = strip && hasWave ? Math.max(6, height * (1 - STRIP_RATIO)) : height;
-  const d = useMemo(() => (
-    preview && geometry && height > 0 && hasWave
-      ? peaksPath(preview, {
-          widthPx: geometry.widthPx, height: waveH, fps,
-          srcInFrame: geometry.srcInFrame, durationInFrames: geometry.durationInFrames, playbackRate,
-        })
-      : ''
-  ), [preview, geometry, height, hasWave, waveH, fps, playbackRate]);
+  // Placed from the clip's left edge, so moving the clip does not recompute them.
+  const segments = useMemo(() => playedWaveformSegments(
+    { ...item, startFrame: 0, srcInFrame, durationInFrames },
+    fps,
+    sourceDurationInFrames,
+  ), [item, srcInFrame, durationInFrames, fps, sourceDurationInFrames]);
+  const d = useMemo(() => {
+    if (!preview || !geometry || height <= 0 || !hasWave) return '';
+    if (!segments) {
+      return peaksPath(preview, {
+        widthPx: geometry.widthPx, height: waveH, fps,
+        srcInFrame: geometry.srcInFrame, durationInFrames: geometry.durationInFrames, playbackRate,
+      });
+    }
+    return segments.flatMap((segment) => {
+      const slice = clipMediaGeometry({
+        clipStartFrame: clipStartFrame + segment.fromFrame, durationInFrames: segment.durFrames,
+        srcInFrame: segment.srcStartFrame, playbackRate: 1, px, visibleWindow,
+      });
+      return slice ? [peaksPath(preview, {
+        widthPx: slice.widthPx, height: waveH, fps,
+        srcInFrame: slice.srcInFrame, durationInFrames: slice.durationInFrames, playbackRate: 1,
+        xOffset: segment.fromFrame * px + slice.leftPx - geometry.leftPx,
+      })] : [];
+    }).join(' ');
+  }, [preview, geometry, height, hasWave, segments, waveH, fps, playbackRate,
+    clipStartFrame, px, visibleWindow]);
 
   if (!preview || !geometry || height <= 0) return null;
 
@@ -112,6 +134,7 @@ export const ClipMediaLayers = memo(function ClipMediaLayers({ item, px, fps, he
   prev.item.src === next.item.src
   && prev.item.kind === next.item.kind
   && prev.item.sourceRevision === next.item.sourceRevision
+  && sameTranscriptEdits(prev.item, next.item)
   && prev.px === next.px
   && prev.height === next.height
   && prev.fps === next.fps
@@ -119,6 +142,7 @@ export const ClipMediaLayers = memo(function ClipMediaLayers({ item, px, fps, he
   && prev.durationInFrames === next.durationInFrames
   && prev.srcInFrame === next.srcInFrame
   && prev.playbackRate === next.playbackRate
+  && prev.sourceDurationInFrames === next.sourceDurationInFrames
   && prev.visibleWindow.startFrame === next.visibleWindow.startFrame
   && prev.visibleWindow.endFrame === next.visibleWindow.endFrame
 ));

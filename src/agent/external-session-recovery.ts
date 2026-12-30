@@ -60,7 +60,8 @@ export async function discardOrphanedExternalSessions(
 ): Promise<void> {
   for (const sessionId of sessionIds) {
     const session = sessions.get(sessionId);
-    if (!session || !EXTERNAL_ACTIVE_STATUSES.has(session.status)) continue;
+    // awaiting_review proposals belong to the human reviewer, not the MCP transport.
+    if (session?.status !== 'drafting') continue;
     try {
       await discard(session);
     } catch {

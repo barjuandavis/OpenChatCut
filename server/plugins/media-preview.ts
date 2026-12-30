@@ -268,7 +268,7 @@ async function handleWaveform(req: IncomingMessage, res: ServerResponse, logErro
   try {
     const hit = await resolveReq(req, res);
     if (!hit) return;
-    const cache = previewCachePath(hit.name, hit.source, 'waveform-v2.peaks', 'json');
+    const cache = previewCachePath(hit.name, hit.source, 'waveform-v3.peaks', 'json');
     if (!existsSync(cache)) {
       await runDerivative(req, res, cache, async (signal) => {
         if (existsSync(cache)) return;

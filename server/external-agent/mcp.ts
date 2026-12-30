@@ -26,7 +26,7 @@ import {
 } from './mcp-binding.ts';
 import { MCP_CONTROL_TOOL_NAMES } from './mcp-controls.ts';
 import type { OfflineEditorBinding } from './offline-runtime.ts';
-import { createExternalProject, listExternalProjects, updateExternalProject } from './projects.ts';
+import { createExternalProject, listExternalProjectPage, updateExternalProject } from './projects.ts';
 import { mcpServerInstructions } from './mcp-instructions.ts';
 import { registerMcpPrompts } from './mcp-prompts.ts';
 import { getPerformanceProfile } from './perf-profile.ts';
@@ -106,11 +106,7 @@ async function callControlTool(
   if (name === 'openchatcut_status') return mcpStatus(session, requestedProjectId(args.projectId));
   if (name === 'get_performance_profile') return getPerformanceProfile(args);
   if (name === 'list_projects') {
-    const projects = await listExternalProjects(args.includeDeleted === true);
-    return projects.map((project) => ({
-      ...project,
-      editorUrl: editorUrl(args, project.id, baseUrl),
-    }));
+    return listExternalProjectPage(args, (projectId) => editorUrl(args, projectId, baseUrl));
   }
   if (name === 'edit_project') {
     if (args.action !== 'update') throw new ExternalEditorCallError('rejected', 'Only update is supported. Speaker edits require the browser editor.');

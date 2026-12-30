@@ -12,6 +12,7 @@ import {
 import { upsertKeyframe } from '../../editor/keyframes';
 import { getKeyframePropertyDefinition } from '../../editor/keyframeRegistry';
 import { canRateStretchItem, rateStretchGeometry } from '../../editor/rateStretch';
+import { timelineItemAssetId } from '../../editor/mediaAssetUsage';
 import { sourceWindowForTimelineRange } from '../../editor/sourceLimit';
 import { planSlip } from '../../editor/slip';
 import type { EditorCommands } from '../../editor/store';
@@ -24,6 +25,8 @@ import {
 } from './timelineUtil';
 import { ClipMediaLayers } from './ClipMediaLayers';
 import { ClipEffectBadges, ClipFocusWindowBars } from './ClipFocusWindowBars';
+import { ClipKeyframesBar } from './ClipKeyframesBar';
+import { collectClipKeyframeMarkers } from './clipKeyframeMarkers';
 import { isPreviewable } from '../../media/clipPreview';
 import { canDropMediaAsset, hasCompatibleMediaDrag, parseMediaAssetDrag } from '../../media/drag';
 import type { useTimelinePointer } from './useTimelinePointer';
@@ -58,6 +61,8 @@ interface TrackLaneProps {
   rippleOnDrop: boolean;
   overwriteOnDrop: boolean;
   frameFromClientX: (clientX: number) => number;
+  /** Seek to an exact timeline frame (keyframe diamonds). */
+  onSeekFrame?: (frame: number) => void;
   onContextMenu: (menu: { id: string; x: number; y: number }) => void;
   onTransitionContextMenu: (menu: { id: string; x: number; y: number }) => void;
   onTrackContextMenu: (menu: { trackId: TrackId; x: number; y: number; frame: number }) => void;
@@ -69,7 +74,7 @@ export function TrackLane({
   trackId, state, commands, pointer, editMode, pickMode, locked, hidden, muted, px, rowHeight,
   visibleWindow, pinnedItemIds, selectionMovePreview, indexes, libDropTarget, setLibDropTarget,
   applyLibraryToClip, applyLibraryToTrack, rippleOnDrop, overwriteOnDrop,
-  frameFromClientX, onContextMenu, onTransitionContextMenu, onTrackContextMenu, scrollRef, onDropExternalFiles,
+  frameFromClientX, onSeekFrame, onContextMenu, onTransitionContextMenu, onTrackContextMenu, scrollRef, onDropExternalFiles,
 }: TrackLaneProps) {
   const t = useT();
   const { drag, penDrag, setPenDrag, startDrag, startPick, startMarquee } = pointer;
@@ -92,6 +97,18 @@ export function TrackLane({
     indexes.itemOrderById,
     trackId,
   ), [indexes, previewPinnedItemIds, trackId, visibleWindow]);
+  const keyframeMarkersById = useMemo(() => new Map(
+    renderedItems.map((item) => [item.id, collectClipKeyframeMarkers(item, state.fps)]),
+  ), [renderedItems, state.fps]);
+  // Must resolve like sourceDurationOf in TimelineComposition, so the waveform is cut like playback.
+  const sourceDurationById = useMemo(() => {
+    const assets = state.assets ?? [];
+    const durationByAssetId = new Map(assets.map((asset) => [asset.id, asset.durationInFrames]));
+    return new Map(renderedItems.map((item) => {
+      const duration = durationByAssetId.get(timelineItemAssetId(item, assets) ?? '');
+      return [item.id, typeof duration === 'number' && duration > 0 ? duration : undefined];
+    }));
+  }, [renderedItems, state.assets]);
   const transitions = useMemo(() => indexes.transitionsByTrack.get(trackId) ?? [], [indexes, trackId]);
   const visibleTransitions = useMemo(() => transitions.filter((transition) => {
     const incoming = indexes.itemById.get(transition.incomingItemId);
@@ -228,6 +245,7 @@ export function TrackLane({
         const audioMuted = muted && (it.kind === 'audio' || it.kind === 'video');
         const showHandles = !pickMode && editMode !== 'blade' && editMode !== 'pen' && editMode !== 'slip'
           && (editMode !== 'rate-stretch' || canRateStretch);
+        const keyframeMarkers = editMode === 'pen' ? [] : keyframeMarkersById.get(it.id) ?? [];
         const isLibOver = libDropTarget === it.id;
         const itemIndex = itemIndexById.get(it.id) ?? 0;
         const overlapSpans = topClipOverlapSpans(start, dur, items.slice(0, itemIndex));
@@ -319,7 +337,9 @@ export function TrackLane({
               backgroundImage: it.kind === 'image' && it.src ? `linear-gradient(90deg, transparent 0%, rgba(0,0,0,.4) 78%), url(${it.src})` : undefined,
               backgroundSize: 'auto 100%', backgroundRepeat: 'no-repeat',
               borderRadius: 3, color: '#fff', fontSize: 11,
-              display: 'flex', alignItems: 'flex-end', padding: '0 8px 5px', gap: 6, overflow: 'hidden', whiteSpace: 'nowrap',
+              display: 'flex', alignItems: 'flex-end',
+              // Keyframe diamonds own the bottom strip, so the label moves up (less in short rows).
+              padding: `0 8px ${keyframeMarkers.length ? Math.min(12, rowHeight - 26) : 5}px`, gap: 6, overflow: 'hidden', whiteSpace: 'nowrap',
               transform: dragging && dragOffsetY ? `translate3d(0, ${dragOffsetY}px, 0)` : undefined,
               zIndex: dragging ? 10 : undefined,
               cursor: pickMode ? 'copy' : locked ? 'not-allowed' : editMode === 'slip' ? canSlip ? 'ew-resize' : 'not-allowed' : editMode === 'blade' || editMode === 'pen' ? 'crosshair' : 'grab', userSelect: 'none', touchAction: 'none',
@@ -331,6 +351,7 @@ export function TrackLane({
                 clipStartFrame={start} durationInFrames={dur}
                 srcInFrame={renderSrcIn} playbackRate={renderPlaybackRate}
                 visibleWindow={visibleWindow}
+                sourceDurationInFrames={sourceDurationById.get(it.id)}
               />
             )}
             <ClipFocusWindowBars windows={it.focusWindows} px={px} />
@@ -408,6 +429,17 @@ export function TrackLane({
                 </>
               );
             })()}
+            {keyframeMarkers.length > 0 && mediaIntersection && (
+              <ClipKeyframesBar
+                item={it} markers={keyframeMarkers}
+                px={stretch ? (dur * px) / it.durationInFrames : px} width={dur * px}
+                visibleLeft={(mediaIntersection.startFrame - start) * px}
+                visibleRight={(mediaIntersection.endFrame - start) * px}
+                selected={selected} locked={locked}
+                interactive={!pickMode && (editMode === 'selection' || editMode === 'trim')}
+                commands={commands} onSeekFrame={onSeekFrame}
+              />
+            )}
             {/* trim handles (hidden in blade / pen / selection-pick modes) */}
             {showHandles && <div onPointerDown={(e) => startDrag(e, it.id, 'trim-left', it.startFrame, it.durationInFrames, it.track, it.srcInFrame ?? 0)}
               style={{ position: 'absolute', left: 0, top: 0, width: 8, height: '100%', cursor: 'ew-resize', background: editMode === 'trim' || editMode === 'rate-stretch' ? themeAlpha.accent(0.5) : selected ? themeAlpha.shadow(0.25) : 'transparent' }} />}

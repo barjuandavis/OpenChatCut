@@ -289,7 +289,7 @@ export class ExternalBridgeRuntime {
     if (warning) this.sessionWarnings.set(session.id, warning);
   }
 
-  /** Discard the edit sessions orphaned by a disconnected MCP transport. */
+  /** Discard the drafts orphaned by a disconnected MCP transport. */
   discardOwnerSessions(sessionIds: readonly string[]): Promise<void> {
     return discardOrphanedExternalSessions(
       sessionIds, this.sessions, (session) => this.discard(session),
@@ -340,7 +340,7 @@ export class ExternalBridgeRuntime {
     const proposalId = reviewed.proposal?.id;
     if (proposalId) await run.proposal(proposalId, 'created');
     await this.persistence.saveExternalProposal(this.projectId, storedExternalSession(reviewed));
-    if (signal?.aborted) {
+    if (signal?.aborted && reviewed.approvalMode === 'auto') { // a saved manual proposal belongs to the reviewer
       await this.markTerminal(reviewed, 'cancelled');
       throwIfExternalCallCancelled(signal);
     }

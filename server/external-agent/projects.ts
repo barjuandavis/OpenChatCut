@@ -3,6 +3,11 @@ import { localized } from '../ui-locale.ts';
 import { randomUUID } from 'node:crypto';
 import { getStoredEntry, setStoredEntry, withSerializedProjectStore } from '../plugins/project-store.ts';
 import { CURRENT_PROJECT_VERSION } from '../../shared/project-version.ts';
+import { TOOL_ARTIFACT_THRESHOLD } from '../../src/agent/runtime-ledger.ts';
+
+/** Row budget for one list_projects page; the slack covers the page metadata. */
+const PROJECT_PAGE_CHARS = TOOL_ARTIFACT_THRESHOLD - 500;
+const PROJECT_TEXT_CHARS = 200;
 
 interface ProjectMeta {
   id: string;
@@ -57,6 +62,36 @@ export async function listExternalProjects(includeDeleted = false): Promise<Proj
   return projectMetas(entry.found ? entry.value : undefined)
     .filter((project) => includeDeleted || !project.deletedAt)
     .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+function clipText(text: string): string {
+  return text.length > PROJECT_TEXT_CHARS ? `${text.slice(0, PROJECT_TEXT_CHARS)}…` : text;
+}
+
+/** One list_projects page, cut by `limit` or by the MCP result size, whichever comes first. */
+export async function listExternalProjectPage(
+  args: Record<string, unknown>,
+  editorUrl: (projectId: string) => string,
+) {
+  const projects = await listExternalProjects(args.includeDeleted === true);
+  const offset = positiveNumber(args.offset, 0);
+  const limit = Math.max(1, positiveNumber(args.limit, projects.length));
+  const result: Array<ProjectMeta & { editorUrl: string }> = [];
+  let chars = 0;
+  for (const project of projects.slice(offset, offset + limit)) {
+    const row = {
+      ...project,
+      name: clipText(project.name),
+      ...(typeof project.description === 'string' ? { description: clipText(project.description) } : {}),
+      editorUrl: editorUrl(project.id),
+    };
+    chars += JSON.stringify(row).length + 1;
+    if (result.length && chars > PROJECT_PAGE_CHARS) break;
+    result.push(row);
+  }
+  const end = offset + result.length;
+  const truncated = end < projects.length;
+  return { result, totalCount: projects.length, offset, truncated, nextOffset: truncated ? end : null };
 }
 
 export async function createExternalProject(

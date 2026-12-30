@@ -1,6 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { useT } from '../i18n/locale';
-import { loadExportAutoQaPreference, saveExportAutoQaPreference } from './autoQa';
 import { createArtifactExporters } from './artifactExportOperations';
 import {
   type BackgroundExportJobSetters,
@@ -57,7 +56,6 @@ export function effectiveIncludeMg(
 
 function createWorkflowOperations(
   options: UseExportWorkflowOptions,
-  autoQaEnabled: boolean,
   browserAbortRef: BrowserAbortRef,
   destination: ExportDestination,
   setters: BackgroundExportJobSetters,
@@ -65,8 +63,9 @@ function createWorkflowOperations(
   t: Translate,
 ): WorkflowOperations {
   const verifyCompletedExport = createExportVerifier({ fps: options.fps, state: options.state, t, ...setters });
+  // Dialog exports never run automatic QA; agents run it on demand via export_qa.
   const exportServer = createServerExporter({
-    autoQaEnabled,
+    autoQaEnabled: false,
     destination,
     options,
     targetPath,
@@ -76,7 +75,7 @@ function createWorkflowOperations(
   });
   const artifacts = createArtifactExporters({ destination, options, t, ...setters });
   const exportVideo = createVideoExporter({
-    autoQaEnabled,
+    autoQaEnabled: false,
     browserAbortRef,
     destination,
     exportServerVideo: (signal) => exportServer('video', signal),
@@ -160,7 +159,6 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
   const [viewedJobId, setViewedJobId] = useState<string | null>(() => initialExportDialogJobId(initialJobs));
   const [setupError, setSetupError] = useState<string | null>(null);
   const browserAbortRef = useRef<AbortController | null>(null);
-  const [autoQaEnabled, setAutoQaEnabled] = useState(() => loadExportAutoQaPreference().enabled);
   const destinationState = useExportDestination(suggestedExportFilename(options));
   const jobSnapshot = useSyncExternalStore(exportJobs.subscribe, exportJobs.getSnapshot, exportJobs.getSnapshot);
   const viewedJob = viewedJobId ? jobSnapshot.jobs.find((job) => job.id === viewedJobId) : undefined;
@@ -216,7 +214,6 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
       async execute({ signal, setters }) {
         const operations = createWorkflowOperations(
           capturedOptions,
-          autoQaEnabled,
           browserAbortRef,
           capturedDestination,
           setters,
@@ -258,13 +255,9 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
       setSetupError(exportDestinationErrorMessage(reason, t));
     }
   };
-  const toggleAutoQa = (enabled: boolean) => {
-    setAutoQaEnabled(enabled);
-    saveExportAutoQaPreference({ enabled });
-  };
 
   return {
-    autoQaEnabled,
+    autoQaEnabled: false, // Still required by ExportWorkflowModel, as is toggleAutoQa.
     busy: state.busy,
     chooseDestination,
     choosingDestination: destinationState.choosingDestination,
@@ -302,7 +295,7 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
         setViewedJobId(null);
       }
     },
-    toggleAutoQa,
+    toggleAutoQa: () => undefined,
     viewJob: setViewedJobId,
   };
 }

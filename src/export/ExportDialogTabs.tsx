@@ -8,7 +8,7 @@ import {
   MIN_VIDEO_BITRATE_MBPS,
 } from './bitrate';
 import { ExportBitrateControl } from './ExportBitrateControl';
-import { ExportQaCard, InfoCard, Row, Segmented } from './ExportDialogParts';
+import { InfoCard, Row, Segmented } from './ExportDialogParts';
 import {
   EXPORT_FPS,
   EXPORT_RESOLUTION_OPTIONS,
@@ -16,7 +16,7 @@ import {
   type ExportVideoSettings,
 } from './useExportDialogModel';
 import type { ExportEncoderPreference } from './exportWorkflowTypes';
-import type { ExportQaUiState, ExportTab } from './useExportWorkflow';
+import type { ExportTab } from './useExportWorkflow';
 import { fcpxmlBackgroundFillCount } from './fcpxml';
 import {
   jianyingDraftTarget,
@@ -128,40 +128,6 @@ function VideoSettings({ state, video, busy, qualityMode, setQualityMode }: Vide
           />
         </Row>
       )}
-    </>
-  );
-}
-
-interface QaSettingsProps {
-  enabled: boolean;
-  busy: boolean;
-  qa: ExportQaUiState | null;
-  onToggle: (enabled: boolean) => void;
-}
-
-function QaSettings({ enabled, busy, qa, onToggle }: QaSettingsProps) {
-  const t = useT();
-  return (
-    <>
-      <label className="cc-export-toggle cc-export-qa-toggle">
-        <span>
-          <strong>{t('Automatically quality-check after export')}</strong>
-          <small>{t('Checks video, audio, edit points, and caption safe areas; transient failures are retried up to three times.')}</small>
-        </span>
-        <input type="checkbox" checked={enabled} onChange={(event) => onToggle(event.target.checked)} disabled={busy} />
-      </label>
-      {qa && <ExportQaCard qa={qa} />}
-    </>
-  );
-}
-
-interface VideoTabProps extends VideoSettingsProps, QaSettingsProps {}
-
-function VideoTab({ state, video, busy, qualityMode, setQualityMode, enabled, qa, onToggle }: VideoTabProps) {
-  return (
-    <>
-      <VideoSettings state={state} video={video} busy={busy} qualityMode={qualityMode} setQualityMode={setQualityMode} />
-      <QaSettings enabled={enabled} busy={busy} qa={qa} onToggle={onToggle} />
     </>
   );
 }
@@ -358,7 +324,7 @@ function JianyingTab({ project, base }: { project: ProjectDoc; base: string }) {
   );
 }
 
-export interface ExportTabContentProps extends VideoTabProps, XmlTabProps {
+export interface ExportTabContentProps extends VideoSettingsProps, XmlTabProps {
   tab: ExportTab;
   state: TimelineState;
   project: ProjectDoc;
@@ -368,7 +334,7 @@ export interface ExportTabContentProps extends VideoTabProps, XmlTabProps {
 }
 
 export function ExportTabContent(props: ExportTabContentProps) {
-  if (props.tab === 'video') return <VideoTab {...props} />;
+  if (props.tab === 'video') return <VideoSettings {...props} />;
   if (props.tab === 'audio') return <AudioTab />;
   if (props.tab === 'mg') return <MotionGraphicsTab count={props.mgCount} />;
   if (props.tab === 'subtitles') return <SubtitlesTab state={props.state} subtitles={props.subtitles} />;
