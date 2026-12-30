@@ -93,8 +93,9 @@ export async function h264RenderOptions(
 }
 
 /**
- * Plain cuts-and-overlays timelines skip the browser and go straight through FFmpeg, already at the
- * final frame rate. Null means "use Remotion": not eligible, switched off, or failed on the way.
+ * Plain cuts-and-overlays timelines go straight through FFmpeg, with the browser drawing only the
+ * graphics on top, already at the final frame rate. Null means "use Remotion": not eligible, switched
+ * off, or failed on the way.
  */
 async function renderFastExport(
   plan: ExportPlan,
@@ -109,7 +110,7 @@ async function renderFastExport(
     console.info(`[export] fast FFmpeg export not used: ${fast.reason}`);
     return null;
   }
-  const fastMeta: Record<string, string | number | null> = { ...meta, engine: 'ffmpeg-fast', segments: fast.segments.length };
+  const fastMeta: Record<string, string | number | null> = { ...meta, engine: 'ffmpeg-fast', segments: fast.segments.length, overlayFrames: fast.overlayFrames.length };
   try {
     return await timePerfSpan({ cat: 'export', op: 'export.render', minMs: 0, meta: fastMeta }, async () => {
       const { h264Profile } = await h264RenderOptions(plan.media.codec, plan.encoder);

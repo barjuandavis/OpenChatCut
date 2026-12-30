@@ -15,12 +15,14 @@ import { sampleKeyframes, volumeAtFrame } from '../../src/editor/keyframes.ts';
 import { timelineItemAssetId } from '../../src/editor/mediaAssetUsage.ts';
 import { sourceFrameAt } from '../../src/editor/sourceLimit.ts';
 import { continuousVideoAudioGroups, shareableVisualItem } from '../../src/editor/transitionAudio.ts';
+import { previewTextEditFields } from '../../src/components/preview/previewTextEdit.ts';
 import type { AspectFit, KeyframeProp, TimelineItem, TimelineState } from '../../src/editor/types.ts';
-import { captionTrackEntries, isVisualItemKind, timelineTrackIds, trackKind } from '../../src/editor/types.ts';
+import { captionOverlayVisible, captionTrackEntries, isVisualItemKind, timelineTrackIds, trackKind } from '../../src/editor/types.ts';
 import { visibleVisualFrameRect, type VisualFrameRect } from '../../src/editor/visualFrameGeometry.ts';
 import { itemEditOpts, itemWindow, keptSegments } from '../../src/transcript/edit.ts';
 import { isWordDriven } from '../../src/transcript/types.ts';
 import { resolveUploadFile, uploadNameOfSource, uploadReadDirs } from '../media-dir.ts';
+import { overlayBlocker, overlayFrameLimit, textBlursBackdrop } from './export-ffmpeg-overlays.ts';
 import type { ExportPlan } from './export-plan.ts';
 import { exportOutputSize } from './export-runtime.ts';
 
@@ -51,7 +53,15 @@ export interface FastStillLayer {
   still: number;
 }
 
-export type FastLayer = FastVideoLayer | FastStillLayer;
+/** The moving sibling of a still: a run of rendered frames, one per timeline frame. */
+export interface FastOverlayLayer {
+  kind: 'overlay';
+  itemId: string;
+  /** Frame of the overlay timeline shown at the segment's first frame; fractional once re-timed. */
+  sourceStartFrame: number;
+}
+
+export type FastLayer = FastVideoLayer | FastStillLayer | FastOverlayLayer;
 
 /** [startFrame, endFrame) in timeline frames; layers paint bottom to top and never change inside it. */
 export interface FastSegment {
@@ -82,6 +92,10 @@ export interface FastExportPlan {
   audio: FastAudioSpan[];
   /** Static text and image clips, each with its geometry already resolved to a constant transform. */
   stills: TimelineItem[];
+  /** Moving graphics end to end, so that each is alone on its frames of one synthetic timeline. */
+  overlays: TimelineItem[];
+  /** The frames of that timeline the export shows, ascending. */
+  overlayFrames: number[];
 }
 
 export type FastExportDecision = FastExportPlan | { eligible: false; reason: string };
@@ -115,10 +129,12 @@ const MAX_RAMP_SECONDS = 0.5;
 const isEmpty = (value: unknown): boolean => value === undefined || value === null || value === false
   || (typeof value === 'object' && Object.keys(value).length === 0);
 
+const isKnownField = (key: string, value: unknown): boolean => KNOWN_ITEM_FIELDS.has(key) || isEmpty(value);
+
 function assertPlainVisual(item: TimelineItem): void {
   const label = `${item.kind} clip ${item.id}`;
   for (const [key, value] of Object.entries(item)) {
-    if (!KNOWN_ITEM_FIELDS.has(key) && !isEmpty(value)) reject(`${label} uses ${key}`);
+    if (!isKnownField(key, value)) reject(`${label} uses ${key}`);
   }
   if ((item.fadeInFrames ?? 0) > 0 || (item.fadeOutFrames ?? 0) > 0) reject(`${label} fades`);
   for (const [key, value] of Object.entries(item.transform ?? {})) {
@@ -136,8 +152,19 @@ function assertStaticText(item: TimelineItem): void {
   const props = item.props ?? {};
   if (props.reveal === 'words' || props.reveal === 'lines' || props.reveal === 'typewriter') reject(`text clip ${item.id} reveals`);
   if (!isEmpty(props.highlights)) reject(`text clip ${item.id} animates highlights`);
-  // TextLayer blurs the picture behind an enabled background by default, which a still cannot do.
-  if (props.bgEnabled && Number(props.bgBlur ?? 20) > 0) reject(`text clip ${item.id} blurs its backdrop`);
+  if (textBlursBackdrop(item)) reject(`text clip ${item.id} blurs its backdrop`);
+}
+
+/** Runs of a text clip that holds still, or null when it moves. */
+function staticTextRuns(item: TimelineItem, state: TimelineState, from: number, to: number): GeometryRun[] | null {
+  try {
+    assertPlainVisual(item);
+    assertStaticText(item);
+    return geometryRuns(item, state, from, to);
+  } catch (error) {
+    if (error instanceof Ineligible) return null;
+    throw error;
+  }
 }
 
 /** Numeric twin of appearanceAt() for the properties the whitelist lets through. */
@@ -179,6 +206,8 @@ export function transformRect(rect: VisualFrameRect, geometry: FastGeometry, can
 }
 
 interface GeometryRun { from: number; to: number; geometry: FastGeometry }
+/** A clip without geometry is drawn frame by frame, as an overlay. */
+type PlannedClip = Omit<GeometryRun, 'geometry'> & { geometry?: FastGeometry; item: TimelineItem; source: string };
 
 /** Constant-geometry runs of a clip inside [from, to). Steps and short ramps pass; longer motion does not. */
 function geometryRuns(item: TimelineItem, state: TimelineState, from: number, to: number): GeometryRun[] {
@@ -221,7 +250,7 @@ const coversCanvas = (rect: VisualFrameRect, canvas: { width: number; height: nu
 
 function planVisuals(
   state: TimelineState, painted: TimelineItem[], from: number, to: number, file: (src: string | undefined, item: TimelineItem) => string,
-): Pick<FastExportPlan, 'segments' | 'stills'> {
+): Pick<FastExportPlan, 'segments' | 'stills' | 'overlays' | 'overlayFrames'> {
   const canvas = { width: state.width, height: state.height };
   const stills: TimelineItem[] = [];
   const stillIndex = new Map<string, number>();
@@ -250,14 +279,42 @@ function planVisuals(
     return stills.length - 1;
   };
 
-  const clips = painted.flatMap((item) => {
+  const overlays: TimelineItem[] = [];
+  const overlayStart = new Map<string, number>();
+  const overlayFrames: number[] = [];
+  const overlayLimit = overlayFrameLimit(to - from);
+  const overlayLayer = (item: TimelineItem, startFrame: number, endFrame: number): FastOverlayLayer => {
+    if (overlayFrames.length + endFrame - startFrame > overlayLimit) {
+      reject(`more than ${Math.floor(overlayLimit)} overlay frames are too many for ${to - from} exported ones`);
+    }
+    let packed = overlayStart.get(item.id);
+    if (packed === undefined) {
+      const last = overlays.at(-1);
+      packed = last ? last.startFrame + last.durationInFrames : 0;
+      overlayStart.set(item.id, packed);
+      overlays.push({ ...item, track: 'V1', startFrame: packed });
+    }
+    const sourceStartFrame = packed + startFrame - item.startFrame;
+    for (let frame = startFrame; frame < endFrame; frame += 1) overlayFrames.push(sourceStartFrame + frame - startFrame);
+    return { kind: 'overlay', itemId: item.id, sourceStartFrame };
+  };
+
+  const captionsVisible = captionOverlayVisible(state);
+  const clips = painted.flatMap((item): PlannedClip[] => {
     const start = Math.max(from, item.startFrame);
     const end = Math.min(to, item.startFrame + item.durationInFrames);
     if (start >= end) return [];
-    if (item.kind !== 'video' && item.kind !== 'image' && item.kind !== 'text') reject(`${item.kind} clips need the browser renderer`);
+    // TimelineComposition hides these together with the captions.
+    if (item.kind === 'motion-graphic' && !captionsVisible && previewTextEditFields(item) !== null) return [];
+    const still = item.kind === 'text' ? staticTextRuns(item, state, start, end) : null;
+    if (still) return still.map((run) => ({ item, source: '', ...run }));
+    if (item.kind === 'text' || item.kind === 'motion-graphic') {
+      const blocker = overlayBlocker(item, isKnownField);
+      return blocker ? reject(blocker) : [{ item, source: '', from: start, to: end }];
+    }
+    if (item.kind !== 'video' && item.kind !== 'image') reject(`${item.kind} clips need the browser renderer`);
     assertPlainVisual(item);
-    if (item.kind === 'text') assertStaticText(item);
-    const source = item.kind === 'text' ? '' : file(item.src, item);
+    const source = file(item.src, item);
     // OffthreadVideo keeps WebM alpha; the opaque pipeline here would drop it.
     if (item.kind === 'video' && /\.webm$/i.test(source)) reject(`video clip ${item.id} may carry alpha`);
     return geometryRuns(item, state, start, end).map((run) => ({ item, source, ...run }));
@@ -268,6 +325,10 @@ function planVisuals(
     // Walk down from the top and stop at the first video that hides everything below it.
     for (const { item, source, from: runFrom, to: runTo, geometry } of clips.toReversed()) {
       if (runFrom > startFrame || runTo <= startFrame) continue;
+      if (!geometry) {
+        layers.unshift(overlayLayer(item, startFrame, cuts[index + 1]!));
+        continue;
+      }
       if (item.kind !== 'video') {
         layers.unshift({ kind: 'still', still: stillFor(item, geometry) });
         continue;
@@ -284,7 +345,7 @@ function planVisuals(
     }
     return { startFrame, endFrame: cuts[index + 1]!, layers };
   });
-  return { segments, stills };
+  return { segments, stills, overlays, overlayFrames: overlayFrames.sort((a, b) => a - b) };
 }
 
 /** Mirror of MediaFill / AudioClip / ContinuousVideoAudio / MixedRuntimeAudio. */
@@ -404,16 +465,20 @@ function planEligible(plan: ExportPlan, resolveSource: ResolveSource): FastExpor
     if (!resolved.has(src)) resolved.set(src, resolveSource(src));
     return resolved.get(src) ?? reject(`${item.kind} clip ${item.id} is not a local upload`);
   };
+  const visuals = planVisuals(state, paintOrder(state, visual, groups), from, to, file);
+  const targetFps = plan.retimeFps ?? state.fps;
+  // Any other ratio drops or repeats graphic frames unevenly. A slower target leaves a remainder too.
+  if (visuals.overlays.length && targetFps % state.fps !== 0) reject(`overlays need an integer FPS multiple, not a non-integer FPS retime from ${state.fps} to ${targetFps}`);
   return {
     eligible: true,
     fps: state.fps,
-    targetFps: plan.retimeFps ?? state.fps,
+    targetFps,
     startFrame: from,
     endFrame: to,
     canvas: { width: state.width, height: state.height },
     output: exportOutputSize(state, plan.scale),
     scale: plan.scale,
-    ...planVisuals(state, paintOrder(state, visual, groups), from, to, file),
+    ...visuals,
     audio: planAudio(plan, visual, groups, from, to, file),
   };
 }

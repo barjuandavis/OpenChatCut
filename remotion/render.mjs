@@ -40,20 +40,20 @@ export { disposeSharedStillBrowser };
 
 export { assertMaterializedRenderSnapshot } from './render-contract.mjs';
 
-const COMPOSITION_ID = 'timeline';
-const renderTimeoutInMilliseconds = () => resolveRenderTimeout();
+export const COMPOSITION_ID = 'timeline';
+export const renderTimeoutInMilliseconds = () => resolveRenderTimeout();
 
 /** Renderer GL backend. Default angle (Metal on macOS, D3D on Windows);
  *  Linux prefers angle-egl (works without X11). CC_RENDER_GL overrides for
  *  diagnosis or GPU-less machines ('swangle' forces software). */
 const RENDER_GL_OVERRIDES = new Set(['angle', 'angle-egl', 'egl', 'vulkan', 'swangle', 'null']);
-function resolveRenderGlBackend() {
+export function resolveRenderGlBackend() {
   const override = process.env.CC_RENDER_GL;
   if (override && RENDER_GL_OVERRIDES.has(override)) return override;
   return process.platform === 'linux' ? 'angle-egl' : 'angle';
 }
-const browserExecutable = () => process.env.CC_BROWSER_EXECUTABLE || undefined;
-const binariesDirectory = () => process.env.CC_REMOTION_BINARIES_DIR || null;
+export const browserExecutable = () => process.env.CC_BROWSER_EXECUTABLE || undefined;
+export const binariesDirectory = () => process.env.CC_REMOTION_BINARIES_DIR || null;
 // The direct hardware attempt needs an ffmpeg with the platform's hardware encoders. The
 // packaged Windows app mirrors one with the static build swapped in; elsewhere it is the
 // ordinary directory. Nothing else may render from it: the static build has no libfdk_aac,
@@ -62,7 +62,7 @@ const hardwareBinariesDirectory = () => process.env.CC_REMOTION_HARDWARE_BINARIE
 
 /** Every server render tells the composition which decoder feeds its video
  *  frames (see video-decoder.mjs); the Player and browser export never set it. */
-function serverInputProps(props) {
+export function serverInputProps(props) {
   return prepareRenderInputProps({ ...props, serverVideoDecoder: resolveServerVideoDecoder() });
 }
 
@@ -84,7 +84,7 @@ const offthreadVideoThreads = () => resolveOffthreadVideoThreads();
 const offthreadVideoCacheSizeInBytes = () => resolveOffthreadVideoCacheSizeInBytes();
 const mediaCacheSizeInBytes = (concurrency = currentRenderConcurrency()) =>
   resolveMediaCacheSizeInBytes({ concurrency });
-function remotionCancelSignal(signal) {
+export function remotionCancelSignal(signal) {
   if (!signal) return undefined;
   const cancellation = makeCancelSignal();
   if (signal.aborted) cancellation.cancel();

@@ -26,7 +26,7 @@ const eligible = (state: TimelineState, request?: Record<string, unknown>): Fast
   return plan;
 };
 const shape = (plan: FastExportPlan) => plan.segments.map((segment) => [
-  segment.startFrame, segment.endFrame, segment.layers.map((layer) => layer.kind === 'video' ? layer.itemId : `still${layer.still}`).join('+'),
+  segment.startFrame, segment.endFrame, segment.layers.map((layer) => layer.kind === 'still' ? `still${layer.still}` : layer.itemId).join('+'),
 ]);
 
 // Cuts, a gap, an overlay and an audio track become constant segments.
@@ -113,15 +113,89 @@ rejects(/fades/, one({ fadeInFrames: 5 }));
 rejects(/mirrored/, one({ transform: { scaleX: -1 } }));
 rejects(/not a local upload/, one({ src: 'https://example.com/a.mp4' }));
 rejects(/alpha/, one({ src: '/media/uploads/a.webm' }));
-rejects(/browser renderer/, one({ kind: 'motion-graphic' }));
+rejects(/browser renderer/, one({ kind: 'solid' }));
 for (const field of ['filters', 'effects', 'chromaKey', 'backgroundFill', 'focusWindows', 'entrance', 'zoom', 'someFutureField']) {
   // Swapped in after planExport: its validator would refuse the placeholder value first.
   const decision = planFfmpegFastExport({ ...planExport({ state: one({}) }), state: one({ [field]: { any: 1 } } as Partial<TimelineItem>) }, () => 'C:/a.mp4');
   assert.match(decision.eligible ? 'eligible' : decision.reason, new RegExp(`uses ${field}`));
 }
-rejects(/reveals/, timeline([{ ...text, props: { text: 'hi', reveal: 'typewriter' } }]));
 rejects(/backdrop/, timeline([{ ...text, props: { text: 'hi', bgEnabled: true } }]));
 eligible(one({ transform: { rotation: 0, opacity: 1, borderRadius: 0 }, effects: [] } as Partial<TimelineItem>));
+
+// Moving graphics become overlays: each is alone on its own frames of one packed timeline, and only the frames shown are drawn.
+const graphic = (definition: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
+  definition: { version: 1, html: '<div data-part="box">x</div>', css: '.a { color: red }', propSchema: {}, props: {}, animations: [], ...definition }, ...extra,
+}) as unknown as TimelineItem['graphic'];
+const mg = (id: string, startFrame: number, durationInFrames: number, extra: Partial<TimelineItem> = {}): TimelineItem => ({
+  id, name: id, kind: 'motion-graphic', track: 'V2', startFrame, durationInFrames, width: 1920, height: 1080, graphic: graphic(), ...extra,
+});
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => from + index);
+const overlayAt = (plan: FastExportPlan, index: number) => {
+  const layer = plan.segments[index]!.layers.at(-1)!;
+  assert.ok(layer.kind === 'overlay');
+  return layer.sourceStartFrame;
+};
+const split = mg('split', 40, 10, { srcInFrame: 25, designDurationInFrames: 60, fadeInFrames: 4, transform: { rotation: 5, opacity: 0.5 } });
+const words: TimelineItem = { ...text, id: 'words', startFrame: 90, durationInFrames: 10, props: { text: 'hi', reveal: 'words' } };
+const graphics = timeline([clip('a', 0, 45), clip('b', 45, 155), mg('spec', 10, 20), split, words]);
+const overlaid = eligible(graphics);
+assert.deepEqual(shape(overlaid), [
+  [0, 10, 'a'], [10, 30, 'a+spec'], [30, 40, 'a'], [40, 45, 'a+split'], [45, 50, 'b+split'], [50, 90, 'b'], [90, 100, 'b+words'], [100, 200, 'b'],
+]);
+assert.deepEqual([overlayAt(overlaid, 1), overlayAt(overlaid, 3), overlayAt(overlaid, 4), overlayAt(overlaid, 6)], [0, 20, 25, 30]);
+assert.deepEqual(overlaid.overlayFrames, range(0, 40));
+assert.deepEqual(overlaid.overlays.map((item) => [item.id, item.startFrame, item.durationInFrames]), [['spec', 0, 20], ['split', 20, 10], ['words', 30, 10]]);
+assert.deepEqual(overlaid.overlays[1], { ...split, track: 'V1', startFrame: 20 }, 'a split piece keeps its window, fade and transform');
+assert.deepEqual([overlaid.stills.length, overlaid.audio.length], [0, 2]);
+const trimmed = eligible(graphics, { startFrame: 25, endFrameExclusive: 85 });
+assert.deepEqual([overlayAt(trimmed, 0), trimmed.overlayFrames], [15, [...range(15, 20), ...range(20, 30)]]);
+assert.equal(eligible(timeline([mg('under', 0, 30, { track: 'V1' }), clip('top', 0, 30, { track: 'V2' })])).overlayFrames.length, 0, 'a covered graphic is not drawn');
+
+// Captions off hides the graphics that carry text or colour, and only those.
+const titled = [clip('a', 0, 100), mg('title', 0, 10, { props: { title: 'hi' } }), mg('shape', 20, 10)];
+assert.equal(eligible(timeline(titled)).overlayFrames.length, 20);
+assert.deepEqual(shape(eligible(timeline(titled, { captionsHidden: true }))), [[0, 20, 'a'], [20, 30, 'a+shape'], [30, 100, 'a']]);
+
+// A graphic that needs the picture below it, or makes a sound, cannot be drawn alone.
+const over = (extra: Partial<TimelineItem>) => timeline([clip('a', 0, 200), mg('g', 0, 10, extra)]);
+eligible(over({ props: { title: 'Video tips' } }));
+rejects(/filters its backdrop/, over({ graphic: graphic({ css: '.a { -webkit-backdrop-filter: blur(4px) }' }) }));
+rejects(/filters its backdrop/, over({ graphic: graphic({}, { partOverrides: { box: { customCss: { 'backdrop-filter': 'blur(4px)' } } } }) }));
+rejects(/blends with/, over({ graphic: graphic({}, { partOverrides: { box: { customCss: { 'mix-blend-mode': 'screen' } } } }) }));
+rejects(/filters its backdrop/, over({ graphic: graphic({ html: '<div style="backdrop&#45;filter: blur(4px)">x</div>' }) }));
+rejects(/invalid graphic/, over({ graphic: graphic({ html: '<video src="/media/uploads/a.mp4"></video>' }) }));
+rejects(/plays media/, over({ props: { html: '<audio src="/media/uploads/a.wav">' } }));
+// Legacy template code always needs the browser, however plain it looks; beside a graphic it never runs.
+rejects(/runs template code/, over({ graphic: undefined, code: 'const A = () => null' }));
+assert.equal(eligible(over({ code: 'const A = () => <Video />' })).segments[0]!.layers.at(-1)!.kind, 'overlay');
+rejects(/uses effects/, over({ effects: [{ id: 'x', assetId: 'y' }] }));
+rejects(/backdrop/, timeline([clip('a', 0, 200), { ...words, props: { ...words.props, bgEnabled: true } }]));
+
+// Past a quarter of the export, one browser render is the better deal.
+const share = (frames: number) => timeline([clip('a', 0, 200), mg('g', 0, frames)]);
+eligible(share(50));
+rejects(/more than 50 overlay frames are too many for 200/, share(51));
+process.env.OPENCHATCUT_FAST_EXPORT_OVERLAY_RATIO = '0.5';
+eligible(share(100));
+rejects(/too many/, share(101));
+process.env.OPENCHATCUT_FAST_EXPORT_OVERLAY_RATIO = '0';
+rejects(/too many/, share(1));
+delete process.env.OPENCHATCUT_FAST_EXPORT_OVERLAY_RATIO;
+
+// An overlay may only be re-timed to a whole multiple of its rate.
+rejects(/non-integer FPS retime from 30 to 24/, share(10), { fps: 24 });
+rejects(/non-integer FPS retime from 24 to 30/, { ...share(10), fps: 24 }, { fps: 30 });
+
+// Re-timing and chunk boundaries keep an overlay on the frame a full render would show.
+for (const fps of [30, 60]) {
+  const plan = eligible(timeline([clip('a', 0, 1500), mg('g', 590, 20)]), { fps });
+  const pieces = chunkSegments(plan).flatMap((chunk) => chunk.segments).filter((segment) => segment.layers.at(-1)!.kind === 'overlay');
+  assert.equal(pieces.length, 2, 'the 20 second chunk boundary cuts the overlay');
+  for (const { startFrame, layers } of pieces) {
+    const layer = layers.at(-1)!;
+    assert.ok(layer.kind === 'overlay' && Math.abs(layer.sourceStartFrame - (startFrame * 30 / fps - 590)) < 1e-6);
+  }
+}
 
 // Chunks tile the output exactly, whatever the rate conversion, and keep source time continuous.
 for (const fps of [24, 30, 60]) {
@@ -157,4 +231,4 @@ try {
   await rm(directory, { recursive: true, force: true });
 }
 
-console.log('export-ffmpeg-plan.verify: whitelist, segments, geometry parity, chunks and source resolution OK');
+console.log('export-ffmpeg-plan.verify: whitelist, segments, overlays, geometry parity, chunks and source resolution OK');
