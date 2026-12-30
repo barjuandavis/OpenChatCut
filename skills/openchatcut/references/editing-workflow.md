@@ -58,6 +58,55 @@ argument.
 - A tool call can succeed at the transport level and still fail: check
   `outcome`, `ok`, and `error` in every result before continuing.
 
+## Motion graphics
+
+Use `create_graphic`: an HTML/SVG fragment, scoped CSS, `propSchema` + `props`,
+and Anime.js-style `animations[]` tracks (times in ms). There is no JavaScript.
+It only adds a pool asset; place it with `edit_item`
+`adds: [{ type: "motion-graphic", assetId }]`.
+
+Make it editable by the user:
+
+- Put a unique `data-part="<id>"` on every meaningful visual element. Those
+  elements appear in the inspector's Parts panel, and animations target them.
+- Put `data-bind="<propKey>"` on elements whose text the user may change. Bound
+  to a boolean prop, it shows or hides the element instead.
+- Give color, number and font props a `cssVar` such as `"--accent"` and read it in
+  the CSS with `var(--accent)`.
+- Keep part, prop and track ids stable across revisions. Hand edits are stored
+  by id.
+
+Change an existing graphic:
+
+1. Call `inspect_graphic` with `itemId` (a clip) or `assetId` (a pool asset).
+   Its `propOverrides`, `partOverrides` and `trackOverrides` are deliberate human
+   edits; keep them.
+2. Call `edit_graphic` with `expectedInstanceRevision` for a clip, or
+   `expectedRevision` (the `definitionRevision` you read) for a pool asset. On a
+   conflict, inspect again and rebase; never resend with only the revision
+   swapped.
+3. For one clip, prefer the override fields: they merge, and `null` resets a
+   value. Each `definition` field you pass replaces that whole field, so send the
+   full `animations` list, not one track.
+4. Tell the user about any `droppedOverrides`.
+
+Placed clips are independent snapshots. A pool edit defaults to
+`updateClips: "none"`; pass `"matching"` only when the user wants placed clips
+changed too.
+
+Avoid these rejections:
+
+- Keyframes are explicit `[from, to, ...]` numbers. Tracks on the same part and
+  property must not overlap in time.
+- Do not use `transform`, `transition`, `animation` or `!important` in CSS. Use
+  `translate`, `rotate` or `scale` for static placement.
+- `split` works on text-only HTML elements, not SVG `<text>`.
+- For SVG line draws, set `pathLength="100"` on the path and
+  `stroke-dasharray: 100`, then animate `strokeDashoffset: [100, 0]`.
+
+`create_motion_graphic_from_code` (JSX) still exists for older templates and for
+graphics that need images, video or per-frame logic.
+
 ## Split-screen layouts and per-clip crops
 
 - Use `apply_layout` (`2up-vertical`, `2up-horizontal`, `3up-horizontal`,

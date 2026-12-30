@@ -47,14 +47,22 @@ running editor and is loaded on demand with `load_skill`.
 
 - **Prefer native OpenChatCut features over pre-rendered MP4s:** author titles
   and cards with `edit_item` (`type: "text"` / `"solid"` / `"svg"` + keyframes),
-  custom animations with `create_motion_graphic_from_code` / `add_motion_graphic`
-  + `edit_asset`, transitions/effects with `edit_item` / `manage_effects`, and
-  editable subtitles with `edit_captions` (use `action: "import_srt"` when you
-  already have timed cues or an SRT file, without needing `transcribe_track`).
+  custom motion graphics with `create_graphic` / `inspect_graphic` /
+  `edit_graphic` (`add_motion_graphic` for library templates), transitions/effects
+  with `edit_item` / `manage_effects`, and editable subtitles with
+  `edit_captions` (use `action: "import_srt"` when you already have
+  timed cues or an SRT file, without needing `transcribe_track`).
+- **Default to `create_graphic` for motion graphics:** the user can restyle and
+  retime it by hand in the inspector, and you can revise it without losing those
+  edits. Do not bake an MP4/WebM overlay or write JSX for it. Read "Motion
+  graphics" in `references/editing-workflow.md` first.
+  `create_motion_graphic_from_code` + `edit_asset` remain for existing JSX
+  graphics and for what `create_graphic` cannot hold, such as images or video.
 - **Offline vs browser binding:** when no editor tab is open for the project,
   MCP binds in `offline` mode (`approvalMode: "auto"` only; supports native
-  timeline edits, `create_motion_graphic_from_code`, `edit_asset`, `edit_captions`
-  incl. `import_srt`, and `export_video`). Open the project in OpenChatCut
+  timeline edits, `create_graphic`, `inspect_graphic`, `edit_graphic`,
+  `create_motion_graphic_from_code`, `edit_asset`, `edit_captions` incl.
+  `import_srt`, and `export_video`). Open the project in OpenChatCut
   (`bindingMode: "browser"`) when you need `load_skill`, `transcribe_track`,
   `manage_design_style`, saved caption presets, or manual approval.
 

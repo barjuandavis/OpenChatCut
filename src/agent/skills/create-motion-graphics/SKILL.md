@@ -1,29 +1,88 @@
 ---
 name: create-motion-graphics
-description: "Use whenever the agent needs to add, create, hand-author, patch, or place Motion Graphic JSX assets in a OpenChatCut project. This is the direct-authoring path: use create_motion_graphic_from_code / edit_asset / edit_item, not motion-graphic-gen or submit_motion_graphic. Covers project/timeline intake, project visual language, editable properties, asset binding, inline JSX authoring, existing asset updates, timeline placement, and verification."
+description: "Use whenever the agent needs to add, create, hand-author, patch, or place Motion Graphics in a OpenChatCut project. This is the direct-authoring path: default to create_graphic / inspect_graphic / edit_graphic (declarative HTML, CSS and animation tracks the user can edit by hand), with create_motion_graphic_from_code / edit_asset as the JSX fallback; not motion-graphic-gen or submit_motion_graphic. Covers project/timeline intake, project visual language, editable parts and properties, revision-safe edits, JSX authoring, timeline placement, and verification."
 ---
 
 # Create Motion Graphics
 
-Use this skill when a OpenChatCut task requires a Motion Graphic asset that the agent will author or patch as inline JSX.
+Use this skill when a OpenChatCut task requires a Motion Graphic asset that the agent will author or patch directly.
 
 This skill is for direct authoring. Do not translate the request into a Gemini prompt or generation brief, and do not call `submit_motion_graphic`, when this workflow is active.
 
-Even though `submit_motion_graphic` exists in the tool list, treat it as the generation route, not this one. Ignore that path for MG work; use `create_motion_graphic_from_code` for new JSX assets and `edit_asset` for existing MG JSX. If the direct-authoring tools are missing, stop and report that the OpenChatCut tool surface is out of date.
+Even though `submit_motion_graphic` exists in the tool list, treat it as the generation route, not this one. Ignore that path for MG work; use the tools in **Choose The Engine**. If the direct-authoring tools are missing, stop and report that the OpenChatCut tool surface is out of date.
 
-Pass source inline through the asset code tools. Do not stage Motion Graphic code in the OpenChatCut repository, `ai-working/`, `/tmp`, a local HTTP server, generated code files, or guessed backend workspace paths.
+Pass source inline through the authoring tools. Do not stage Motion Graphic code in the OpenChatCut repository, `ai-working/`, `/tmp`, a local HTTP server, generated code files, or guessed backend workspace paths.
+
+## Choose The Engine
+
+| Situation | Tools |
+| --- | --- |
+| Any new MG (default) | `create_graphic`, then `edit_item` to place it |
+| Existing declarative graphic | `inspect_graphic`, then `edit_graphic` |
+| Existing JSX MG, or a new one that needs images, video, or per-frame logic | `create_motion_graphic_from_code` / `edit_asset` (legacy fallback) |
+
+Prefer `create_graphic` because the user can restyle and retime the result by hand in the inspector, and you can revise it later without losing those edits. Do not bake an MP4/WebM overlay for something either engine can draw. The planning, style, placement, and review guidance below applies to both engines; sections marked **JSX only** do not apply to `create_graphic`.
+
+## Declarative Graphics
+
+```javascript
+create_graphic({
+  name: "Headline underline", width: 720, height: 220, durationInSeconds: 3,
+  html: '<div data-part="card" class="card"><h1 data-part="title" data-bind="headline" class="title"></h1>'
+    + '<svg class="rule" viewBox="0 0 600 12"><path data-part="underline" pathLength="100" d="M0 6H600"/></svg></div>',
+  css: '.card { position: absolute; inset: 0; display: grid; align-content: center; gap: 16px }'
+    + '.title { margin: 0; font-family: var(--heading); font-size: var(--size); color: var(--ink) }'
+    + '.rule path { fill: none; stroke: var(--accent); stroke-width: 8; stroke-dasharray: 100 }',
+  propSchema: {
+    headline: { type: "text" },
+    ink: { type: "color", cssVar: "--ink" },
+    accent: { type: "color", cssVar: "--accent" },
+    size: { type: "number", cssVar: "--size", unit: "px", min: 24, max: 120 },
+    heading: { type: "font", cssVar: "--heading" },
+  },
+  props: { headline: "Ship it today", ink: "#ffffff", accent: "#ff5a36", size: 72, heading: "Archivo" },
+  animations: [
+    { id: "title-in", target: "title", split: "word", stagger: 80, at: 0, duration: 500, ease: "outCubic", props: { opacity: [0, 1], y: [24, 0] } },
+    { id: "underline-draw", target: "underline", at: 400, duration: 600, ease: "inOutQuad", props: { strokeDashoffset: [100, 0] } },
+  ],
+})
+```
+
+Make it editable:
+
+- Put a unique `data-part="<id>"` on every meaningful visual element. The user styles these in the inspector's Parts panel, and animations target them.
+- Put `data-bind="<propKey>"` on text the user may change. Bound to a boolean prop, it shows or hides the element instead.
+- Expose colors, numbers, and fonts as props with a `cssVar`, and read them in the CSS with `var(--accent)`.
+- Name catalog fonts from `search_fonts` in a `font` prop or a `font-family` rule in `css`. Only a custom web font file needs a `fonts` entry.
+- Keep part, prop, and track ids stable across revisions: hand edits are stored by id.
+
+Revise without overwriting the user:
+
+1. Call `inspect_graphic` first, with `itemId` for a clip or `assetId` for a pool asset. Treat `propOverrides`, `partOverrides`, and `trackOverrides` as deliberate human edits.
+2. Call `edit_graphic` with `expectedInstanceRevision` for a clip, or `expectedRevision` (the `definitionRevision` you read) for a pool asset. On a conflict, inspect again and rebase the change on the current state; never just swap in the new revision and resend.
+3. To adjust one clip, prefer `propOverrides`, `partOverrides`, or `trackOverrides`: they merge, and `null` resets a value. A `definition` field replaces that whole field, so send the full `animations` list, not one track.
+4. Tell the user about any `droppedOverrides`.
+
+Placed clips are independent snapshots. A pool edit defaults to `updateClips: "none"`; pass `"matching"` only when the user wants placed clips changed too.
+
+Avoid these rejections:
+
+- Keyframes are explicit `[from, to, ...]` numbers. Tracks on the same part and property must not overlap in time.
+- Do not use `transform`, `transition`, `animation`, or `!important` in CSS. Use `translate`, `rotate`, or `scale` for static placement.
+- `split` works on text-only HTML elements, not SVG `<text>`.
+- For SVG line draws, use `pathLength="100"` with `stroke-dasharray: 100` and animate `strokeDashoffset: [100, 0]`, as above.
 
 ## Core Principles
 
 - Inspect project state when canvas size, fps, existing visual language, placement, or timeline conflicts are not already known.
-- Identify the required inputs in **Before You Code** before authoring JSX.
-- Create or update Motion Graphic assets through the available inline-code asset workflow; use current tool schemas for exact payload shapes.
+- Identify the required inputs in **Before You Code** before authoring.
+- Create or update Motion Graphic assets with the engine chosen above; use current tool schemas for exact payload shapes.
 - Place or move assets through the timeline editing workflow when the edit requires timeline placement.
 - Re-read project state and verify the visible frame after structural or visual changes.
 
 ## Before You Code
 
-Before writing JSX, identify only the information needed for this edit:
+Before writing the graphic, identify only the information needed for this edit:
 
 - **Placement**: start time, duration, target layer if known, and the target frame the graphic must compose with.
 - **Role in the edit**: what job this Motion Graphic performs in the video.
@@ -77,7 +136,7 @@ The only times to skip the style picker:
 
 ## Project Visual Language
 
-Use the active project Design Style, user-provided style, brand assets, or an accepted existing Motion Graphic as the visual language for hand-authored JSX. A visual language means shared palette, typography logic, motion tone, spacing, density, material treatment, and level of polish.
+Use the active project Design Style, user-provided style, brand assets, or an accepted existing Motion Graphic as the visual language for hand-authored graphics. A visual language means shared palette, typography logic, motion tone, spacing, density, material treatment, and level of polish.
 
 When a Design Style is active, work from its full `designSpec` / `styleGuide`, not only its name or catalog summary. Treat explicit style rules for motion, typography, color, and material as implementation constraints.
 
@@ -93,7 +152,7 @@ Before authoring a batch, make a compact design map for the planned MGs: viewer 
 
 Let each MG's content and editorial job determine its form. Keep the same visual language while choosing the composition, size, placement, duration, and rhythm that fit that moment.
 
-Choose the visual mechanism before writing JSX. Decide how the graphic carries meaning beyond text, using the confirmed visual language and the content's viewer job. Name a wrapper as the form only when a bounded reading surface is truly the right mechanism.
+Choose the visual mechanism before writing the graphic. Decide how the graphic carries meaning beyond text, using the confirmed visual language and the content's viewer job. Name a wrapper as the form only when a bounded reading surface is truly the right mechanism.
 
 Text should rarely carry the whole graphic alone. Pair key words, stats, or claims with a tangible non-text visual role so the result is not just copy inside a wrapper.
 
@@ -115,12 +174,12 @@ Expose user-visible and likely-to-change values as editable properties.
 
 - Visible text, primary colors, accent colors, and key numeric values should be properties.
 - Font choices should be `font` properties when users may reasonably change them.
-- Image and video sources must be `image` / `video` properties.
+- JSX only: image and video sources must be `image` / `video` properties.
 - Code keys must match the property schema keys exactly.
-- Read values from `item.props`; do not hardcode visible content that the user may reasonably want to change later.
+- Read values from `item.props` in JSX, or through `data-bind` / `cssVar` in a declarative graphic; do not hardcode visible content that the user may reasonably want to change later.
 - Use item-level property overrides only for intentionally recurring components with the same viewer task, information structure, and visual form. If any of those differ, create another MG asset and share palette, type, and motion logic instead.
 
-Property entries should declare a stable key, user-facing label, type, and default value. Supported property types include text, number, color, boolean, select, font, image, and video.
+JSX property entries should declare a stable key, user-facing label, type, and default value. Supported property types include text, number, color, boolean, select, font, image, and video.
 
 ## Fonts
 
@@ -128,7 +187,7 @@ Motion Graphics must use fonts the cloud renderer can load. Do not rely on local
 
 When choosing or replacing a font, call `search_fonts` and use the returned canonical family name verbatim as the `fontFamily` value and matching `font` property `defaultValue`. Use Google Fonts or project custom fonts returned by the catalog. If a user explicitly asks for an unsupported local font, explain that cloud export cannot preserve it, search for a supported alternative with a similar feel, and use that supported family unless the user explicitly accepts export fallback.
 
-## Assets
+## Assets (JSX only)
 
 Images and videos rendered inside Motion Graphics must already be registered as project assets or otherwise be passed through editable asset properties.
 
@@ -139,7 +198,7 @@ Images and videos rendered inside Motion Graphics must already be registered as 
 
 ## Design Principles
 
-The agent is the designer for direct-authored Motion Graphics. Do not merely satisfy constraints or place text in a wrapper. Before writing JSX, design the settled frame as a specific visual object.
+The agent is the designer for direct-authored Motion Graphics. Do not merely satisfy constraints or place text in a wrapper. Before writing it, design the settled frame as a specific visual object.
 
 Before writing code, decide:
 
@@ -185,7 +244,7 @@ Animated transforms do not affect layout. If text scales, pulses, slides, or sta
 
 Avoid forced `<br>` or manual line breaks for dynamic text unless each line is deliberately fixed. Prefer width-constrained wrapping.
 
-Use this base component shape:
+For JSX, use this base component shape:
 
 ```javascript
 const Component = ({ item }) => {
@@ -205,7 +264,7 @@ const Component = ({ item }) => {
 };
 ```
 
-## Motion Graphic Code Contract
+## Motion Graphic Code Contract (JSX only)
 
 Violations cause runtime crashes. Strict compliance required.
 
@@ -229,11 +288,11 @@ Violations cause runtime crashes. Strict compliance required.
 
 ## Placement And Review
 
-Do not author JSX from timing alone. Inspect the target frame first: timing tells you when; the frame tells you form, placement, and background. For a batch of overlays, make one target-frame screenshot/contact sheet and decide each MG's settled frame, speech span, read time, and placement relationship before choosing final anchors, sizes, and durations.
+Do not author from timing alone. Inspect the target frame first: timing tells you when; the frame tells you form, placement, and background. For a batch of overlays, make one target-frame screenshot/contact sheet and decide each MG's settled frame, speech span, read time, and placement relationship before choosing final anchors, sizes, and durations.
 
 Design the settled frame first: choose the moment when the MG is most readable, place the final layout there, then animate into that composition.
 
-Before authoring JSX, make four linked editor decisions. They prepare the Motion Graphic asset and the later timeline placement.
+Before authoring, make four linked editor decisions. They prepare the Motion Graphic asset and the later timeline placement.
 
 | Decision               | Question                                                               | Output                                                           |
 | ---------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------- |
@@ -264,13 +323,15 @@ Place and review:
 
 ### Create A New Asset
 
-Create new Motion Graphic assets by passing inline JSX and editable property metadata through the current OpenChatCut asset-creation tool. Use the tool schema for the exact field names and accepted duration format.
+Create new Motion Graphic assets with `create_graphic`, or `create_motion_graphic_from_code` for the JSX fallback. Use the tool schema for the exact field names and accepted duration format.
 
 Choose the MG's natural box, duration, asset name, description, and property schema from the edit requirements. The asset duration should match the intended placed span, including internal entrance, hold, and exit timing. The asset creation step only creates the asset; timeline placement is separate.
 
-For `create_motion_graphic_from_code`, pass that natural box as `width`/`height`; use timeline dimensions only for intentional full-frame MGs. If the content occupies only part of the screen, place and scale the bounded asset with `edit_item` instead of baking screen coordinates into a full-canvas MG.
+Pass that natural box as `width`/`height`; use timeline dimensions only for intentional full-frame MGs. If the content occupies only part of the screen, place and scale the bounded asset with `edit_item` instead of baking screen coordinates into a full-canvas MG.
 
 ### Patch An Existing Asset
+
+For a declarative graphic, follow **Revise without overwriting the user** above. The rest of this section is JSX only.
 
 Before patching, inspect the existing asset code and property schema. Preserve unrelated behavior, property keys, and timeline timing unless the requested change requires otherwise.
 
@@ -288,12 +349,12 @@ Edit what is there — never regenerate to restructure. The author has already a
   it at the beat frames. Each piece keeps playing the SAME design from the frame where the cut falls —
   it does not restart from the intro — so the result looks exactly as before, now as separate clips
   the author can move, trim or delete one at a time. Do NOT recreate the pieces with
-  `create_motion_graphic_from_code`: that throws away the approved design and ships a different one.
-- **Change text, colour or timing:** edit the existing clip's props or asset (`edit_asset`) and say
-  what changed.
+  `create_graphic` or `create_motion_graphic_from_code`: that throws away the approved design and ships a different one.
+- **Change text, colour or timing:** edit the existing clip (`edit_graphic` with `itemId`; for JSX, its
+  props or `edit_asset`) and say what changed.
 - Generate a new graphic only when the author asks for a new or different design.
 
-## Implementation Rules
+## Implementation Rules (JSX only)
 
 Read [`references/canvas-pipeline-rules.md`](references/canvas-pipeline-rules.md) before any asset-code update, when writing or modifying SVG, or when preview looks correct but export renders black or empty.
 
@@ -305,5 +366,5 @@ A successful tool call is not verification.
 - Re-read timeline state after placement, movement, trimming, or property overrides.
 - For visible changes, inspect a real composed frame using the normal OpenChatCut visual verification path.
 - For a batch, compare the composed settled frames side by side; verify that each visual job has a fitting form, repeated surfaces/anchors/rhythms are intentional, and each placement works for its own target frame.
-- If the result is wrong, classify the failure before retrying: invalid tool shape, invalid JSX, missing/incorrect property key, timeline placement, async asset readiness, or canvas/export safety.
-- Fix placement with timeline edits; fix bad rendering with JSX/property changes; use canvas rules for preview-good/export-black failures.
+- If the result is wrong, classify the failure before retrying: invalid tool shape, rejected definition (fix every returned issue), revision conflict, invalid JSX, missing/incorrect property key, timeline placement, async asset readiness, or canvas/export safety.
+- Fix placement with timeline edits; fix bad rendering with definition, JSX, or property changes; use canvas rules for preview-good/export-black failures.
