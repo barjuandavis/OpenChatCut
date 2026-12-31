@@ -141,6 +141,7 @@ export default {
   'Rendered {done}/{total} frames': '{done}/{total} 프레임 렌더링됨',
   'Elapsed {time}': '경과 시간 {time}',
   'About {time} remaining': '약 {time} 남음',
+  'Calculating time remaining…': '남은 시간 계산 중…',
   'File size {size}': '파일 크기 {size}',
   'Compatibility rendering': '호환 렌더링',
   'Browser acceleration': '브라우저 가속',

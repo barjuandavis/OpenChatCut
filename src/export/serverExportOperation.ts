@@ -259,7 +259,6 @@ async function runRecoveredServerExport(
 ): Promise<void> {
   let claim = initialClaim;
   let targetCommitted = record.stage === 'target-committed';
-  setters.setClock(Date.now());
   setters.setBusy(t('Resuming export…'));
   setters.setRenderEngine(record.format === 'video' ? 'server' : 'idle');
   try {
@@ -303,13 +302,11 @@ async function runRecoveredServerExport(
         await verifyDelivered(context, completed, signal);
       }
     }
-    const finishedAt = Date.now();
-    setters.setClock(finishedAt);
     setters.setProgress((current) => current ? {
       ...current,
       phase: 'completed',
       percent: 100,
-      finishedAt,
+      finishedAt: Date.now(),
     } : current);
   } catch (reason) {
     const cancelled = isAbortError(reason);

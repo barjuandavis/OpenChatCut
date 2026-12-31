@@ -1,13 +1,9 @@
+import { useEffect, useState } from 'react';
 import { Icon } from '../components/icons';
 import { useT } from '../i18n/locale';
 import { EXPORT_ACTION_LABELS, type ExportWorkflowModel } from './useExportDialogModel';
+import { exportRemainingMs, formatDuration } from './exportTiming';
 import type { ExportPhase, ExportProgress, ExportTab } from './useExportWorkflow';
-
-function formatDuration(milliseconds: number): string {
-  const seconds = Math.max(0, Math.round(milliseconds / 1000));
-  const minutes = Math.floor(seconds / 60);
-  return `${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -28,16 +24,31 @@ const PHASE_LABELS: Record<ExportPhase, string> = {
   cancelled: 'Cancelled',
 };
 
-function exportEta(progress: ExportProgress, elapsedMs: number): number | null {
-  if (progress.phase !== 'rendering' || progress.percent < 3 || progress.percent >= 99) return null;
-  return elapsedMs * (100 - progress.percent) / progress.percent;
+function ExportTiming({ progress }: { progress: ExportProgress }) {
+  const t = useT();
+  const { finishedAt, phase } = progress;
+  // Ticks here, not in the job store: progress updates can be many seconds apart.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (finishedAt !== undefined) return;
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [finishedAt]);
+  const remainingMs = exportRemainingMs(progress, now);
+  return <>
+    <span>{t('Elapsed {time}', { time: formatDuration((finishedAt ?? now) - progress.startedAt) })}</span>
+    {(phase === 'preparing' || phase === 'rendering') && remainingMs !== 0 && (
+      <span>{remainingMs === null
+        ? t('Calculating time remaining…')
+        // Rounded up, so a render that is still going never claims 00:00.
+        : t('About {time} remaining', { time: formatDuration(Math.ceil(remainingMs / 1000) * 1000) })}</span>
+    )}
+  </>;
 }
 
-function ExportProgressView({ progress, clock }: { progress: ExportProgress; clock: number }) {
+export function ExportProgressView({ progress }: { progress: ExportProgress }) {
   const t = useT();
   const label = t(PHASE_LABELS[progress.phase]);
-  const elapsedMs = (progress.finishedAt ?? clock) - progress.startedAt;
-  const etaMs = exportEta(progress, elapsedMs);
   return (
     <div className={`cc-export-progress ${progress.phase}`} role="progressbar" aria-label={label}
       aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
@@ -52,10 +63,7 @@ function ExportProgressView({ progress, clock }: { progress: ExportProgress; clo
           <span>{t('Rendered {done}/{total} frames', { done: progress.processedFrames, total: progress.totalFrames })}</span>
         )}
         {progress.detail && <span>{progress.detail}</span>}
-        <span>{t('Elapsed {time}', { time: formatDuration(elapsedMs) })}</span>
-        {etaMs !== null && etaMs < 24 * 60 * 60_000 && (
-          <span>{t('About {time} remaining', { time: formatDuration(etaMs) })}</span>
-        )}
+        <ExportTiming progress={progress} />
         {progress.outputSize !== undefined && <span>{t('File size {size}', { size: formatBytes(progress.outputSize) })}</span>}
       </div>
     </div>
@@ -72,7 +80,7 @@ interface ExportFooterProps {
 
 export function ExportFooter({ tab, outputName, videoSummary, disabled, workflow }: ExportFooterProps) {
   const t = useT();
-  const { busy, cancelExport, clock, progress, renderEngine, run } = workflow;
+  const { busy, cancelExport, progress, renderEngine, run } = workflow;
   const cancellablePhase = progress?.phase === 'queued'
     || progress?.phase === 'preparing'
     || progress?.phase === 'rendering';
@@ -80,7 +88,7 @@ export function ExportFooter({ tab, outputName, videoSummary, disabled, workflow
     && (renderEngine === 'checking' || renderEngine === 'browser' || renderEngine === 'server');
   return (
     <footer className={`cc-export-footer${progress ? ' has-progress' : ''}`}>
-      {progress && <ExportProgressView progress={progress} clock={clock} />}
+      {progress && <ExportProgressView progress={progress} />}
       <div className="cc-export-output">
         <span>{progress?.phase === 'completed' ? t('Created') : tab === 'video' ? t('Output settings') : t('Output@@upcoming')}</span>
         <strong>{tab === 'video' ? videoSummary : outputName}</strong>
