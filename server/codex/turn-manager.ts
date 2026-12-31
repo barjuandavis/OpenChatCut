@@ -187,7 +187,6 @@ function threadStartParams(request: CodexTurnRequest): Record<string, unknown> {
         ...Object.fromEntries(CODEX_DISABLED_FEATURES.map((feature) => [feature, false])),
         code_mode_host: true,
       },
-      tools: { view_image: false },
       web_search: 'disabled',
     },
   };

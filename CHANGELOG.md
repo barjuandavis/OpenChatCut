@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed / 修复
 
+- The Codex connection works with Codex CLI 0.180, which refused to start because of a setting OpenChatCut passed to it. On Windows, Codex installed by the official installer is also found when its folder is not on `PATH`.
 - A clip's `sourceCrop` now combines with its canvas crop and crop keyframes instead of replacing them; the selection outline, safe-zone placement and shader transitions follow the clip's own `fit` (#19).
 - `auto_reframe` centers the subject, no longer slides letterbox bars into view, and no longer zooms twice on a clip that already covers the canvas.
 - Video previews load faster and stop rebuilding in a loop: preview proxies are now at most 540p at 30 fps, H.264 recordings with keyframes up to 8 seconds apart play directly, a proxy encode no longer holds up thumbnails and waveforms, and timeline edits no longer cancel one in progress. The preview cache limit rises from 512 MiB to 10 GiB (`MEDIA_PREVIEW_MAX_BYTES` still overrides it), and temporary files left by a crash or quit are removed.
