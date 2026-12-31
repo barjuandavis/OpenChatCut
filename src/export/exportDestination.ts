@@ -14,9 +14,9 @@ import {
 } from './exportDestinationModel';
 import { restoredBrowserDestination, saveBrowserDirectory } from './exportDestinationStorage';
 export {
-  DEFAULT_EXPORT_DESTINATION, ExportDestinationError, exportHistoryDestinationId,
+  DEFAULT_EXPORT_DESTINATION, ExportDestinationError, savedExport,
   exportDestinationFilename, exportDestinationErrorMessage, exportDestinationTargetPath,
-  type BrowserExportDirectoryHandle, type BrowserExportFileHandle, type ExportDestination,
+  type BrowserExportDirectoryHandle, type BrowserExportFileHandle, type ExportDestination, type SavedExport,
 } from './exportDestinationModel';
 
 const UNSUPPORTED_BROWSER_PICKER = 'This browser does not support choosing an export folder. Use Chrome, Edge, or the desktop app.';
@@ -69,6 +69,17 @@ export async function restoreExportDestination(): Promise<ExportDestination> {
     return restored ?? DEFAULT_EXPORT_DESTINATION;
   }
   return await restoredBrowserDestination() ?? DEFAULT_EXPORT_DESTINATION;
+}
+
+/**
+ * On desktop a browser download would open a native Save dialog after the render and never report a
+ * cancel, so an export must have a real folder before it starts.
+ */
+export async function requireExportDestination(destination: ExportDestination): Promise<ExportDestination> {
+  if (destination.type !== 'downloads' || !window.openChatCutDesktop) return destination;
+  const restored = await restoreExportDestination().catch(() => destination);
+  if (restored.type !== 'downloads') return restored;
+  throw new ExportDestinationError('The selected export folder is unavailable. Choose it again.');
 }
 
 export async function chooseExportDestination(
@@ -156,17 +167,22 @@ async function putDesktopBody(
   filename: string,
   body: Blob | ReadableStream<Uint8Array> | undefined,
   signal?: AbortSignal,
-  sourcePath?: string,
-): Promise<void> {
+  { sourcePath, overwrite = false }: { sourcePath?: string; overwrite?: boolean } = {},
+): Promise<string> {
   signal?.throwIfAborted();
+  // The native Save dialog already confirmed replacing a chosen file; a folder export never asked.
+  const keepExisting = destination.type === 'desktop-directory' && !overwrite;
   const init: RequestInit & { duplex?: 'half' } = {
     method: 'PUT', body, signal,
-    ...(sourcePath ? { headers: { 'X-OpenChatCut-Export-Source': sourcePath } } : {}),
+    headers: {
+      ...(sourcePath ? { 'X-OpenChatCut-Export-Source': sourcePath } : {}),
+      ...(keepExisting ? { 'X-OpenChatCut-Export-Keep-Existing': '1' } : {}),
+    },
   };
   if (body instanceof ReadableStream) init.duplex = 'half';
   const endpoint = `/api/export-destinations/${encodeURIComponent(destination.grantId)}/${encodeURIComponent(filename)}`;
   const response = await fetch(endpoint, init);
-  if (response.ok) return;
+  if (response.ok) return decodeURIComponent(response.headers.get('X-OpenChatCut-Export-Filename') ?? encodeURIComponent(filename));
   signal?.throwIfAborted();
   const payload: unknown = await response.json().catch(() => null);
   signal?.throwIfAborted();
@@ -266,12 +282,14 @@ function destinationWriteFailure(error: unknown, targetPath: string): ExportFail
   }));
 }
 
+/** Resolves to the filename actually written, which differs when a folder already had that name. */
 export async function writeBlobToDestination(
   destination: ExportDestination,
   filename: string,
   blob: Blob,
   signal?: AbortSignal,
-): Promise<void> {
+  options: { overwrite?: boolean } = {},
+): Promise<string> {
   signal?.throwIfAborted();
   const target = checkedDestination(destination);
   const safeName = checkedFilename(filename);
@@ -284,25 +302,26 @@ export async function writeBlobToDestination(
     if (target.type === 'downloads') {
       signal?.throwIfAborted();
       downloadBlob(blob, outputFilename);
-      return;
+      return outputFilename;
     }
     if (target.type === 'browser-directory' || target.type === 'browser-file') {
       await writeBrowserBlob(target.handle, outputFilename, blob, signal);
-      return;
+      return outputFilename;
     }
-    await putDesktopBody(target, outputFilename, blob, signal);
+    return await putDesktopBody(target, outputFilename, blob, signal, options);
   } catch (error) {
     signal?.throwIfAborted();
     throw destinationWriteFailure(error, targetPath);
   }
 }
 
+/** Resolves to the filename actually written, which differs when a folder already had that name. */
 export async function writeUrlToDestination(
   destination: ExportDestination,
   filename: string,
   sourceUrl: string,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<string> {
   signal?.throwIfAborted();
   const target = checkedDestination(destination);
   const safeName = checkedFilename(filename);
@@ -319,8 +338,7 @@ export async function writeUrlToDestination(
     && localSource.origin === new URL(window.location.href).origin
     && localSource.pathname.startsWith('/media/uploads/')) {
     try {
-      await putDesktopBody(target, outputFilename, undefined, signal, localSource.pathname);
-      return;
+      return await putDesktopBody(target, outputFilename, undefined, signal, { sourcePath: localSource.pathname });
     } catch (error) {
       signal?.throwIfAborted();
       throw destinationWriteFailure(error, targetPath);
@@ -350,16 +368,16 @@ export async function writeUrlToDestination(
     signal?.throwIfAborted();
     if (target.type === 'browser-directory' || target.type === 'browser-file') {
       await writeBrowserResponse(target.handle, outputFilename, response, signal);
-      return;
+      return outputFilename;
     }
     if (target.type === 'desktop-directory' || target.type === 'desktop-file') {
-      await putDesktopBody(target, outputFilename, response.body ?? new Blob(), signal);
-      return;
+      return await putDesktopBody(target, outputFilename, response.body ?? new Blob(), signal);
     }
     const blob = await response.blob();
     signal?.throwIfAborted();
     if (blob.size === 0) throw new ExportDestinationError('The exported file is empty.');
     downloadBlob(blob, outputFilename);
+    return outputFilename;
   } catch (error) {
     await response.body?.cancel().catch(() => undefined);
     signal?.throwIfAborted();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   chooseExportDestination,
   DEFAULT_EXPORT_DESTINATION,
@@ -14,54 +14,48 @@ export function exportDestinationMatchesFilename(
   if (destination.type === 'browser-file' || destination.type === 'desktop-file') {
     return selectedFilename === suggestedFilename;
   }
-  const directory = destination.type === 'browser-directory' || destination.type === 'desktop-directory';
-  return !directory || suggestedFilename === undefined;
+  // A browser folder needs a permission prompt, so it is only used for multi-file exports.
+  return destination.type !== 'browser-directory' || suggestedFilename === undefined;
+}
+
+interface SelectedDestination {
+  destination: ExportDestination;
+  filename: string | undefined;
 }
 
 export function useExportDestination(suggestedFilename?: string) {
-  const [destination, setDestination] = useState<ExportDestination>(DEFAULT_EXPORT_DESTINATION);
+  const [restored, setRestored] = useState<ExportDestination>(DEFAULT_EXPORT_DESTINATION);
+  const [selected, setSelected] = useState<SelectedDestination | null>(null);
   const [choosingDestination, setChoosingDestination] = useState(false);
-  const interactedRef = useRef(false);
-  const fileSelectionKeyRef = useRef<string | undefined>(undefined);
 
+  // Runs again after a selection because the desktop shell remembers the last chosen folder.
   useEffect(() => {
     let active = true;
-    void restoreExportDestination().then((restored) => {
-      if (!active || interactedRef.current) return;
-      const directory = restored.type === 'browser-directory' || restored.type === 'desktop-directory';
-      const compatible = suggestedFilename && directory ? DEFAULT_EXPORT_DESTINATION : restored;
-      setDestination(compatible);
+    void restoreExportDestination().then((destination) => {
+      if (active) setRestored(destination);
     }).catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [suggestedFilename]);
+  }, [selected]);
 
-  const activeDestination = exportDestinationMatchesFilename(
-    destination,
-    fileSelectionKeyRef.current,
-    suggestedFilename,
-  ) ? destination : DEFAULT_EXPORT_DESTINATION;
-
-  useEffect(() => {
-    if (activeDestination !== destination) setDestination(DEFAULT_EXPORT_DESTINATION);
-  }, [activeDestination, destination]);
+  const destinationFor = (filename: string | undefined): ExportDestination => {
+    if (selected && exportDestinationMatchesFilename(selected.destination, selected.filename, filename)) {
+      return selected.destination;
+    }
+    return exportDestinationMatchesFilename(restored, undefined, filename) ? restored : DEFAULT_EXPORT_DESTINATION;
+  };
 
   const chooseDestination = useCallback(async () => {
-    interactedRef.current = true;
     setChoosingDestination(true);
     try {
-      const selected = await chooseExportDestination(suggestedFilename);
-      if (selected) {
-        const fileDestination = selected.type === 'browser-file' || selected.type === 'desktop-file';
-        fileSelectionKeyRef.current = fileDestination ? suggestedFilename : undefined;
-        setDestination(selected);
-      }
-      return selected;
+      const destination = await chooseExportDestination(suggestedFilename);
+      if (destination) setSelected({ destination, filename: suggestedFilename });
+      return destination;
     } finally {
       setChoosingDestination(false);
     }
   }, [suggestedFilename]);
 
-  return { chooseDestination, choosingDestination, destination: activeDestination };
+  return { chooseDestination, choosingDestination, destination: destinationFor(suggestedFilename), destinationFor };
 }

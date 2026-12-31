@@ -106,7 +106,7 @@ const presetAdvice = (codec: 'h264' | 'h265' | 'av1') => {
 };
 assert.match(presetAdvice('h264'), /in the browser|浏览器/);
 for (const codec of ['h265', 'av1'] as const) {
-  assert.match(presetAdvice(codec), /original resolution or export as H\.264|原始分辨率，或改用 H\.264/);
+  assert.match(presetAdvice(codec), /another resolution or export as H\.264|其他分辨率，或改用 H\.264/);
   assert.doesNotMatch(presetAdvice(codec), /browser|浏览器/);
 }
 

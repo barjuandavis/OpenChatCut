@@ -80,7 +80,9 @@ interface ExportFooterProps {
 
 export function ExportFooter({ tab, outputName, videoSummary, disabled, workflow }: ExportFooterProps) {
   const t = useT();
-  const { busy, cancelExport, progress, renderEngine, run } = workflow;
+  const { busy, cancelExport, canResave, outdated, progress, renderEngine, resave, run, starting } = workflow;
+  const saveAgain = canResave && !outdated;
+  const done = progress?.phase === 'completed' && !outdated;
   const cancellablePhase = progress?.phase === 'queued'
     || progress?.phase === 'preparing'
     || progress?.phase === 'rendering';
@@ -98,10 +100,12 @@ export function ExportFooter({ tab, outputName, videoSummary, disabled, workflow
         <button type="button" className="cc-export-cancel" onClick={cancelExport}>{t('Cancel')}</button>
       )}
       {tab !== 'jianying' && (
-        <button type="button" className="cc-export-cta" onClick={() => void run()} disabled={disabled}>
-          {!busy && <Icon name={progress?.phase === 'completed' ? 'check' : 'download'} size={17} />}
-          {busy ? `${progress?.percent ?? 0}%` : progress?.phase === 'completed' ? t('Done')
-            : progress?.phase === 'failed' ? t('Retry') : t(EXPORT_ACTION_LABELS[tab])}
+        <button type="button" className="cc-export-cta" onClick={() => void (saveAgain ? resave() : run())}
+          disabled={starting || (saveAgain ? !!busy : disabled)}>
+          {!busy && <Icon name={done ? 'check' : 'download'} size={17} />}
+          {busy ? `${progress?.percent ?? 0}%` : done ? t('Done')
+            : saveAgain ? t('Save again')
+            : progress?.phase === 'failed' && !outdated ? t('Retry') : t(EXPORT_ACTION_LABELS[tab])}
         </button>
       )}
     </footer>

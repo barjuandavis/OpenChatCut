@@ -10,6 +10,7 @@ interface StoredExportDirectory {
 
 export interface ExportDirectoryState {
   currentPath: string | null;
+  currentDestinationId?: string;
   destinations: StoredExportDirectory['destinations'];
 }
 
@@ -74,7 +75,7 @@ async function readExportDirectoryState(statePath: string): Promise<ExportDirect
     const currentPath = destinations.find(
       (entry) => entry.destinationId === currentDestinationId,
     )?.path ?? null;
-    return { currentPath, destinations };
+    return { currentPath, currentDestinationId, destinations };
   } catch {
     return null;
   }
@@ -85,6 +86,7 @@ export async function persistExportDirectory(
   path: string,
   destinationId: string,
   previousState?: ExportDirectoryState | null,
+  currentDestinationId = destinationId,
 ): Promise<void> {
   if (!DESKTOP_DESTINATION_ID.test(destinationId)) throw new Error('invalid export destination identity');
   const prior = previousState ?? await readExportDirectoryState(statePath);
@@ -93,7 +95,7 @@ export async function persistExportDirectory(
     ...(prior?.destinations ?? []).filter((entry) => entry.destinationId !== destinationId),
   ].slice(0, MAX_STORED_EXPORT_DESTINATIONS);
   const temporary = `${statePath}.${randomUUID()}.tmp`;
-  const value: StoredExportDirectory = { version: 2, currentDestinationId: destinationId, destinations };
+  const value: StoredExportDirectory = { version: 2, currentDestinationId, destinations };
   await mkdir(dirname(statePath), { recursive: true });
   try {
     await writeFile(temporary, JSON.stringify(value), { encoding: 'utf8', mode: 0o600 });
@@ -111,6 +113,69 @@ export async function restorePersistedExportDirectory(
   if (!state?.currentPath) return null;
   const directory = await validatedDirectory(state.currentPath);
   return directory ? { directory, state } : null;
+}
+
+export interface UsableExportDirectory {
+  directory: string;
+  state: ExportDirectoryState | null;
+  /** Saved choice that is only unavailable right now (e.g. an unplugged drive); it stays the current one. */
+  keepCurrentDestinationId?: string;
+}
+
+/** The saved export folder, or `defaultDirectory` (created on demand) when none is usable. */
+export async function restoreOrCreateExportDirectory(
+  statePath: string,
+  defaultDirectory: string,
+): Promise<UsableExportDirectory | null> {
+  const restored = await restorePersistedExportDirectory(statePath);
+  if (restored) return restored;
+  await mkdir(defaultDirectory, { recursive: true });
+  const directory = await validatedDirectory(defaultDirectory);
+  if (!directory) return null;
+  const state = await readExportDirectoryState(statePath);
+  return {
+    directory,
+    state,
+    ...(state?.currentPath ? { keepCurrentDestinationId: state.currentDestinationId } : {}),
+  };
+}
+
+/**
+ * The folder exports are written to. Restores and selections run one at a time: a slow restore can neither
+ * replace a newer selection nor drop it from the saved state, and every grant handed out stays revealable.
+ */
+export function createExportDirectorySession<Grant extends { grantId: string }>(
+  statePath: string,
+  defaultDirectory: string,
+  createGrant: (directory: string) => Grant,
+) {
+  let active: { directory: string; grant: Grant } | null = null;
+  let queue: Promise<unknown> = Promise.resolve();
+  const exclusive = <Result>(task: () => Promise<Result>): Promise<Result> => {
+    const result = queue.then(task);
+    queue = result.catch(() => undefined);
+    return result;
+  };
+  return {
+    currentDirectory: (): string | null => active?.directory ?? null,
+    select: (directory: string): Promise<Grant> => exclusive(async () => {
+      const grant = createGrant(directory);
+      active = { directory, grant };
+      await persistExportDirectory(statePath, directory, grant.grantId);
+      return grant;
+    }),
+    restore: (): Promise<Grant | null> => exclusive(async () => {
+      const restored = await restoreOrCreateExportDirectory(statePath, defaultDirectory);
+      if (!restored) return null;
+      if (active?.directory === restored.directory) return active.grant;
+      const grant = createGrant(restored.directory);
+      active = { directory: restored.directory, grant };
+      await persistExportDirectory(
+        statePath, restored.directory, grant.grantId, restored.state, restored.keepCurrentDestinationId,
+      );
+      return grant;
+    }),
+  };
 }
 
 export async function resolvePersistedExportDestination(

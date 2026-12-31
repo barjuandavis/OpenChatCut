@@ -120,6 +120,7 @@ function harness(options: {
       onClose: () => undefined,
     },
     setBusy: () => undefined,
+    setDelivery: () => undefined,
     setEngineInfo: engineInfo.set,
     setEngineReason: engineReason.set,
     setProgress: progress.set,

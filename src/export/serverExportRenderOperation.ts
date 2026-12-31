@@ -14,6 +14,7 @@ import {
   type PersistedServerExportJob,
 } from './serverExportRecovery';
 import type {
+  ExportDelivery,
   ExportEngineInfo,
   ExportJobResult,
   ExportJobSnapshot,
@@ -35,6 +36,7 @@ export interface ServerExportContext {
   endTargetCommit(): void;
   markTargetCommitted(): void;
   setBusy: StateSetter<string | null>;
+  setDelivery: StateSetter<ExportDelivery | null>;
   setEngineInfo: StateSetter<ExportEngineInfo | null>;
   setEngineReason: StateSetter<string | null>;
   setProgress: StateSetter<ExportProgress | null>;
@@ -70,6 +72,7 @@ function recoveryRecord(
     state: context.options.state,
     destination: context.destination,
     autoQaEnabled: context.autoQaEnabled,
+    ...(context.options.sourceSignature ? { sourceSignature: context.options.sourceSignature } : {}),
     stage: 'polling',
   };
 }

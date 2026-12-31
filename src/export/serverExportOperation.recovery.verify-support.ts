@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import {
+  executeImmediateExportRecoveryMutation,
+  type ExportRecoveryLeaseInput,
+} from '../../server/plugins/project-store-export-recovery';
 import { createExportJobStore } from './backgroundExportStore';
 import type { ExportDestination } from './exportDestination';
 import {
@@ -351,10 +355,73 @@ async function verifyExplicitRerenderRetiresRecoveryFirst(): Promise<void> {
   assert.equal(store.getSnapshot().jobs.length, 0, 'retired recovery cannot auto-deliver later');
 }
 
+/** Cancelling a recovered export that is still rendering stops it, using the server's own stage rules. */
+async function verifyCancelBeforeRenderFinishesDiscardsIt(rebound: boolean): Promise<void> {
+  resetServerExportRecoveryMemory();
+  const rows: Record<string, unknown> = {};
+  const read = (key: string) => Object.hasOwn(rows, key) ? { found: true, value: rows[key] } : { found: false };
+  const rejected: string[] = [];
+  Object.assign(window, { openChatCutDesktop: {
+    projectStore: async (request: { operation: string; key: string }) => {
+      if (request.operation === 'entry') return read(request.key);
+      if (request.operation === 'snapshot') return { version: 1, entries: rows };
+      const input = request as ExportRecoveryLeaseInput;
+      const result = executeImmediateExportRecoveryMutation({
+        readEntry: read, writeEntry: (key, value) => { rows[key] = value; },
+      }, input);
+      if (!result.accepted) rejected.push(input.action);
+      return result;
+    },
+  } });
+  try {
+    const renderId = 'render-cancelled-while-polling';
+    const projectId = 'project-cancelled-while-polling';
+    const downloads: ExportDestination = { type: 'downloads', label: 'Downloads' };
+    await persistServerExportJob({
+      version: 1, renderId, projectId,
+      label: 'cancelled.mp4', targetPath: null, createdAt: 60, updatedAt: 60,
+      format: 'video', codec: 'h264', base: 'cancelled', fps: 30,
+      state: { fps: 30, items: [], transitions: [], markers: [] } as never,
+      destination: downloads, autoQaEnabled: false, stage: 'polling',
+    });
+    const polled = deferred();
+    let deletes = 0;
+    globalThis.fetch = (async (input, init) => {
+      assert.equal(String(input), `/export/job/${renderId}`);
+      if (init?.method === 'DELETE') { deletes += 1; return new Response(null, { status: 204 }); }
+      polled.resolve();
+      return Response.json({ status: 'running', progress: 20, phase: 'rendering' });
+    }) as typeof fetch;
+    const store = createExportJobStore();
+    const t = (key: string) => key;
+    if (rebound) {
+      await rebindAndResumePersistedServerExport({ destination: downloads, exportJobs: store, renderId, t, targetPath: 'cancelled.mp4' });
+    } else {
+      await resumePersistedServerExports({ exportJobs: store, projectId, t });
+    }
+    await polled.promise;
+    assert.equal(store.cancel(store.getSnapshot().jobs[0]!.id), true);
+    for (let tick = 0; tick < 200 && deletes === 0; tick += 1) {
+      await new Promise<void>((resolve) => { setTimeout(resolve, 5); });
+    }
+    assert.equal(deletes, 1, `cancelling stops the server render (rejected: ${rejected.join()})`);
+    const job = store.getSnapshot().jobs[0];
+    assert.equal(job?.progress.phase, 'cancelled');
+    assert.equal(job?.delivery, null, 'an unfinished render cannot be saved again');
+    assert.deepEqual(rejected, [], 'the server accepts every recovery transition');
+    assert.deepEqual(await listServerExportJobs(projectId), [], 'a cancelled render cannot come back');
+  } finally {
+    Reflect.deleteProperty(window, 'openChatCutDesktop');
+    resetServerExportRecoveryMemory();
+  }
+}
+
 export async function runServerExportRecoveryVerifications(): Promise<void> {
   await verifyRefreshReattachesAcceptedServerExport();
   await verifyRecoveredWriteFailureRetainsCompletedRender();
   await verifyMissingBrowserAuthorityRetainsCompletedRender();
   await verifyRebindResumesCompletedOutputWithoutRender();
   await verifyExplicitRerenderRetiresRecoveryFirst();
+  await verifyCancelBeforeRenderFinishesDiscardsIt(false);
+  await verifyCancelBeforeRenderFinishesDiscardsIt(true);
 }

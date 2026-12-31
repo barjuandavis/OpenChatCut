@@ -38,7 +38,7 @@ import type { ExportDestination } from './exportDestination';
 import { exportMediaExtension } from './exportMediaExtension';
 import { loadServerCapabilities, serverEncoders, type ServerCapabilities } from './exportRoutePlanner';
 import { isBrowserVideoCodec, isEncoderForCodec, isMp4VideoCodec, VIDEO_CODEC_LABELS, VIDEO_ENCODERS, type ExportVideoCodec, type Mp4VideoCodec } from './videoEncoders';
-import type { ExportEncoderPreference, ExportEngineInfo, ExportEngineReason } from './exportWorkflowTypes';
+import type { ExportDelivery, ExportEncoderPreference, ExportEngineInfo, ExportEngineReason } from './exportWorkflowTypes';
 import {
   effectiveIncludeMg,
   useExportWorkflow,
@@ -104,8 +104,11 @@ export interface ExportWorkflowModel {
   autoQaEnabled: boolean;
   busy: string | null;
   cancelExport: () => void;
+  /** The viewed export failed or was cancelled after rendering; its file can be saved without rendering. */
+  canResave: boolean;
   chooseDestination: () => Promise<void>;
   choosingDestination: boolean;
+  delivery: ExportDelivery | null;
   destination: ExportDestination;
   engineInfo: ExportEngineInfo | null;
   engineReason: ExportEngineReason;
@@ -115,10 +118,16 @@ export interface ExportWorkflowModel {
   progress: ExportProgress | null;
   qa: ExportQaUiState | null;
   renderEngine: RenderEngine;
+  /** The timeline or settings changed since the viewed render was made. */
+  outdated: boolean;
+  resave: () => Promise<void>;
   resetFeedback: () => void;
+  revealSaved: () => Promise<void>;
   selectedJobId: string | null;
-  dismissJob: (jobId: string) => void;
-  clearFinishedJobs: () => void;
+  dismissJob: (jobId: string) => Promise<void>;
+  clearFinishedJobs: () => Promise<void>;
+  /** A start, save or dismissal is being set up; further clicks are ignored. */
+  starting: boolean;
   cancelJob: (jobId: string) => void;
   viewJob: (jobId: string | null) => void;
   run: () => Promise<void>;

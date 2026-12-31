@@ -5,6 +5,7 @@ import type { ExportQaReport } from './quality';
 import type { ExportResolution } from './mediaSettings';
 import type { ExportFailure } from './exportFailure';
 import type { ExportVideoCodec, VideoEncoderId } from './videoEncoders';
+import type { SavedExport } from './exportDestinationModel';
 
 export type ExportTab = 'video' | 'audio' | 'mg' | 'subtitles' | 'xml' | 'jianying';
 export type ExportPhase = 'queued' | 'preparing' | 'rendering' | 'finalizing' | 'verifying' | 'downloading' | 'completed' | 'failed' | 'cancelled';
@@ -33,6 +34,17 @@ export interface ExportProgress {
   outputSize?: number;
   /** Measured render speed behind the remaining-time estimate; the job store maintains it. */
   renderSample?: { startedAt: number; startDone: number; at: number; done: number; total: number };
+}
+
+/** A finished render that can be saved again without rendering. */
+export type RetainedExport =
+  | { readonly renderId: string }
+  | { readonly blob: Blob; readonly codec: UseExportWorkflowOptions['codec'] };
+
+export interface ExportDelivery {
+  /** Kept until a write is confirmed, so cancelling or failing a save never loses the render. */
+  readonly retained?: RetainedExport;
+  readonly saved?: SavedExport | null;
 }
 
 export interface ExportQaUiState {
@@ -81,6 +93,8 @@ export interface UseExportWorkflowOptions {
   resolution: ExportResolution;
   fps: number;
   requestedVideoBitrate?: number;
+  /** What this export renders; kept with the job to tell whether a retained render is still current. */
+  sourceSignature?: string;
   encoderPreference?: ExportEncoderPreference;
   subtitleFormat: 'srt' | 'txt';
   subtitleCaptions: CaptionsData | null;

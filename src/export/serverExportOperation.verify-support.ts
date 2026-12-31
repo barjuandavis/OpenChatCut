@@ -60,6 +60,7 @@ export function exporter(exportDestination: ExportDestination = destination) {
       onClose: noop,
     },
     setBusy: noop,
+    setDelivery: noop,
     setEngineInfo: noop,
     setEngineReason: noop,
     setProgress: noop,

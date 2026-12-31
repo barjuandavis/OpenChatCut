@@ -217,8 +217,8 @@ export function planExport(body: ExportRequest | null): ExportPlan {
       code: 'export_resolution_unsupported',
       retryable: false,
       message: localized({
-        en: `The local renderer cannot scale the ${state.width}x${state.height} canvas exactly to ${String(body?.resolution)}. The nearest supported size is ${size.width}x${size.height}. ${browserRoute ? 'Export in the browser or change the resolution.' : 'Choose the original resolution or export as H.264.'}`,
-        zh: `本机渲染器无法将 ${state.width}x${state.height} 画布精确缩放到 ${String(body?.resolution)}（最接近的可渲染尺寸为 ${size.width}x${size.height}）；${browserRoute ? '请使用浏览器导出或更改分辨率。' : '请选择原始分辨率，或改用 H.264 导出。'}`,
+        en: `The local renderer cannot scale the ${state.width}x${state.height} canvas exactly to ${String(body?.resolution)}. The nearest supported size is ${size.width}x${size.height}. ${browserRoute ? 'Export in the browser or change the resolution.' : 'Choose another resolution or export as H.264.'}`,
+        zh: `本机渲染器无法将 ${state.width}x${state.height} 画布精确缩放到 ${String(body?.resolution)}（最接近的可渲染尺寸为 ${size.width}x${size.height}）；${browserRoute ? '请使用浏览器导出或更改分辨率。' : '请选择其他分辨率，或改用 H.264 导出。'}`,
       }),
     }));
   }

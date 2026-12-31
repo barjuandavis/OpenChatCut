@@ -95,8 +95,8 @@ const cancelledId = store.start({
 await Promise.resolve();
 assert.equal(store.dismiss('unknown'), false);
 assert.equal(store.dismiss(cancelledId), false);
-store.clearTerminal();
-assert.deepEqual(store.getSnapshot().jobs.map((job) => job.id), [cancelledId]);
+for (const job of store.getSnapshot().jobs) store.dismiss(job.id);
+assert.deepEqual(store.getSnapshot().jobs.map((job) => job.id), [cancelledId], 'a running job cannot be dismissed');
 assert.equal(store.cancel(cancelledId), true);
 await cancelled.promise;
 await Promise.resolve();
@@ -162,6 +162,7 @@ function startArtifactExport(
         beginTargetCommit: setters.beginTargetCommit,
         endTargetCommit: setters.endTargetCommit,
         markTargetCommitted: setters.markTargetCommitted,
+        setDelivery: setters.setDelivery,
         options,
         setBusy: setters.setBusy,
         setProgress: setters.setProgress,

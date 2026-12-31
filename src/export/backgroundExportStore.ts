@@ -1,4 +1,5 @@
 import type {
+  ExportDelivery,
   ExportEngineInfo,
   ExportEngineReason,
   ExportProgress,
@@ -20,6 +21,7 @@ export interface BackgroundExportJob {
   createdAt: number;
   updatedAt: number;
   busy: string | null;
+  delivery: ExportDelivery | null;
   engineInfo: ExportEngineInfo | null;
   engineReason: ExportEngineReason;
   error: string | null;
@@ -27,6 +29,7 @@ export interface BackgroundExportJob {
   progress: ExportProgress;
   qa: ExportQaUiState | null;
   renderEngine: RenderEngine;
+  sourceSignature?: string;
 }
 
 export interface BackgroundExportSnapshot {
@@ -35,6 +38,7 @@ export interface BackgroundExportSnapshot {
 
 export interface BackgroundExportJobSetters {
   setBusy: StateSetter<string | null>;
+  setDelivery: StateSetter<ExportDelivery | null>;
   setEngineInfo: StateSetter<ExportEngineInfo | null>;
   setEngineReason: StateSetter<ExportEngineReason>;
   setError: StateSetter<string | null>;
@@ -55,6 +59,7 @@ export interface BackgroundExportExecution {
 export interface StartBackgroundExport {
   label: string;
   targetPath: string | null;
+  sourceSignature?: string;
   execute(execution: BackgroundExportExecution): Promise<void>;
 }
 export interface RecoverBackgroundExport extends StartBackgroundExport {
@@ -72,7 +77,6 @@ export interface ExportJobStore {
   recover(input: RecoverBackgroundExport): boolean;
   cancel(jobId: string): boolean;
   dismiss(jobId: string): boolean;
-  clearTerminal(): void;
 }
 
 const TERMINAL_PHASE: Partial<Record<ExportProgress['phase'], true>> = {
@@ -86,6 +90,19 @@ function nextValue<Value>(current: Value, update: StateUpdate<Value>): Value {
   return typeof update === 'function'
     ? (update as (value: Value) => Value)(current)
     : update;
+}
+
+/**
+ * A finished browser download only stays in memory until another export replaces it. Failed and cancelled
+ * saves are never released here: that render exists nowhere else.
+ */
+function releaseDownloadedBlobs(jobs: readonly BackgroundExportJob[], keepId?: string): BackgroundExportJob[] {
+  return jobs.map((job) => {
+    const retained = job.delivery?.retained;
+    return job.id !== keepId && job.progress.phase === 'completed' && retained && 'blob' in retained
+      ? Object.freeze({ ...job, delivery: null })
+      : job;
+  });
 }
 
 export function createExportJobStore(now: () => number = Date.now): ExportJobStore {
@@ -116,7 +133,8 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
     if (changed === current) return;
     const jobs = [...snapshot.jobs];
     jobs[index] = Object.freeze({ ...changed, updatedAt: now() });
-    publish(jobs);
+    const completed = changed.progress.phase === 'completed' && current.progress.phase !== 'completed';
+    publish(completed ? releaseDownloadedBlobs(jobs, jobId) : jobs);
   };
   const markCancelled = (jobId: string) => {
     const existing = snapshot.jobs.find((job) => job.id === jobId);
@@ -148,6 +166,7 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
       committedJobs.add(jobId);
     },
     setBusy: (value) => update(jobId, (job) => ({ ...job, busy: nextValue(job.busy, value) })),
+    setDelivery: (value) => update(jobId, (job) => ({ ...job, delivery: nextValue(job.delivery, value) })),
     setEngineInfo: (value) => update(jobId, (job) => ({ ...job, engineInfo: nextValue(job.engineInfo, value) })),
     setEngineReason: (value) => update(jobId, (job) => ({ ...job, engineReason: nextValue(job.engineReason, value) })),
     setError: (value) => update(jobId, (job) => ({ ...job, error: nextValue(job.error, value) })),
@@ -193,6 +212,7 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
       createdAt: startedAt,
       updatedAt: startedAt,
       busy: 'Waiting to export…',
+      delivery: null,
       engineInfo: null,
       engineReason: null,
       error: null,
@@ -200,10 +220,11 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
       progress: { phase: 'queued', percent: 0, startedAt } satisfies ExportProgress,
       qa: null,
       renderEngine: 'idle',
+      ...(input.sourceSignature ? { sourceSignature: input.sourceSignature } : {}),
     });
     const controller = new AbortController();
     controllers.set(id, controller);
-    publish([...snapshot.jobs, job]);
+    publish([...releaseDownloadedBlobs(snapshot.jobs), job]);
     void Promise.resolve()
       .then(() => input.execute({ signal: controller.signal, setters: settersFor(id) }))
       .catch((reason: unknown) => failUnexpectedly(id, reason))
@@ -256,9 +277,6 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
       if (!job || !isTerminalExportJob(job)) return false;
       publish(snapshot.jobs.filter((item) => item.id !== jobId));
       return true;
-    },
-    clearTerminal() {
-      publish(snapshot.jobs.filter((job) => !TERMINAL_PHASE[job.progress.phase]));
     },
   };
 }

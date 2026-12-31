@@ -121,7 +121,7 @@ export default {
   'Export History': '내보내기 기록',
   'Close': '닫기',
   'No exports yet': '아직 내보내기 기록이 없습니다',
-  'Open Folder': '폴더 열기',
+  'Show in Folder': '폴더에서 보기',
   'Clear History': '기록 지우기',
   'Version History': '버전 기록',
   'No versions saved yet': '아직 저장된 버전이 없습니다',

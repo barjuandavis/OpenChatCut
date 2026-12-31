@@ -1,12 +1,16 @@
-import type { BackgroundExportJobSetters, ExportJobStore } from './backgroundExportStore';
+import {
+  isTerminalExportJob,
+  type BackgroundExportJob,
+  type BackgroundExportJobSetters,
+  type ExportJobStore,
+} from './backgroundExportStore';
 import { isAbortError } from './browserExport';
 import { recordExport } from '../persist/exportHistoryStore';
 import {
   ensureExportDestinationWritable,
   ExportDestinationError,
   exportDestinationErrorMessage,
-  exportDestinationFilename,
-  exportHistoryDestinationId,
+  savedExport,
   writeUrlToDestination,
   type ExportDestination,
 } from './exportDestination';
@@ -32,9 +36,11 @@ import {
   type ServerExportDeliveryClaim,
 } from './serverExportRecovery';
 import {
+  isServerRenderError,
   pollExport,
   renderCompleted,
   retireAndDeleteExportJob,
+  ServerRenderError,
   type ExportCodec,
   type ExportFormat,
   type ServerExportContext,
@@ -44,7 +50,7 @@ import type {
   Translate,
   UseExportWorkflowOptions,
 } from './exportWorkflowTypes';
-export { isServerRenderError, ServerRenderError } from './serverExportRenderOperation';
+export { isServerRenderError, ServerRenderError };
 
 function updateActualEngine(context: ServerExportContext, completed: ExportJobResult): void {
   if (!completed.encoder) return;
@@ -59,7 +65,7 @@ async function writeCompletedWithLease(
   renderId: string,
   claim: ServerExportDeliveryClaim,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<string> {
   signal?.throwIfAborted();
   const controller = new AbortController();
   const onAbort = () => controller.abort(signal?.reason);
@@ -76,7 +82,7 @@ async function writeCompletedWithLease(
       .finally(() => { renewing = false; });
   }, 40_000);
   try {
-    await writeUrlToDestination(context.destination, filename, path, controller.signal);
+    return await writeUrlToDestination(context.destination, filename, path, controller.signal);
   } finally {
     clearInterval(heartbeat);
     signal?.removeEventListener('abort', onAbort);
@@ -110,12 +116,13 @@ async function saveCompleted(
   const ambiguousDownload = context.destination.type === 'downloads';
   context.beginTargetCommit();
   let targetCommitted = false;
+  let written: string;
   try {
     if (ambiguousDownload) await markServerExportDeliveryAmbiguous(renderId, renewed);
     if (!await checkServerExportDelivery(renderId, renewed)) {
       throw new ExportDestinationError('This window lost control of export recovery. Please try again.');
     }
-    await writeCompletedWithLease(
+    written = await writeCompletedWithLease(
       context,
       filename,
       completed.path!,
@@ -135,17 +142,32 @@ async function saveCompleted(
     throw error;
   }
   context.setProgress((current) => current ? { ...current, outputSize: completed.sizeBytes } : current);
-  const destinationId = exportHistoryDestinationId(context.destination);
-  const historyName = exportDestinationFilename(context.destination, filename);
+  const saved = savedExport(context.destination, written);
+  // An unconfirmed download stays retained: the user may have cancelled the browser's Save dialog.
+  if (saved) context.setDelivery({ saved });
   void recordExport({
-    name: historyName,
+    name: written,
+    ...saved,
     format,
     codec,
     sizeBytes: completed.sizeBytes,
     createdAt: Date.now(),
-    ...(destinationId ? { destinationId } : {}),
   });
   return targetCommitted;
+}
+
+/**
+ * The user cancelled this save, so reopening the project must offer the render instead of writing it.
+ * Best effort: without the mark, the render is still kept.
+ */
+async function requireChoiceAfterCancel(renderId: string, held: ServerExportDeliveryClaim | null): Promise<void> {
+  const claim = held ?? await claimServerExportDelivery(renderId);
+  if (!claim) return;
+  try {
+    await markServerExportDeliveryAmbiguous(renderId, claim);
+  } finally {
+    if (!held) await releaseServerExportDelivery(renderId, claim);
+  }
 }
 
 function recordServerPerformance(context: ServerExportContext, completed: ExportJobResult, startedAt: number): void {
@@ -177,6 +199,7 @@ async function exportMedia(
   const codec = format === 'audio' ? 'mp3' : context.options.codec;
   const startedAt = performance.now();
   const { renderId, completed } = await renderCompleted(context, format, codec, signal);
+  context.setDelivery({ retained: { renderId } });
   let targetCommitted = false;
   let claim: ServerExportDeliveryClaim | null = null;
   try {
@@ -192,6 +215,9 @@ async function exportMedia(
       await verifyDelivered(context, completed, signal);
     }
     return completed;
+  } catch (error) {
+    if (signal?.aborted && !targetCommitted) await requireChoiceAfterCancel(renderId, claim).catch(() => undefined);
+    throw error;
   } finally {
     if (claim) await releaseServerExportDelivery(renderId, claim).catch(() => undefined);
     if (targetCommitted) {
@@ -204,12 +230,15 @@ export function createServerExporter(context: ServerExportContext) {
   return (format: ExportFormat, signal?: AbortSignal) => exportMedia(context, format, signal);
 }
 
+const RECOVERED_SERVER_EXPORT_PREFIX = 'server-export-';
+
 interface ResumePersistedServerExportsOptions {
   exportJobs: ExportJobStore;
   projectId: string;
   t: Translate;
 }
 
+const UNCONFIRMED_SAVE = 'This export finished rendering, but the save was not confirmed.';
 const RESELECT_RECOVERY_DESTINATION = 'Access to the export destination has expired. Select the export location again and retry.';
 
 function recoveredContext(
@@ -259,14 +288,16 @@ async function runRecoveredServerExport(
 ): Promise<void> {
   let claim = initialClaim;
   let targetCommitted = record.stage === 'target-committed';
+  let rendered = record.stage !== 'polling';
   setters.setBusy(t('Resuming export…'));
   setters.setRenderEngine(record.format === 'video' ? 'server' : 'idle');
   try {
     if (targetCommitted) {
       setters.markTargetCommitted();
     } else {
+      setters.setDelivery({ retained: { renderId: record.renderId } });
       if (record.stage === 'delivery-ambiguous') {
-        throw new ExportDestinationError(RESELECT_RECOVERY_DESTINATION);
+        throw new ExportDestinationError(UNCONFIRMED_SAVE);
       }
       if (!hasServerExportDestinationAuthority(record.destination)) {
         throw new ExportDestinationError(RESELECT_RECOVERY_DESTINATION);
@@ -281,6 +312,7 @@ async function runRecoveredServerExport(
         throw error;
       });
       const completed = await pollExport(context, record.renderId, signal);
+      rendered = true;
       if (record.stage === 'polling') await markServerExportOutputReady(record.renderId, claim ?? undefined);
       if (record.format === 'video') updateActualEngine(context, completed);
       signal.throwIfAborted();
@@ -309,6 +341,18 @@ async function runRecoveredServerExport(
       finishedAt: Date.now(),
     } : current);
   } catch (reason) {
+    if (isServerRenderError(reason)) setters.setDelivery(null);
+    if (signal.aborted && !targetCommitted) {
+      if (rendered) {
+        await requireChoiceAfterCancel(record.renderId, claim).catch(() => undefined);
+      } else {
+        // Nothing finished to keep: stop the render. A live claim would block retiring it.
+        setters.setDelivery(null);
+        if (claim) await releaseServerExportDelivery(record.renderId, claim).catch(() => undefined);
+        claim = null;
+        await retireAndDeleteExportJob(record.renderId).catch(() => false);
+      }
+    }
     const cancelled = isAbortError(reason);
     const existing = exportFailureFrom(reason);
     const message = exportDestinationErrorMessage(reason, t);
@@ -345,10 +389,11 @@ export async function resumePersistedServerExports({
   const records = await listServerExportJobs(projectId);
   for (const record of records) {
     exportJobs.recover({
-      id: `server-export-${record.renderId}`,
+      id: `${RECOVERED_SERVER_EXPORT_PREFIX}${record.renderId}`,
       label: record.label,
       targetPath: record.targetPath,
       createdAt: record.createdAt,
+      sourceSignature: record.sourceSignature,
       execute: ({ signal, setters }) => runRecoveredServerExport(record, setters, signal, t),
     });
   }
@@ -380,11 +425,34 @@ export async function rebindAndResumePersistedServerExport({
   }
   return exportJobs.start({
     label: rebound.label,
-    targetPath,
+    // No target path here: the store would hand back a running export with the same target instead of
+    // starting this delivery, and the destination write already refuses a target that is in use.
+    targetPath: null,
+    sourceSignature: rebound.sourceSignature,
     execute: ({ signal, setters }) => runRecoveredServerExport(rebound, setters, signal, t, claim),
   });
 }
 
 export async function retirePersistedServerExport(renderId: string): Promise<boolean> {
   return retireAndDeleteExportJob(renderId);
+}
+
+/** The server render a finished job still holds on to, if any. */
+export function unresolvedServerRenderId(job: BackgroundExportJob | undefined): string | null {
+  const retained = job?.delivery?.retained;
+  if (retained) return 'renderId' in retained ? retained.renderId : null;
+  return job && job.progress.phase !== 'completed' && job.id.startsWith(RECOVERED_SERVER_EXPORT_PREFIX)
+    ? job.id.slice(RECOVERED_SERVER_EXPORT_PREFIX.length)
+    : null;
+}
+
+/** Remove a finished job along with its server render, so it cannot come back when the project reopens. */
+export async function dismissExportJob(exportJobs: ExportJobStore, jobId: string): Promise<boolean> {
+  const job = exportJobs.getSnapshot().jobs.find((entry) => entry.id === jobId);
+  if (!job || !isTerminalExportJob(job)) return false;
+  const renderId = unresolvedServerRenderId(job);
+  if (renderId && !await retirePersistedServerExport(renderId)) {
+    throw new ExportDestinationError('This export is being recovered in another window. Please try again shortly.');
+  }
+  return exportJobs.dismiss(jobId);
 }

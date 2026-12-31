@@ -3,8 +3,7 @@ import type { TimelineItem } from '../editor/types';
 import { renderClipMovBlob } from '../media/clipExport';
 import { recordExport } from '../persist/exportHistoryStore';
 import {
-  exportDestinationFilename,
-  exportHistoryDestinationId,
+  savedExport,
   writeBlobToDestination,
   type ExportDestination,
 } from './exportDestination';
@@ -12,6 +11,7 @@ import { timelineToFcpxml } from './fcpxml';
 import { fcpxmlMediaLocations } from './exportMediaSources';
 import { motionGraphicRenderFilename, motionGraphicRenderKey } from './motionGraphicRefs';
 import type {
+  ExportDelivery,
   ExportProgress,
   StateSetter,
   Translate,
@@ -25,6 +25,7 @@ interface ArtifactExportContext {
   markTargetCommitted(): void;
   options: UseExportWorkflowOptions;
   setBusy: StateSetter<string | null>;
+  setDelivery: StateSetter<ExportDelivery | null>;
   setProgress: StateSetter<ExportProgress | null>;
   t: Translate;
 }
@@ -37,11 +38,13 @@ async function writeArtifactBlob(
   blob: Blob,
   finalTarget: boolean,
   signal?: AbortSignal,
-): Promise<void> {
+  options?: { overwrite?: boolean },
+): Promise<string> {
   signal?.throwIfAborted();
   context.beginTargetCommit();
+  let written: string;
   try {
-    await writeBlobToDestination(destination, filename, blob, signal);
+    written = await writeBlobToDestination(destination, filename, blob, signal, options);
     if (finalTarget) context.markTargetCommitted();
     else context.endTargetCommit();
   } catch (error) {
@@ -49,10 +52,12 @@ async function writeArtifactBlob(
     throw error;
   }
   if (!finalTarget) signal?.throwIfAborted();
+  return written;
 }
 
 async function exportMgBatch(context: ArtifactExportContext, signal?: AbortSignal): Promise<void> {
   const { mgItems, state } = context.options;
+  let written = '';
   signal?.throwIfAborted();
   for (let index = 0; index < mgItems.length; index++) {
     signal?.throwIfAborted();
@@ -67,7 +72,7 @@ async function exportMgBatch(context: ArtifactExportContext, signal?: AbortSigna
     signal?.throwIfAborted();
     const rendered = await renderClipMovBlob(state, item, { signal });
     signal?.throwIfAborted();
-    await writeArtifactBlob(
+    written = await writeArtifactBlob(
       context,
       context.destination,
       rendered.filename,
@@ -76,13 +81,15 @@ async function exportMgBatch(context: ArtifactExportContext, signal?: AbortSigna
       signal,
     );
   }
-  const destinationId = exportHistoryDestinationId(context.destination);
+  const last = savedExport(context.destination, written);
+  const saved = last && { ...last, savedPath: context.destination.label };
+  context.setDelivery({ saved });
   void recordExport({
+    ...saved,
     name: `${mgItems.length} MG animations · ProRes 4444`,
     format: 'video',
     codec: 'prores',
     createdAt: Date.now(),
-    ...(destinationId ? { destinationId } : {}),
   });
 }
 
@@ -96,7 +103,7 @@ async function exportSubtitles(context: ArtifactExportContext, signal?: AbortSig
   signal?.throwIfAborted();
   if (!text) throw new Error(context.t('The current caption track has nothing to export'));
   const filename = `${base}.${subtitleFormat}`;
-  await writeArtifactBlob(
+  const written = await writeArtifactBlob(
     context,
     context.destination,
     filename,
@@ -104,13 +111,13 @@ async function exportSubtitles(context: ArtifactExportContext, signal?: AbortSig
     true,
     signal,
   );
-  const destinationId = exportHistoryDestinationId(context.destination);
-  const historyName = exportDestinationFilename(context.destination, filename);
+  const saved = savedExport(context.destination, written);
+  context.setDelivery({ saved });
   void recordExport({
-    name: historyName,
+    name: written,
+    ...saved,
     format: 'subtitles',
     createdAt: Date.now(),
-    ...(destinationId ? { destinationId } : {}),
   });
 }
 
@@ -144,7 +151,8 @@ async function renderXmlMgItems(
         signal,
       });
       signal?.throwIfAborted();
-      await writeArtifactBlob(context, destination, rendered.filename, rendered.blob, false, signal);
+      // The XML references these layers by this exact name.
+      await writeArtifactBlob(context, destination, rendered.filename, rendered.blob, false, signal, { overwrite: true });
       successfulRenderKeys.push(renderKey);
     } catch {
       signal?.throwIfAborted();
@@ -175,8 +183,7 @@ async function writeXml(
   const suffix = nleFormat === 'fcp_xml_resolve' ? 'resolve' : 'premiere';
   const filename = `${base}-${suffix}.fcpxml`;
   const blob = new Blob([xml], { type: 'application/xml;charset=utf-8' });
-  await writeArtifactBlob(context, destination, filename, blob, true, signal);
-  return filename;
+  return writeArtifactBlob(context, destination, filename, blob, true, signal);
 }
 
 async function exportXml(context: ArtifactExportContext, signal?: AbortSignal): Promise<void> {
@@ -188,14 +195,14 @@ async function exportXml(context: ArtifactExportContext, signal?: AbortSignal): 
     await renderXmlMgItems(context, destination, successfulRenderKeys, failedRenderNames, signal);
   }
   signal?.throwIfAborted();
-  const filename = await writeXml(context, destination, successfulRenderKeys, signal);
-  const destinationId = exportHistoryDestinationId(context.destination);
-  const historyName = exportDestinationFilename(context.destination, filename);
+  const written = await writeXml(context, destination, successfulRenderKeys, signal);
+  const saved = savedExport(destination, written);
+  context.setDelivery({ saved });
   void recordExport({
-    name: historyName,
+    name: written,
+    ...saved,
     format: 'xml',
     createdAt: Date.now(),
-    ...(destinationId ? { destinationId } : {}),
   });
   if (failedRenderNames.length) {
     context.setProgress((current) => current ? {
