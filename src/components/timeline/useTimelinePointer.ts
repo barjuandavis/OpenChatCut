@@ -22,7 +22,12 @@ import {
   resolveItemDragSelection,
 } from '../../captions/captionGroupMove';
 import { emitSelectionRef, resolveTimelinePick, type TimelinePickDrag } from '../../agent/selection-refs';
-import { SNAP_PX, type Drag, type DragMode, type EditMode } from './timelineUtil';
+import {
+  CAPTION_SELECTION_OWNER_SELECTOR,
+  CAPTION_SELECTION_TIMELINE_CLIP_SELECTOR,
+  CAPTION_SELECTION_TIMELINE_HEAD_SELECTOR,
+} from '../../captions/captionSelectionInteraction';
+import { HEADER_W, RULER_H, SNAP_PX, type Drag, type DragMode, type EditMode } from './timelineUtil';
 import {
   commitTimelineDragGesture,
   dragTrackShift,
@@ -41,6 +46,34 @@ export interface Marquee { x0: number; y0: number; x1: number; y1: number; addit
 export interface TimelineMarqueeSelection {
   itemIds: string[];
   captionSelections: CaptionSelectionRef[];
+}
+
+/** Parts of the timeline that own their press; anything else in the viewport is empty space. */
+const MARQUEE_EXCLUDED_SELECTOR = [
+  CAPTION_SELECTION_TIMELINE_HEAD_SELECTOR,
+  CAPTION_SELECTION_TIMELINE_CLIP_SELECTOR,
+  CAPTION_SELECTION_OWNER_SELECTOR,
+  '[data-track-locked="true"]',
+  '.cc-transition-marker',
+].join(', ');
+
+export function canStartMarquee(viewport: HTMLElement, target: Element, clientX: number, clientY: number): boolean {
+  const rect = viewport.getBoundingClientRect();
+  // clientWidth/Height leave out the scrollbars, which report the viewport itself as target.
+  if (clientX >= rect.left + viewport.clientWidth || clientY >= rect.top + viewport.clientHeight) return false;
+  return !target.closest(MARQUEE_EXCLUDED_SELECTOR);
+}
+
+/**
+ * Keep a marquee corner in the visible lane area: inside the scrollbars, right of the sticky
+ * track heads and below the sticky ruler. The outer min wins when the viewport is narrower than the heads.
+ */
+function clampMarqueePoint(viewport: HTMLElement, clientX: number, clientY: number): { x: number; y: number } {
+  const rect = viewport.getBoundingClientRect();
+  return {
+    x: Math.min(Math.max(clientX, rect.left + HEADER_W), rect.left + viewport.clientWidth),
+    y: Math.min(Math.max(clientY, rect.top + RULER_H), rect.top + viewport.clientHeight),
+  };
 }
 
 type PointerStateSetter<T> = (next: SetStateAction<T>, publish?: boolean) => void;
@@ -112,26 +145,28 @@ export function useTimelinePointer(deps: PointerDeps) {
     const trackId = origin === 'clip' ? item?.track : origin === 'lane' ? trackFromClientY(e.clientY) : undefined;
     setPickDrag({ origin, startFrame: f, endFrame: f, trackId, item });
   };
-  /** Start rubber-band on empty track body (clips stopPropagation so they never hit this). */
+  /** Start rubber-band on any empty timeline space, inside or outside a track. */
   const startMarquee = (e: React.PointerEvent) => {
-    if (pickMode || editMode !== 'selection' || e.button !== 0) return;
+    const viewport = scrollRef.current;
+    if (!viewport || pickMode || editMode !== 'selection' || e.button !== 0) return;
+    if (!canStartMarquee(viewport, e.target as Element, e.clientX, e.clientY)) return;
+    // No native text selection. Propagation stays on: open menus close on a window pointerdown.
     e.preventDefault();
-    e.stopPropagation();
     const additive = e.shiftKey || e.metaKey || e.ctrlKey;
     if (!additive) {
       commands.selectItem(null);
       onMarqueeCaptionSelect([], { additive: false, preserveWithItems: false });
     }
     // Capture on the scroll container so move/up keep firing (same target as handlers).
-    scrollRef.current?.setPointerCapture?.(e.pointerId);
-    setMarquee({
-      x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY,
-      additive,
-    });
+    viewport.setPointerCapture?.(e.pointerId);
+    const { x, y } = clampMarqueePoint(viewport, e.clientX, e.clientY);
+    setMarquee({ x0: x, y0: y, x1: x, y1: y, additive });
   };
 
   const startDrag = (e: React.PointerEvent, id: string, mode: DragMode, baseStart: number, baseDur: number, baseTrack: TrackId, baseSrcIn = 0) => {
     if (state.tracks?.[baseTrack]?.locked) return;
+    // Otherwise text selected anywhere in the app turns this press into a native browser drag.
+    e.preventDefault();
     const wasSelected = isItemSelected(state, id);
     const additive = e.metaKey || e.ctrlKey;
     const resolvedSelection = resolveItemDragSelection(
@@ -224,7 +259,9 @@ export function useTimelinePointer(deps: PointerDeps) {
   const applyPointerMove = (clientX: number, clientY: number, publish = true) => {
     const currentMarquee = marqueeRef.current;
     if (currentMarquee) {
-      setMarquee({ ...currentMarquee, x1: clientX, y1: clientY }, publish);
+      if (!scrollRef.current) return;
+      const { x, y } = clampMarqueePoint(scrollRef.current, clientX, clientY);
+      setMarquee({ ...currentMarquee, x1: x, y1: y }, publish);
       return;
     }
     const currentPick = pickDragRef.current;

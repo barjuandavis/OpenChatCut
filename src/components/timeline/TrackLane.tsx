@@ -77,7 +77,7 @@ export function TrackLane({
   frameFromClientX, onSeekFrame, onContextMenu, onTransitionContextMenu, onTrackContextMenu, scrollRef, onDropExternalFiles,
 }: TrackLaneProps) {
   const t = useT();
-  const { drag, penDrag, setPenDrag, startDrag, startPick, startMarquee } = pointer;
+  const { drag, penDrag, setPenDrag, startDrag, startPick } = pointer;
   const magnetisedTrimPreview = useMemo(
     () => computeMagnetisedTrimPreview(state, drag, editMode),
     [state, drag, editMode],
@@ -137,9 +137,7 @@ export function TrackLane({
         cursor: pickMode ? 'crosshair' : undefined,
       }}
       onPointerDown={(e) => {
-        if (pickMode) { startPick(e, 'lane'); return; }
-        // selection mode: empty-lane drag → marquee multi-select
-        if (editMode === 'selection' && !locked) startMarquee(e);
+        if (pickMode) startPick(e, 'lane');
       }}
       onContextMenu={(e) => {
         const target = e.target instanceof Element ? e.target : null;

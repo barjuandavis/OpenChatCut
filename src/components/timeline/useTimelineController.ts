@@ -167,7 +167,7 @@ export function useTimelineController({
     let y = r.top + RULER_H;
     for (const t of trackIds) {
       const h = rowHeightOf(t);
-      if (bottom >= y && top <= y + h) hitTracks.add(t);
+      if (bottom > y && top < y + h) hitTracks.add(t);
       y += h;
     }
     const itemIds = state.items

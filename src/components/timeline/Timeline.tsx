@@ -113,7 +113,10 @@ export function Timeline(props: TimelineProps) {
 
       {/* scrollable ruler + tracks (playhead spans both). Ctrl/⌘+wheel = time
           zoom at cursor, Alt+wheel = track-height zoom (native listener above). */}
-      <div ref={scrollRef} style={{ overflow: 'auto', flex: 1, minHeight: 0 }}
+      <div ref={scrollRef} style={{ overflow: 'auto', flex: 1, minHeight: 0, userSelect: 'none' }}
+        // Nothing in here is a native drag source: clips and cues move by pointer events.
+        onDragStart={(event) => event.preventDefault()}
+        onPointerDown={pointer.startMarquee}
         onPointerDownCapture={startSeekGesture}
         onPointerMoveCapture={(event) => { updateSeekGesture(event); updateHoverPreview(event); }}
         onPointerUpCapture={finishSeekGesture}
@@ -155,7 +158,7 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
             const customName = config.name || undefined;
             const deletePlan = trackDeletePlan(state, trackId);
             return (
-              <div key={trackId} className="cc-track-row" style={{ height: rowHeightOf(trackId), background: isDropTarget ? `color-mix(in srgb, ${theme.success} 15%, ${theme.bg})` : undefined }}>
+              <div key={trackId} className="cc-track-row" data-track-locked={locked} style={{ height: rowHeightOf(trackId), background: isDropTarget ? `color-mix(in srgb, ${theme.success} 15%, ${theme.bg})` : undefined }}>
                 <TrackHead
                   trackId={trackId} kind={meta.kind} trackName={titleName} customName={customName} config={headConfig}
                   deleteBlockedReason={deletePlan.blockedReason}
