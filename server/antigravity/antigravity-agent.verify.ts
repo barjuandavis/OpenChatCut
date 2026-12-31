@@ -181,6 +181,7 @@ const recorded = {
   fsReadRejected: false,
   terminalRejected: false,
   cancelled: false,
+  prompts: [],
 };
 function flushRecord() {
   if (recordPath) writeFileSync(recordPath, JSON.stringify(recorded), 'utf8');
@@ -196,7 +197,9 @@ const app = agent({ name: 'mock-agy' })
       agentInfo: { name: 'Antigravity ACP Server', version: '1.5.26-mock' },
       agentCapabilities: {
         mcpCapabilities: { http: true },
-        sessionCapabilities: { resume: {}, close: {}, systemPrompt: { append: true } },
+        sessionCapabilities: { resume: {}, close: {}, ...(mode === 'deny-continues' ? { systemPrompt: {} } : {}) },
+        // Live agy 1.6.6 shape: an extension, not the standard systemPrompt capability.
+        _meta: { antigravity: { systemPrompt: { append: true } } },
         promptCapabilities: { image: true, embeddedContext: true },
       },
       authMethods: [{ id: 'google', name: 'Google Account' }],
@@ -282,11 +285,15 @@ const app = agent({ name: 'mock-agy' })
       });
       return { stopReason: 'cancelled' };
     }
-    if (mode === 'deny-cancels') {
+    recorded.prompts.push(params.prompt[0].text);
+    flushRecord();
+    if (mode === 'deny-cancels' || (mode === 'deny-once' && recorded.prompts.length === 1)) {
       // Real agy behaviour: a rejected permission cancels the whole turn.
       const perm = await client.request(methods.client.session.requestPermission, {
         sessionId: params.sessionId,
-        toolCall: { toolCallId: 'tc-run', kind: 'execute', status: 'pending', title: 'echo hi', name: 'run_command', rawInput: { CommandLine: 'echo hi' } },
+        toolCall: mode === 'deny-once'
+          ? { toolCallId: 'tc-run', kind: 'execute', status: 'pending', name: 'call_mcp_tool', rawInput: { ServerName: 'github', ToolName: 'create_issue' } }
+          : { toolCallId: 'tc-run', kind: 'execute', status: 'pending', title: 'echo hi', name: 'run_command', rawInput: { CommandLine: 'echo hi' } },
         options: [
           { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
           { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
@@ -294,6 +301,11 @@ const app = agent({ name: 'mock-agy' })
       });
       recorded.permissions = { runCommand: perm };
       flushRecord();
+      // The denied call reports its own failure, which is not an answer.
+      await client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-run', status: 'failed' },
+      });
       // Live agy 1.5.27 cancels internally but still answers end_turn.
       return { stopReason: 'end_turn' };
     }
@@ -319,7 +331,7 @@ const app = agent({ name: 'mock-agy' })
         { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
       ],
     });
-    const deniedPerm = await client.request(methods.client.session.requestPermission, {
+    const deniedPerm = mode !== 'deny-continues' ? null : await client.request(methods.client.session.requestPermission, {
       sessionId: params.sessionId,
       toolCall: { toolCallId: 'tc-evil', name: 'bash', title: 'Run shell command' },
       options: [
@@ -479,10 +491,8 @@ try {
   assert.equal(rec.terminalRejected, true, 'client rejects terminal/create');
   const perms = rec.permissions as {
     allowedPerm: { outcome: { optionId?: string } };
-    deniedPerm: { outcome: { optionId?: string } };
   };
   assert.equal(perms.allowedPerm.outcome.optionId, 'allow_once', 'allows openchatcut-builtin MCP tools');
-  assert.equal(perms.deniedPerm.outcome.optionId, 'reject_once', 'rejects non-OpenChatCut tools');
   const newSession = rec.newSession as { mcpServers: Array<{ type: string; name: string; url: string; headers: Array<{ name: string; value: string }> }> };
   assert.equal(newSession.mcpServers.length, 1);
   assert.equal(newSession.mcpServers[0].name, 'openchatcut-builtin');
@@ -490,6 +500,14 @@ try {
   assert.ok(newSession.mcpServers[0].headers.some((h) => h.name === 'Authorization' && h.value === 'Bearer secret-mcp-tok'));
   assert.ok(newSession.mcpServers[0].headers.some((h) => h.name === 'x-openchatcut-mcp-client' && h.value === 'antigravity-builtin'));
   assert.ok(newSession.mcpServers[0].headers.some((h) => h.name === 'x-openchatcut-approval-mode' && h.value === 'auto'));
+  // agy ignores the standard systemPrompt field without an error, so the shape is what matters.
+  const appended = (session: unknown) => (session as {
+    systemPrompt?: unknown; _meta?: { antigravity?: { systemPrompt?: { append?: string } } };
+  });
+  assert.match(appended(rec.newSession)._meta?.antigravity?.systemPrompt?.append ?? '', /OpenChatCut video editor[^]*Keep edits concise\./);
+  assert.equal(appended(rec.newSession).systemPrompt, undefined);
+  assert.deepEqual(rec.prompts, ['Find intro clips.'], 'one prompt, without the rules repeated in it');
+  assert.equal(events.some((e) => e.type === 'error'), false);
   const cfgUpdates = rec.configUpdates as Array<{ configId: string; value: string }>;
   assert.ok(cfgUpdates.some((c) => c.configId === 'model' && c.value === 'claude-sonnet-4-6'));
   assert.ok(cfgUpdates.some((c) => c.configId === 'thought_level' && c.value === 'high'));
@@ -514,6 +532,11 @@ try {
   );
   const resumeRec = JSON.parse(await readFile(recordFile, 'utf8')) as { resumeSession?: { sessionId?: string } };
   assert.equal(resumeRec.resumeSession?.sessionId, 'acp-sess-1', 'resumes existing ACP session');
+  assert.match(
+    appended(resumeRec.resumeSession)._meta?.antigravity?.systemPrompt?.append ?? '',
+    /OpenChatCut video editor/,
+    'a resumed session gets the current rules too',
+  );
   assert.equal(resumeEvents.at(-1)?.type, 'done');
 
   // 5. A denied host tool cancels the agy turn; the user gets an explicit reason, not a silent stop (#8)
@@ -530,6 +553,51 @@ try {
   const denyError = denyEvents.find((e) => e.type === 'error');
   assert.match(denyError?.type === 'error' ? denyError.message : '', /"run_command".*OpenChatCut blocks/);
   assert.equal(denyEvents.at(-1)?.type, 'done');
+
+  const denyRec = JSON.parse(await readFile(recordFile, 'utf8')) as { prompts: string[]; permissions: { runCommand: { outcome: unknown } } };
+  assert.equal(denyRec.prompts.length, 3, 'a model that keeps using host tools is given up on');
+  assert.deepEqual(denyRec.permissions.runCommand.outcome, { outcome: 'selected', optionId: 'deny' }, 'host tools stay denied on every attempt');
+
+  // A single denied host tool must not lose the turn: agy 1.6.6 ends the prompt, the session goes on.
+  process.env.AGY_MOCK_MODE = 'deny-once';
+  const recoverEvents: AntigravityTurnStreamEvent[] = [];
+  await runAntigravityTurn(
+    shimPath,
+    { requestId: 'r-recover', system: '', prompt: 'Transcribe the latest file', projectId: 'p1' },
+    'http://127.0.0.1:5199/api/external-mcp/mcp',
+    'tok-recover',
+    (ev) => recoverEvents.push(ev),
+    new AbortController().signal,
+  );
+  const recoverRec = JSON.parse(await readFile(recordFile, 'utf8')) as { prompts: string[] };
+  assert.equal(recoverRec.prompts.length, 2);
+  assert.match(recoverRec.prompts[1], /blocked "github\/create_issue".*only the "openchatcut-builtin" MCP tools/);
+  assert.doesNotMatch(recoverRec.prompts[1], /call_mcp_tool/, 'agy reaches our own tools through call_mcp_tool');
+  assert.equal(recoverEvents.some((e) => e.type === 'error'), false);
+  assert.ok(recoverEvents.some((e) => e.type === 'text-delta' && e.delta === 'Found 1 clip.'));
+  assert.equal(recoverEvents.at(-1)?.type, 'done');
+
+  // An agent that answers after the denial is finished: no second prompt, no error.
+  process.env.AGY_MOCK_MODE = 'deny-continues';
+  const continueEvents: AntigravityTurnStreamEvent[] = [];
+  await runAntigravityTurn(
+    shimPath,
+    { requestId: 'r-continue', system: '', prompt: 'Find intro clips.', projectId: 'p1' },
+    'http://127.0.0.1:5199/api/external-mcp/mcp',
+    'tok-continue',
+    (ev) => continueEvents.push(ev),
+    new AbortController().signal,
+  );
+  const continueRec = JSON.parse(await readFile(recordFile, 'utf8')) as {
+    prompts: string[]; newSession: unknown; permissions: { deniedPerm: { outcome: { optionId?: string } } };
+  };
+  assert.equal(continueRec.permissions.deniedPerm.outcome.optionId, 'reject_once', 'rejects non-OpenChatCut tools');
+  assert.deepEqual(continueRec.prompts, ['Find intro clips.']);
+  assert.equal(continueEvents.some((e) => e.type === 'error'), false);
+  assert.equal(continueEvents.at(-1)?.type, 'done');
+  // This mode advertises both system prompt shapes; agy only honours its own.
+  assert.match(appended(continueRec.newSession)._meta?.antigravity?.systemPrompt?.append ?? '', /OpenChatCut video editor/);
+  assert.equal(appended(continueRec.newSession).systemPrompt, undefined);
 
   // 6. Abort sends session/cancel and terminates cleanly
   process.env.AGY_MOCK_MODE = 'hang-until-cancel';

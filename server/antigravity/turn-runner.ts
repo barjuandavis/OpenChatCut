@@ -8,6 +8,7 @@ import {
   type ResumeSessionResponse,
   type SessionUpdate,
   type ToolCallContent,
+  type ToolCallUpdate,
 } from '@agentclientprotocol/sdk';
 import type {
   AntigravityTurnRequest,
@@ -23,6 +24,7 @@ import { ANTIGRAVITY_NOT_SIGNED_IN_ERROR } from './models.ts';
 
 const TURN_TIMEOUT_MS = 600_000;
 const CANCEL_KILL_GRACE_MS = 2_000;
+const MAX_DENIAL_CONTINUATIONS = 2;
 
 const RUNTIME_RULES = [
   'You are the built-in Agent inside the OpenChatCut video editor, driving the currently open project',
@@ -203,12 +205,29 @@ export function translateAntigravityUpdate(
   return events;
 }
 
-function supportsAppendSystemPrompt(init: InitializeResponse): boolean {
-  if (init.agentCapabilities?.sessionCapabilities?.systemPrompt) return true;
+/**
+ * Session params that carry the system prompt, or null when the agent takes none.
+ * agy advertises its own `_meta` extension and silently ignores the standard
+ * `systemPrompt` field, so the extension wins when both are advertised.
+ */
+function systemPromptParams(init: InitializeResponse, text: string) {
   const meta = init.agentCapabilities?._meta as Record<string, unknown> | null | undefined;
   const ag = meta?.antigravity as Record<string, unknown> | null | undefined;
   const sp = ag?.systemPrompt as Record<string, unknown> | null | undefined;
-  return sp?.append === true;
+  if (sp?.append === true) return { _meta: { antigravity: { systemPrompt: { append: text } } } };
+  return init.agentCapabilities?.sessionCapabilities?.systemPrompt
+    ? { systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text }] } }
+    : null;
+}
+
+/** agy names every MCP call `call_mcp_tool`, ours included, so a blocked one is named by its route. */
+function deniedToolLabel(toolCall: ToolCallUpdate): string {
+  if (toolCall.name === 'call_mcp_tool') {
+    const input = toolCall.rawInput as { ServerName?: unknown; ToolName?: unknown } | null | undefined;
+    const route = [input?.ServerName, input?.ToolName].filter((part) => typeof part === 'string' && part).join('/');
+    if (route) return route;
+  }
+  return toolCall.name || toolCall.title || 'unknown';
 }
 
 function isInvalidParamsError(error: unknown): boolean {
@@ -233,7 +252,8 @@ export async function runAntigravityTurn(
   const translationState = createAntigravityTranslationState();
   const mcpServer = antigravityMcpServer(mcpUrl, mcpToken, request.approvalMode);
   const fullSystemPrompt = request.system ? `${RUNTIME_RULES}\n\n${request.system}` : RUNTIME_RULES;
-  let deniedTool: string | null = null;
+  const deniedTools: string[] = [];
+  let answeredSinceDenial = false;
 
   try {
     await withAntigravityAcpSession(
@@ -242,10 +262,12 @@ export async function runAntigravityTurn(
         timeoutMs: TURN_TIMEOUT_MS,
         signal,
         onPermissionDenied: (toolCall) => {
-          deniedTool ??= toolCall.name || toolCall.title || 'unknown';
+          deniedTools.push(deniedToolLabel(toolCall));
+          answeredSinceDenial = false;
         },
         onSessionUpdate: (notification) => {
           for (const event of translateAntigravityUpdate(notification.update, translationState)) {
+            if (event.type === 'text-delta' && event.delta.trim()) answeredSinceDenial = true;
             emit(event);
           }
         },
@@ -253,11 +275,7 @@ export async function runAntigravityTurn(
       async ({ agent, initializeResponse, cwd, terminate, setAbortHandler }) => {
         if (signal.aborted) return;
 
-        const canSendSystemPrompt = supportsAppendSystemPrompt(initializeResponse);
-        const systemPromptPayload = {
-          mode: 'append' as const,
-          content: [{ type: 'text' as const, text: fullSystemPrompt }],
-        };
+        const systemPrompt = systemPromptParams(initializeResponse, fullSystemPrompt);
         let systemPromptApplied = false;
         let resumed = false;
         let sessionId: string;
@@ -269,11 +287,11 @@ export async function runAntigravityTurn(
               sessionId: request.sessionId,
               cwd,
               mcpServers: [mcpServer],
-              ...(canSendSystemPrompt ? { systemPrompt: systemPromptPayload } : {}),
+              ...systemPrompt,
             });
-            systemPromptApplied = canSendSystemPrompt;
+            systemPromptApplied = systemPrompt !== null;
           } catch (error) {
-            if (!canSendSystemPrompt || !isInvalidParamsError(error)) throw error;
+            if (!systemPrompt || !isInvalidParamsError(error)) throw error;
             sessionResponse = await agent.request(methods.agent.session.resume, {
               sessionId: request.sessionId,
               cwd,
@@ -287,11 +305,11 @@ export async function runAntigravityTurn(
             sessionResponse = await agent.request(methods.agent.session.new, {
               cwd,
               mcpServers: [mcpServer],
-              ...(canSendSystemPrompt ? { systemPrompt: systemPromptPayload } : {}),
+              ...systemPrompt,
             });
-            systemPromptApplied = canSendSystemPrompt;
+            systemPromptApplied = systemPrompt !== null;
           } catch (error) {
-            if (!canSendSystemPrompt || !isInvalidParamsError(error)) throw error;
+            if (!systemPrompt || !isInvalidParamsError(error)) throw error;
             sessionResponse = await agent.request(methods.agent.session.new, {
               cwd,
               mcpServers: [mcpServer],
@@ -340,19 +358,32 @@ export async function runAntigravityTurn(
         setAbortHandler(onAbort);
 
         try {
-          const promptText = !systemPromptApplied && !resumed
+          let promptText = !systemPromptApplied && !resumed
             ? `${fullSystemPrompt}\n\n${request.prompt}`
             : request.prompt;
-          const promptResponse = await agent.request(methods.agent.session.prompt, {
+          const sendPrompt = () => agent.request(methods.agent.session.prompt, {
             sessionId,
             prompt: [{ type: 'text', text: promptText }],
           });
+          let promptResponse = await sendPrompt();
           // agy cancels the whole turn on any denied permission, yet may still
-          // report `end_turn` with no text, so key off the denial itself.
-          if (deniedTool && !signal.aborted) {
+          // report `end_turn` with no text, so key off the denial itself unless
+          // text followed it. Tool updates prove nothing: the denied call reports
+          // its own failure. The session survives: the tool stays denied and agy
+          // is sent back to ours.
+          const stoppedByDenial = () => deniedTools.length > 0 && !signal.aborted
+            && !(answeredSinceDenial && promptResponse.stopReason !== 'cancelled');
+          for (let used = 0; stoppedByDenial() && used < MAX_DENIAL_CONTINUATIONS; used += 1) {
+            promptText = `OpenChatCut blocked "${deniedTools[0]}": host tools are never available here. `
+              + 'Do not retry it or look for another way to do the same thing on this computer. Continue the '
+              + `user's request from where you stopped, using only the "${OPENCHATCUT_MCP_SERVER_NAME}" MCP tools.`;
+            deniedTools.length = 0;
+            promptResponse = await sendPrompt();
+          }
+          if (stoppedByDenial()) {
             emit({
               type: 'error',
-              message: `Antigravity stopped because it tried to use "${deniedTool}", which OpenChatCut blocks. Only OpenChatCut project tools can run here.`,
+              message: `Antigravity stopped because it tried to use "${deniedTools[0]}", which OpenChatCut blocks. Only OpenChatCut project tools can run here.`,
             });
             emit({ type: 'done' });
             return;
