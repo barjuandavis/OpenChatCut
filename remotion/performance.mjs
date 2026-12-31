@@ -108,17 +108,17 @@ export function resolveMediaCacheSizeInBytes({
 }
 
 /**
- * Remotion natively maps H.264 to VideoToolbox on macOS and NVENC on Windows
- * and Linux. Other probed engines are selected through a narrow FFmpeg override.
+ * Remotion natively maps H.264 and H.265 to VideoToolbox on macOS and NVENC on
+ * Windows and Linux. It has no AV1 hardware mode. Other probed engines are selected through a narrow FFmpeg override.
  */
 export function remotionHardwareAcceleration(codec, {
   platform = process.platform,
   disabled = /^(?:1|true|yes)$/i.test(process.env.OPENCHATCUT_DISABLE_HARDWARE_ENCODING ?? ''),
   encoder,
 } = {}) {
-  if (disabled || codec !== 'h264' || encoder === 'libx264') return 'disable';
-  if (encoder === 'h264_videotoolbox') return platform === 'darwin' ? 'required' : 'disable';
-  if (encoder === 'h264_nvenc') {
+  if (disabled || (codec !== 'h264' && codec !== 'h265') || encoder?.startsWith('lib')) return 'disable';
+  if (encoder?.endsWith('_videotoolbox')) return platform === 'darwin' ? 'required' : 'disable';
+  if (encoder?.endsWith('_nvenc')) {
     return platform === 'win32' || platform === 'linux' ? 'required' : 'disable';
   }
   if (encoder) return 'disable';
@@ -153,21 +153,27 @@ export function resolveH264VideoBitrate({ width, height, fps, scale = 1 } = {}) 
  * browser, and WebCodecs hit the same GPU.
  *
  * A dimension this large therefore selects software encoding up front instead
- * of discovering the failure mid-render. HEVC has no such problem (NVENC
- * handles 7680x2160), so an H.265 route would keep hardware speed here.
+ * of discovering the failure mid-render. HEVC and AV1 hardware goes to 8192
+ * (measured on AMF: 8192x4352 encodes, 9000x2160 does not).
  */
 export const H264_HARDWARE_MAX_DIMENSION = 4096;
+/** Mirrors HARDWARE_FRAME_LIMITS in src/export/videoEncoders.ts. */
+export const HARDWARE_FRAME_LIMITS = {
+  h264: { minWidth: 0, minHeight: 0, max: H264_HARDWARE_MAX_DIMENSION },
+  h265: { minWidth: 384, minHeight: 128, max: 8192 },
+  av1: { minWidth: 384, minHeight: 128, max: 8192 },
+};
 
-/** Whether a hardware H.264 encoder can encode this frame size at all. */
+/** Whether a hardware encoder can encode this frame size at all; H.264 limits by default. */
 export function h264HardwareSupportsDimensions(width, height, {
-  max = H264_HARDWARE_MAX_DIMENSION,
+  minWidth = 0, minHeight = 0, max = H264_HARDWARE_MAX_DIMENSION,
 } = {}) {
   const w = Math.ceil(Number(width));
   const h = Math.ceil(Number(height));
   // An unknown size must not silently disable hardware: only a size we can
-  // read AND that exceeds the cap rules it out.
+  // read AND that is outside the limits rules it out.
   if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return true;
-  return w <= max && h <= max;
+  return w >= minWidth && h >= minHeight && w <= max && h <= max;
 }
 
 /** Runtime device/driver failure that an encoder-list probe cannot detect. */
@@ -200,13 +206,7 @@ export const SOFTWARE_H264_PROFILE = Object.freeze({
   hardware: false,
   transport: 'server',
 });
-const DIRECT_H264_ENCODERS = {
-  h264_videotoolbox: true,
-  h264_nvenc: true,
-  h264_qsv: true,
-  h264_amf: true,
-  h264_vaapi: true,
-};
+const DIRECT_ENCODER = /^(?:h264|hevc|av1)_(?:videotoolbox|nvenc|qsv|amf|vaapi)$/;
 const VAAPI_DEVICE_PATTERN = /^\/dev\/dri\/renderD\d+$/;
 
 const X264_ONLY_VALUE_FLAGS = new Set(['-crf', '-preset', '-tune', '-x264-params', '-x264opts']);
@@ -230,13 +230,13 @@ function overrideH264Args(args, encoder, vaapiDevice) {
   const codecIndex = next.findIndex((arg, index) => arg === '-c:v' && index + 1 < next.length);
   if (codecIndex < 0 || next[codecIndex + 1] === 'copy') return next;
   next[codecIndex + 1] = encoder;
-  const pixelFormat = encoder === 'h264_vaapi'
+  const pixelFormat = encoder.endsWith('_vaapi')
     ? 'vaapi'
-    : encoder === 'h264_qsv' || encoder === 'h264_amf' ? 'nv12' : 'yuv420p';
+    : encoder.endsWith('_qsv') || encoder.endsWith('_amf') ? 'nv12' : 'yuv420p';
   const pixelIndex = next.indexOf('-pix_fmt');
   if (pixelIndex >= 0 && pixelIndex + 1 < next.length) next[pixelIndex + 1] = pixelFormat;
   else next.splice(codecIndex, 0, '-pix_fmt', pixelFormat);
-  if (encoder === 'h264_amf') {
+  if (encoder.endsWith('_amf')) {
     const insertAt = next.indexOf('-c:v') + 2;
     const amfFlags = [];
     if (!next.includes('-usage')) amfFlags.push('-usage', 'transcoding');
@@ -244,7 +244,7 @@ function overrideH264Args(args, encoder, vaapiDevice) {
     if (amfFlags.length > 0) next.splice(insertAt, 0, ...amfFlags);
     return next;
   }
-  if (encoder !== 'h264_vaapi') return next;
+  if (!encoder.endsWith('_vaapi')) return next;
 
   const deviceIndex = next.indexOf('-i');
   next.splice(Math.max(0, deviceIndex), 0, '-vaapi_device', vaapiDevice);
@@ -258,12 +258,28 @@ function overrideH264Args(args, encoder, vaapiDevice) {
   return next;
 }
 
-/** Override only H.264 encoding steps; final copy/mux steps stay untouched. */
+const CODEC_ARGS = {
+  // FFmpeg tags HEVC in MP4 as hev1, which Apple players and phone galleries refuse.
+  h265: () => ['-tag:v', 'hvc1'],
+  // libaom's default speed takes minutes per second of 1080p.
+  av1: (encoder) => encoder === 'libaom-av1' ? ['-cpu-used', '6', '-row-mt', '1'] : [],
+};
+
+/** Arguments Remotion has no option for, on its own encoders; undefined when the codec needs none. */
+export function codecFfmpegOverride(codec) {
+  if (!Object.hasOwn(CODEC_ARGS, codec)) return undefined;
+  return ({ args }) => {
+    const index = args.indexOf('-c:v');
+    return index < 0 ? args : args.toSpliced(index + 2, 0, ...CODEC_ARGS[codec](args[index + 1]));
+  };
+}
+
+/** Override only the video encoding steps; final copy/mux steps stay untouched. */
 export function h264FfmpegOverride(encoder, {
   vaapiDevice = process.env.OPENCHATCUT_VAAPI_DEVICE,
 } = {}) {
-  if (!Object.hasOwn(DIRECT_H264_ENCODERS, encoder)) {
-    throw new Error(`unsupported direct H.264 encoder: ${String(encoder)}`);
+  if (!DIRECT_ENCODER.test(encoder)) {
+    throw new Error(`unsupported direct hardware encoder: ${String(encoder)}`);
   }
   const rawDevice = String(vaapiDevice ?? '').trim();
   const device = VAAPI_DEVICE_PATTERN.test(rawDevice) ? rawDevice : '/dev/dri/renderD128';

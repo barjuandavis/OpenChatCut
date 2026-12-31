@@ -65,6 +65,8 @@ assert.match(
 );
 
 assert.equal(exportMediaExtension('video', 'h264'), 'mp4');
+assert.equal(exportMediaExtension('video', 'h265'), 'mp4');
+assert.equal(exportMediaExtension('video', 'av1'), 'mp4');
 assert.equal(exportMediaExtension('video', 'vp8'), 'webm');
 assert.equal(exportMediaExtension('video', 'prores'), 'mov');
 assert.equal(exportMediaExtension('audio', 'mp3'), 'mp3');

@@ -16,6 +16,7 @@ import {
   type ExportVideoSettings,
 } from './useExportDialogModel';
 import type { ExportEncoderPreference } from './exportWorkflowTypes';
+import { isMp4VideoCodec, VIDEO_CODEC_LABELS, type ExportVideoCodec } from './videoEncoders';
 import type { ExportTab } from './useExportWorkflow';
 import { fcpxmlBackgroundFillCount } from './fcpxml';
 import {
@@ -68,15 +69,17 @@ function VideoSettings({ state, video, busy, qualityMode, setQualityMode }: Vide
         <select
           className="cc-export-select"
           value={video.codec}
-          onChange={(event) => video.setCodec(event.target.value as 'h264' | 'vp8' | 'prores')}
+          onChange={(event) => video.setCodec(event.target.value as ExportVideoCodec)}
           disabled={busy}
         >
           <option value="h264">MP4 (H.264)</option>
+          <option value="h265">MP4 (H.265 / HEVC)</option>
+          <option value="av1">MP4 (AV1)</option>
           <option value="vp8">WebM (VP8)</option>
           <option value="prores">{t('ProRes 422 HQ mezzanine (.mov)')}</option>
         </select>
       </Row>
-      {video.codec === 'h264' && (
+      {isMp4VideoCodec(video.codec) && (
         <Row label={t('Encoder')}>
           <select
             className="cc-export-select"
@@ -85,17 +88,24 @@ function VideoSettings({ state, video, busy, qualityMode, setQualityMode }: Vide
             disabled={busy}
           >
             <option value="auto">
-              {video.defaultH264Encoder
-                ? `${t('Auto')} (${video.defaultH264Encoder.label})`
+              {video.defaultEncoder
+                ? `${t('Auto')} (${video.defaultEncoder.label})`
                 : t('Auto')}
             </option>
-            {video.availableH264Encoders.map((encoder) => (
+            {video.availableEncoders.map((encoder) => (
               <option key={encoder.id} value={encoder.id}>
                 {encoder.hardware ? `${encoder.label} (GPU)` : encoder.label}
               </option>
             ))}
           </select>
         </Row>
+      )}
+      {(video.codec === 'h265' || video.codec === 'av1') && (
+        <p className="cc-export-footnote" role="status">
+          {video.defaultEncoder?.hardware === false
+            ? t('No {codec} hardware encoder works on this computer, so this export will be slow.', { codec: VIDEO_CODEC_LABELS[video.codec] })
+            : t('Better quality than H.264 at the same bitrate. Some older devices cannot play it.')}
+        </p>
       )}
       {video.codec === 'prores' && (
         <p className="cc-export-footnote">

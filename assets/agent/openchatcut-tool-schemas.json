@@ -2234,11 +2234,13 @@
             "type": "string",
             "enum": [
               "h264",
+              "h265",
+              "av1",
               "vp8",
               "mp3",
               "wav"
             ],
-            "description": "Video: h264 (default) or vp8. Audio: mp3 (default) or wav."
+            "description": "Video: h264 (default), h265 (HEVC), av1, or vp8. Audio: mp3 (default) or wav."
           },
           "subtitleFormat": {
             "type": "string",
@@ -3100,12 +3102,14 @@
             "type": "string",
             "enum": [
               "h264",
+              "h265",
+              "av1",
               "vp8",
               "prores",
               "mp3",
               "wav"
             ],
-            "description": "Video: h264 (default), vp8, or prores. Audio: mp3 (default) or wav."
+            "description": "Video: h264 (default, plays everywhere), h265 (HEVC) or av1 in MP4, vp8, or prores. Audio: mp3 (default) or wav."
           },
           "encoder": {
             "type": "string",
@@ -3115,9 +3119,20 @@
               "h264_qsv",
               "h264_videotoolbox",
               "h264_vaapi",
-              "libx264"
+              "libx264",
+              "hevc_amf",
+              "hevc_nvenc",
+              "hevc_qsv",
+              "hevc_videotoolbox",
+              "hevc_vaapi",
+              "libx265",
+              "av1_amf",
+              "av1_nvenc",
+              "av1_qsv",
+              "av1_vaapi",
+              "libaom-av1"
             ],
-            "description": "Optional H.264 video encoder override (e.g. h264_amf for AMD GPU). Omit to use the auto-detected hardware GPU encoder."
+            "description": "Optional encoder override for h264, h265 or av1; it must match codec (e.g. h264_amf, hevc_amf or av1_amf for an AMD GPU). Omit to use the auto-detected hardware GPU encoder."
           },
           "resolution": {
             "type": "string",

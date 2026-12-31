@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { normalizeH264Profile } from './render-contract.mjs';
 import {
+  codecFfmpegOverride,
+  HARDWARE_FRAME_LIMITS,
   h264HardwareSupportsDimensions,
   h264FfmpegOverride,
   hardwareEncoderFailureClass,
@@ -103,6 +106,28 @@ assert.equal(
   vaapiArgs[vaapiArgs.indexOf('-vf') + 1],
   'zscale=matrix=709,format=nv12,hwupload',
 );
+// H.265 and AV1: Remotion drives NVENC and VideoToolbox HEVC itself, everything else is overridden.
+assert.equal(remotionHardwareAcceleration('h265', { platform: 'win32', disabled: false, encoder: 'hevc_nvenc' }), 'required');
+assert.equal(remotionHardwareAcceleration('h265', { platform: 'win32', disabled: false, encoder: 'hevc_amf' }), 'disable');
+assert.equal(remotionHardwareAcceleration('h265', { platform: 'win32', disabled: false, encoder: 'libx265' }), 'disable');
+assert.equal(remotionHardwareAcceleration('av1', { platform: 'win32', disabled: false, encoder: 'av1_nvenc' }), 'disable');
+for (const encoder of ['hevc_amf', 'av1_amf']) {
+  const args = h264FfmpegOverride(encoder)({ type: 'pre-stitcher', args: [...baseArgs.slice(0, -1), '-crf', '18', 'out.mp4'] });
+  assert.equal(args[args.indexOf('-c:v') + 1], encoder);
+  assert.equal(args[args.indexOf('-pix_fmt') + 1], 'nv12');
+  assert.equal(args[args.indexOf('-quality') + 1], 'balanced');
+  assert.equal(args.includes('-crf'), false);
+}
+assert.throws(() => h264FfmpegOverride('libaom-av1'), /unsupported direct hardware encoder/);
+assert.equal(codecFfmpegOverride('h264'), undefined);
+assert.deepEqual(codecFfmpegOverride('h265')({ args: ['-i', 'a.mp4', '-c:v', 'copy', 'b.mp4'] }), ['-i', 'a.mp4', '-c:v', 'copy', '-tag:v', 'hvc1', 'b.mp4']);
+assert.deepEqual(codecFfmpegOverride('av1')({ args: ['-c:v', 'libaom-av1', 'b.mp4'] }), ['-c:v', 'libaom-av1', '-cpu-used', '6', '-row-mt', '1', 'b.mp4']);
+assert.deepEqual(codecFfmpegOverride('av1')({ args: ['-c:v', 'copy', 'b.mp4'] }), ['-c:v', 'copy', 'b.mp4']);
+assert.deepEqual(normalizeH264Profile('av1', { id: 'av1_amf' }), { id: 'av1_amf', label: 'AMD AMF', hardware: true, transport: 'server' });
+assert.equal(normalizeH264Profile('av1', { id: 'hevc_amf' }).id, 'libaom-av1', 'an encoder of another codec is never used');
+assert.equal(normalizeH264Profile('h265', undefined).id, 'libx265');
+assert.equal(normalizeH264Profile('vp8', { id: 'av1_amf' }), undefined);
+
 const copyArgs = ['-i', 'chunk.mp4', '-c:v', 'copy', 'out.mp4'];
 assert.deepEqual(
   h264FfmpegOverride('h264_amf')({ type: 'stitcher', args: copyArgs }),
@@ -212,7 +237,7 @@ console.log('remotion performance verification passed');
     'the H.264 encoder probe checks the ffmpeg the hardware attempt runs');
   assert.equal((render.match(/hardwareBinariesDirectory\(\)/g) ?? []).length, 2,
     'nothing else renders from the hardware mirror');
-  assert.match(render, /attempt\.ffmpegOverride\s*\?\s*renderDirectHardware/,
+  assert.match(render, /attempt\.ffmpegOverride === hardwareOverride\s*\?\s*renderDirectHardware/,
     'the custom ffmpeg override, not the binaries directory, marks the direct-hardware attempt');
   assert.match(render, /prepareRenderInputProps/, 'server inputProps are trimmed before serialization');
   assert.ok((render.match(/offthreadVideoCacheSizeInBytes:/g) ?? []).length >= 4,
@@ -237,8 +262,10 @@ assert.equal(h264HardwareSupportsDimensions(2160, 5808), false, 'the cap applies
 assert.equal(h264HardwareSupportsDimensions(undefined, 2160), true, 'unknown width keeps hardware');
 assert.equal(h264HardwareSupportsDimensions(NaN, NaN), true, 'unreadable size keeps hardware');
 assert.equal(h264HardwareSupportsDimensions(0, 0), true, 'a zero size is unknown, not oversized');
-assert.equal(h264HardwareSupportsDimensions(5808, 2160, { max: 8192 }), true,
+assert.equal(h264HardwareSupportsDimensions(5808, 2160, HARDWARE_FRAME_LIMITS.h265), true,
   'the cap is overridable for encoders that genuinely allow more');
+assert.equal(h264HardwareSupportsDimensions(384, 128, HARDWARE_FRAME_LIMITS.av1), true);
+assert.equal(h264HardwareSupportsDimensions(256, 256, HARDWARE_FRAME_LIMITS.av1), false, 'AMF refuses AV1 and HEVC this small');
 
 // ── Runtime failures that previously escaped the software fallback ────────────
 // The exact stderr h264_nvenc emits for an oversized frame.

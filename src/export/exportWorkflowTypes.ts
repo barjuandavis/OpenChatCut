@@ -4,20 +4,14 @@ import type { ProjectDoc, TimelineItem, TimelineState } from '../editor/types';
 import type { ExportQaReport } from './quality';
 import type { ExportResolution } from './mediaSettings';
 import type { ExportFailure } from './exportFailure';
+import type { ExportVideoCodec, VideoEncoderId } from './videoEncoders';
 
 export type ExportTab = 'video' | 'audio' | 'mg' | 'subtitles' | 'xml' | 'jianying';
 export type ExportPhase = 'queued' | 'preparing' | 'rendering' | 'finalizing' | 'verifying' | 'downloading' | 'completed' | 'failed' | 'cancelled';
 export type RenderEngine = 'idle' | 'checking' | 'browser' | 'server';
 export type Translate = (zh: string, params?: Record<string, string | number>) => string;
 export type StateSetter<Value> = Dispatch<SetStateAction<Value>>;
-export type ExportEncoderPreference =
-  | 'auto'
-  | 'h264_videotoolbox'
-  | 'h264_nvenc'
-  | 'h264_qsv'
-  | 'h264_amf'
-  | 'h264_vaapi'
-  | 'libx264';
+export type ExportEncoderPreference = 'auto' | VideoEncoderId;
 
 export interface ExportEngineInfo {
   id: string;
@@ -81,7 +75,7 @@ export interface UseExportWorkflowOptions {
   projectName: string;
   base: string;
   tab: ExportTab;
-  codec: 'h264' | 'vp8' | 'prores';
+  codec: ExportVideoCodec;
   resolution: ExportResolution;
   fps: number;
   requestedVideoBitrate?: number;

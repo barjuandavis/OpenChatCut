@@ -10,6 +10,7 @@ import { CliError, UsageError } from '../errors.ts';
 import { printJson, writeStderr, writeStdout } from '../output.ts';
 import { readProjectDoc, resolveProject } from '../store.ts';
 import { resolveH264TargetBitrate } from '../../server/media-acceleration.ts';
+import type { Mp4VideoCodec } from '../../src/export/videoEncoders.ts';
 import { acceptExportSubmission } from '../../server/plugins/export-submission.ts';
 import { h264RenderOptions, renderTimeline, setUploadsDirProvider } from '../../server/plugins/export-rendering.ts';
 import { uploadDir } from '../../server/media-dir.ts';
@@ -22,7 +23,7 @@ const FLAGS = [
 ] as const;
 
 const FORMATS = ['video', 'audio'] as const;
-const CODECS = ['h264', 'vp8', 'prores', 'mp3', 'wav'] as const;
+const CODECS = ['h264', 'h265', 'av1', 'vp8', 'prores', 'mp3', 'wav'] as const;
 const RESOLUTIONS = ['480p', '720p', '1080p', '4k'] as const;
 
 function oneOf<T extends string>(value: string, allowed: readonly T[], flag: string): T {
@@ -124,7 +125,7 @@ export async function runRenderCommand(commandLine: CommandLine, json: boolean):
           partial,
           retimed,
           plan.retimeFps,
-          plan.media.codec as 'h264' | 'vp8',
+          plan.media.codec as Mp4VideoCodec | 'vp8',
           plan.videoBitrate ?? resolveH264TargetBitrate({ ...outputSize, fps: plan.retimeFps }),
           undefined,
         );

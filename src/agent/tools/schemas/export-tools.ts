@@ -1,4 +1,5 @@
 import type { AgentToolSchema } from '../../tool-schema';
+import { ALL_VIDEO_ENCODERS } from '../../../export/videoEncoders';
 
 const MAX_WAIT_SECONDS = 3600;
 
@@ -11,11 +12,11 @@ export const EXPORT_TOOL_SCHEMAS: AgentToolSchema[] = [
       type: 'object',
       properties: {
         format: { type: 'string', enum: ['video', 'audio'], description: 'Defaults to video.' },
-        codec: { type: 'string', enum: ['h264', 'vp8', 'prores', 'mp3', 'wav'], description: 'Video: h264 (default), vp8, or prores. Audio: mp3 (default) or wav.' },
+        codec: { type: 'string', enum: ['h264', 'h265', 'av1', 'vp8', 'prores', 'mp3', 'wav'], description: 'Video: h264 (default, plays everywhere), h265 (HEVC) or av1 in MP4, vp8, or prores. Audio: mp3 (default) or wav.' },
         encoder: {
           type: 'string',
-          enum: ['h264_amf', 'h264_nvenc', 'h264_qsv', 'h264_videotoolbox', 'h264_vaapi', 'libx264'],
-          description: 'Optional H.264 video encoder override (e.g. h264_amf for AMD GPU). Omit to use the auto-detected hardware GPU encoder.',
+          enum: [...ALL_VIDEO_ENCODERS],
+          description: 'Optional encoder override for h264, h265 or av1; it must match codec (e.g. h264_amf, hevc_amf or av1_amf for an AMD GPU). Omit to use the auto-detected hardware GPU encoder.',
         },
         resolution: { type: 'string', enum: ['480p', '720p', '1080p', '4k'], description: 'Video only. Scale by the short side; omit to use the timeline size.' },
         fps: { type: 'integer', description: 'Video only. Target frame rate, one of 24/25/30/50/60; omit to use the timeline fps.' },

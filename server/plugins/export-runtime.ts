@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { ffmpegBin } from '../media-binaries.ts';
 import { ffmpegThreadArgs, spawnMediaProcess } from '../media-process.ts';
 import { isSafeUploadName } from '../media-dir.ts';
-import { H264_HARDWARE_MAX_DIMENSION } from '../../src/export/mediaSettings.ts';
+import { hardwareFrameBlocker, type Mp4VideoCodec, type VideoEncoderId } from '../../src/export/videoEncoders.ts';
 import {
   h264EncoderAttempts,
   h264EncoderFallbackReason,
@@ -14,8 +14,9 @@ import {
   h264FilterChain,
   h264GlobalArgs,
   shouldFallbackH264Encoder,
+  isHardwareH264Encoder,
   resolveH264Encoder,
-  type H264Encoder,
+  softwareEncoderFor,
   type H264EncoderOutcome,
 } from '../media-acceleration.ts';
 import {
@@ -302,8 +303,8 @@ function runFfmpeg(args: string[], signal?: AbortSignal): Promise<void> {
 }
 
 export function retimeVideoEncodingArgs(
-  codec: 'h264' | 'vp8',
-  encoder: H264Encoder,
+  codec: Mp4VideoCodec | 'vp8',
+  encoder: VideoEncoderId,
   targetBitrate: number,
 ): string[] {
   if (codec === 'vp8') {
@@ -317,11 +318,11 @@ export async function retimeFps(
   input: string,
   output: string,
   targetFps: number,
-  codec: 'h264' | 'vp8',
+  codec: Mp4VideoCodec | 'vp8',
   targetBitrate: number,
   outputSize?: { width: number; height: number },
   signal?: AbortSignal,
-  preferredEncoder?: H264Encoder,
+  preferredEncoder?: VideoEncoderId,
 ): Promise<H264EncoderOutcome | undefined> {
   await unlink(output).catch(() => {});
   const base = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
@@ -337,36 +338,33 @@ export async function retimeFps(
       ], signal);
       return undefined;
     }
-    return await retimeH264(base, input, output, targetFps, targetBitrate, outputSize, signal, preferredEncoder);
+    return await retimeMp4(base, input, output, targetFps, codec, targetBitrate, outputSize, signal, preferredEncoder);
   } catch (error) {
     await unlink(output).catch(() => {});
     throw error;
   }
 }
 
-async function retimeH264(
+async function retimeMp4(
   base: string[],
   input: string,
   output: string,
   targetFps: number,
+  codec: Mp4VideoCodec,
   targetBitrate: number,
   outputSize: { width: number; height: number } | undefined,
   signal?: AbortSignal,
-  preferredEncoder?: H264Encoder,
+  preferredEncoder?: VideoEncoderId,
 ): Promise<H264EncoderOutcome> {
-  const probed = preferredEncoder ?? await resolveH264Encoder(ffmpegBin());
-  let fallbackReason: string | undefined;
+  const probed = preferredEncoder ?? await resolveH264Encoder(ffmpegBin(), process.platform, codec);
   let lastError: unknown;
-  // Same cap the render pass applies (remotion/render.mjs): a hardware
-  // encoder cannot take a frame above 4096 px per side, so trying it here only
-  // wastes a full pass and replaces the render's accurate "frame too large"
-  // reason with a misleading "device unavailable".
-  const oversized = outputSize !== undefined
-    && (outputSize.width > H264_HARDWARE_MAX_DIMENSION || outputSize.height > H264_HARDWARE_MAX_DIMENSION);
-  const preferred = oversized ? 'libx264' : probed;
-  if (oversized && probed !== 'libx264') {
-    fallbackReason = `${probed}: frame ${outputSize.width}x${outputSize.height} exceeds the hardware H.264 limit of ${H264_HARDWARE_MAX_DIMENSION}`;
-  }
+  // Same limits the render pass applies (remotion/render.mjs): trying a frame the
+  // hardware encoder cannot take only wastes a full pass and replaces the render's
+  // accurate reason with a misleading "device unavailable".
+  let fallbackReason = outputSize && isHardwareH264Encoder(probed)
+    ? hardwareFrameBlocker(probed, outputSize.width, outputSize.height)
+    : undefined;
+  const preferred = fallbackReason ? softwareEncoderFor(probed) : probed;
   for (const encoder of h264EncoderAttempts(preferred)) {
     try {
       const args = [
@@ -374,8 +372,9 @@ async function retimeH264(
         ...h264GlobalArgs(encoder),
         '-i', input,
         '-vf', h264FilterChain(encoder, [`fps=${targetFps}`]),
-        ...retimeVideoEncodingArgs('h264', encoder, targetBitrate),
+        ...retimeVideoEncodingArgs(codec, encoder, targetBitrate),
         '-c:a', 'copy',
+        '-movflags', '+faststart',
         output,
       ];
       await runFfmpeg(args, signal);
@@ -388,7 +387,7 @@ async function retimeH264(
       if (!shouldFallbackH264Encoder(encoder, error)) throw error;
       fallbackReason = h264EncoderFallbackReason(encoder, error);
       await unlink(output).catch(() => {});
-      console.warn(`[export] ${encoder} failed during FPS conversion; falling back to libx264`);
+      console.warn(`[export] ${encoder} failed during FPS conversion; falling back to ${softwareEncoderFor(encoder)}`);
     }
   }
   throw lastError instanceof Error ? lastError : new Error('ffmpeg fps retime failed');

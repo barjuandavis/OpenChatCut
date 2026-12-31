@@ -13,6 +13,7 @@ import {
   saveTrackedAgentExport,
   type AgentExportMediaPoolPlan,
 } from '../../export/agentExportTracking';
+import { isMp4VideoCodec } from '../../export/videoEncoders';
 import type { ExportJobResult, ExportJobSnapshot } from '../../export/exportWorkflowTypes';
 import type { ProjectDoc } from '../../editor/types';
 
@@ -218,7 +219,7 @@ async function submitRenderJob(args: Args, ctx: AgentContext): Promise<unknown> 
     if (projectId) {
       const codec = format === 'audio'
         ? 'mp3'
-        : args.codec === 'vp8' ? 'vp8' : args.codec === 'prores' ? 'prores' : 'h264';
+        : args.codec === 'vp8' || args.codec === 'prores' || isMp4VideoCodec(args.codec) ? args.codec : 'h264';
       const extension = format === 'audio' && args.codec === 'wav'
         ? 'wav'
         : exportMediaExtension(format, codec);

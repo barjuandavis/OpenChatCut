@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added / 新增
 
+- Video export can write H.265 (HEVC) and AV1 in MP4 besides H.264, from the export dialog, `submit_render_job`, `submit_export`, `export_video` and `occ render --codec`. Both use a probed hardware encoder (AMD AMF, NVIDIA NVENC, Intel QSV, Linux VA-API; VideoToolbox for H.265 only) and fall back to `libx265` / `libaom-av1`. H.264 stays the default.
+  视频导出除 H.264 外，新增 MP4 封装的 H.265 (HEVC) 与 AV1，可在导出面板、`submit_render_job`、`submit_export`、`export_video` 和 `occ render --codec` 中选择。两者都会探测并使用硬件编码器（AMD AMF、NVIDIA NVENC、Intel QSV、Linux VA-API；VideoToolbox 仅支持 H.265），不可用时回退到 `libx265` / `libaom-av1`。默认仍为 H.264。
 - Google Gemini is available as a cloud transcription provider (Settings → Transcription / Script Editing), with word-level timing and speaker labels on recordings up to 15 minutes. It reuses `GEMINI_API_KEY`; `GEMINI_TRANSCRIPTION_MODEL` defaults to `gemini-transcribe-1`. Provider rate limits are now reported as such instead of as a generic failure.
 - Doubao TTS supports specifying the Volcengine `speaker` (音色 ID): Settings → 配音 / TTS → 豆包 TTS adds a default 音色 ID, and any user-supplied speaker ID (for example `S_5wulnA7i2`) passes through verbatim as `references[].speaker`; the connection test now verifies that saved ID.
   Doubao 配音支持指定火山 `speaker`（音色 ID）：设置 → 配音 / TTS → 豆包 TTS 新增默认音色 ID；用户提供的音色 ID（如 `S_5wulnA7i2`）会原样作为 `references[].speaker` 发送，连接测试也会校验该 ID。

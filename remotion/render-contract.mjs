@@ -1,21 +1,27 @@
-const H264_PROFILE_LABELS = {
-  h264_videotoolbox: 'Apple VideoToolbox',
-  h264_nvenc: 'NVIDIA NVENC',
-  h264_qsv: 'Intel Quick Sync Video',
-  h264_amf: 'AMD AMF',
-  h264_vaapi: 'Linux VA-API',
-  libx264: 'Software (libx264)',
+const HARDWARE_LABELS = {
+  videotoolbox: 'Apple VideoToolbox',
+  nvenc: 'NVIDIA NVENC',
+  qsv: 'Intel Quick Sync Video',
+  amf: 'AMD AMF',
+  vaapi: 'Linux VA-API',
+};
+const MP4_ENCODERS = {
+  h264: { hardware: 'h264', software: 'libx264' },
+  h265: { hardware: 'hevc', software: 'libx265' },
+  av1: { hardware: 'av1', software: 'libaom-av1' },
 };
 const RENDER_MEDIA_FIELD = /(?:^|_)(?:src|url|path|cube|lut)$/i;
 const RENDER_MEDIA_FIELD_SUFFIX = /(?:Src|Url|Path)$/;
 
+/** The encoder profile for an MP4 codec; one that is unknown or belongs to another codec becomes software. */
 export function normalizeH264Profile(codec, profile) {
-  if (codec !== 'h264') return undefined;
-  const id = profile?.id;
-  if (typeof id !== 'string' || !Object.hasOwn(H264_PROFILE_LABELS, id)) {
-    return { id: 'libx264', label: H264_PROFILE_LABELS.libx264, hardware: false, transport: 'server' };
+  if (!Object.hasOwn(MP4_ENCODERS, codec)) return undefined;
+  const { hardware, software } = MP4_ENCODERS[codec];
+  const [prefix, vendor] = String(profile?.id).split('_');
+  if (prefix === hardware && Object.hasOwn(HARDWARE_LABELS, vendor)) {
+    return { id: `${prefix}_${vendor}`, label: HARDWARE_LABELS[vendor], hardware: true, transport: 'server' };
   }
-  return { id, label: H264_PROFILE_LABELS[id], hardware: id !== 'libx264', transport: 'server' };
+  return { id: software, label: `Software (${software})`, hardware: false, transport: 'server' };
 }
 
 function renderSnapshotRecord(value) {

@@ -10,8 +10,8 @@ import {
   probeEncoderQualityMode,
   resolveH264Encoder,
   resolveHwDecodeArgs,
-  type H264Encoder,
 } from './media-acceleration.ts';
+import type { VideoEncoderId } from '../src/export/videoEncoders.ts';
 import { ffmpegBin, ffprobeBin } from './media-binaries.ts';
 import {
   createNormalizeAdmission,
@@ -383,8 +383,8 @@ function normalizeInputArgs(
 }
 
 export interface TranscodeVideoRuntime {
-  readonly preferred: H264Encoder;
-  readonly resolveDecodeArgs?: (encoder: H264Encoder) => Promise<string[]>;
+  readonly preferred: VideoEncoderId;
+  readonly resolveDecodeArgs?: (encoder: VideoEncoderId) => Promise<string[]>;
   readonly runFfmpeg?: (args: string[]) => Promise<unknown>;
 }
 

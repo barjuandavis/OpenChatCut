@@ -19,7 +19,7 @@ import path from 'node:path';
 export const FDK_AAC_ENCODER_DELAY_SAMPLES = 2048;
 
 /** Containers Remotion muxes its ADTS track into (renderMedia codecs). */
-const CONTAINER_CODECS = new Set(['h264', 'h265', 'prores']);
+const CONTAINER_CODECS = new Set(['h264', 'h265', 'av1', 'prores']);
 
 /**
  * First audio stream's codec, sample rate and first packet pts, or null when

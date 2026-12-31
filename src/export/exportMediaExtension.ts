@@ -1,4 +1,6 @@
-export type ExportMediaCodec = 'h264' | 'vp8' | 'prores' | 'mp3';
+import type { ExportVideoCodec } from './videoEncoders';
+
+export type ExportMediaCodec = ExportVideoCodec | 'mp3';
 export type ExportMediaFormat = 'video' | 'audio';
 
 export function exportMediaExtension(

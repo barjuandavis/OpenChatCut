@@ -35,7 +35,8 @@ import {
 } from '../media/qualityPolicy';
 import type { ExportDestination } from './exportDestination';
 import { exportMediaExtension } from './exportMediaExtension';
-import { loadServerCapabilities } from './exportRoutePlanner';
+import { loadServerCapabilities, serverEncoders, type ServerCapabilities } from './exportRoutePlanner';
+import { isEncoderForCodec, isMp4VideoCodec, VIDEO_CODEC_LABELS, VIDEO_ENCODERS, type ExportVideoCodec, type Mp4VideoCodec } from './videoEncoders';
 import type { ExportEncoderPreference, ExportEngineInfo, ExportEngineReason } from './exportWorkflowTypes';
 import {
   effectiveIncludeMg,
@@ -68,8 +69,6 @@ export const EXPORT_FPS = [...EXPORT_FPS_OPTIONS];
 export const EXPORT_RESOLUTION_OPTIONS = Object.keys(EXPORT_RESOLUTIONS) as ExportResolution[];
 export const DEFAULT_INCLUDE_MG = true;
 
-export type ExportVideoCodec = 'h264' | 'vp8' | 'prores';
-
 export interface ExportVideoSettings {
   codec: ExportVideoCodec;
   setCodec: Dispatch<SetStateAction<ExportVideoCodec>>;
@@ -85,9 +84,10 @@ export interface ExportVideoSettings {
   resolvedBitrate: number;
   requestedBitrate: number | undefined;
   encoderPreference: ExportEncoderPreference;
-  setEncoderPreference: Dispatch<SetStateAction<ExportEncoderPreference>>;
-  availableH264Encoders: ExportEngineInfo[];
-  defaultH264Encoder: ExportEngineInfo | null;
+  setEncoderPreference: (preference: ExportEncoderPreference) => void;
+  /** For the selected codec; empty for one without a choice of encoder. */
+  availableEncoders: ExportEngineInfo[];
+  defaultEncoder: ExportEngineInfo | null;
 }
 
 export interface ExportSubtitleSettings {
@@ -144,26 +144,26 @@ export interface ExportDialogModel {
   setQualityMode: (mode: QualityMode) => void;
 }
 
-const ENCODER_PREF_STORAGE_KEY = 'cc.exportEncoder.v1';
+/** H.264 keeps the key it had when it was the only codec with a choice of encoder. */
+const encoderStorageKey = (codec: Mp4VideoCodec) => codec === 'h264' ? 'cc.exportEncoder.v1' : `cc.exportEncoder.${codec}.v1`;
 
-function loadEncoderPreference(): ExportEncoderPreference {
-  try {
-    const saved = globalThis.localStorage?.getItem(ENCODER_PREF_STORAGE_KEY);
-    if (
-      saved === 'auto'
-      || saved === 'h264_videotoolbox'
-      || saved === 'h264_nvenc'
-      || saved === 'h264_qsv'
-      || saved === 'h264_amf'
-      || saved === 'h264_vaapi'
-      || saved === 'libx264'
-    ) {
-      return saved;
+type EncoderPreferences = Record<Mp4VideoCodec, ExportEncoderPreference>;
+
+function loadEncoderPreferences(): EncoderPreferences {
+  const load = (codec: Mp4VideoCodec): ExportEncoderPreference => {
+    try {
+      const saved = globalThis.localStorage?.getItem(encoderStorageKey(codec));
+      if (isEncoderForCodec(codec, saved)) return saved;
+    } catch {
+      // ignore storage errors
     }
-  } catch {
-    // ignore storage errors
-  }
-  return 'auto';
+    return 'auto';
+  };
+  return { h264: load('h264'), h265: load('h265'), av1: load('av1') };
+}
+
+function saveEncoderPreference(codec: Mp4VideoCodec, preference: ExportEncoderPreference): void {
+  try { globalThis.localStorage?.setItem(encoderStorageKey(codec), preference); } catch { /* ignore */ }
 }
 
 function useVideoSettings(state: TimelineState, qualityMode: QualityMode): ExportVideoSettings {
@@ -172,32 +172,30 @@ function useVideoSettings(state: TimelineState, qualityMode: QualityMode): Expor
   const [fps, setFps] = useState(() => nearestExportFps(state.fps));
   const [bitrateMode, setBitrateMode] = useState<VideoBitrateMode>(() => defaultBitrateModeForQuality(qualityMode));
   const [customBitrateMbps, setCustomBitrateMbps] = useState(DEFAULT_CUSTOM_BITRATE_MBPS);
-  const [encoderPreference, setEncoderPreferenceState] = useState<ExportEncoderPreference>(loadEncoderPreference);
-  const [availableH264Encoders, setAvailableH264Encoders] = useState<ExportEngineInfo[]>([]);
-  const [defaultH264Encoder, setDefaultH264Encoder] = useState<ExportEngineInfo | null>(null);
-  const setEncoderPreference: Dispatch<SetStateAction<ExportEncoderPreference>> = (next) => {
-    setEncoderPreferenceState((current) => {
-      const value = typeof next === 'function' ? next(current) : next;
-      try { globalThis.localStorage?.setItem(ENCODER_PREF_STORAGE_KEY, value); } catch { /* ignore */ }
-      return value;
-    });
+  const [encoderPreferences, setEncoderPreferences] = useState(loadEncoderPreferences);
+  const [capabilities, setCapabilities] = useState<ServerCapabilities>({});
+  const availableEncoders = serverEncoders(capabilities, codec);
+  const setEncoderPreference = (preference: ExportEncoderPreference) => {
+    if (!isMp4VideoCodec(codec)) return;
+    saveEncoderPreference(codec, preference);
+    setEncoderPreferences((current) => ({ ...current, [codec]: preference }));
   };
   useEffect(() => {
     const controller = new AbortController();
     void loadServerCapabilities(controller.signal).then((caps) => {
       if (controller.signal.aborted) return;
-      if (caps.h264) setDefaultH264Encoder(caps.h264);
-      const encoders = Array.isArray(caps.h264Encoders) && caps.h264Encoders.length > 0
-        ? caps.h264Encoders
-        : caps.h264 ? [caps.h264] : [];
-      if (encoders.length > 0) {
-        setAvailableH264Encoders(encoders);
-        setEncoderPreferenceState((current) => {
-          if (current === 'auto' || encoders.some((candidate) => candidate.id === current)) return current;
-          try { globalThis.localStorage?.setItem(ENCODER_PREF_STORAGE_KEY, 'auto'); } catch { /* ignore */ }
-          return 'auto';
-        });
-      }
+      setCapabilities(caps);
+      // A saved encoder that no longer works here (driver, GPU swap) goes back to automatic.
+      setEncoderPreferences((current) => {
+        const next = { ...current };
+        for (const candidate of Object.keys(VIDEO_ENCODERS) as Mp4VideoCodec[]) {
+          const encoders = serverEncoders(caps, candidate);
+          if (next[candidate] === 'auto' || !encoders.length || encoders.some(({ id }) => id === next[candidate])) continue;
+          saveEncoderPreference(candidate, 'auto');
+          next[candidate] = 'auto';
+        }
+        return next;
+      });
     }).catch(() => {});
     return () => controller.abort();
   }, []);
@@ -218,10 +216,10 @@ function useVideoSettings(state: TimelineState, qualityMode: QualityMode): Expor
     customBitrateMbps, setCustomBitrateMbps, dimensions,
     resolvedBitrate,
     requestedBitrate,
-    encoderPreference,
+    encoderPreference: isMp4VideoCodec(codec) ? encoderPreferences[codec] : 'auto',
     setEncoderPreference,
-    availableH264Encoders,
-    defaultH264Encoder,
+    availableEncoders,
+    defaultEncoder: (codec === 'h264' ? capabilities.h264 : availableEncoders[0]) ?? null,
   };
 }
 
@@ -279,9 +277,8 @@ export function useExportDialogModel({ state, project, projectId, projectName, e
   }, exportJobs);
   const name = outputName(base, tab, video, subtitles, nleFormat, t('{n} transparent MOV files', { n: mgItems.length }));
   const qualityTag = qualityMode === 'master' ? ` · ${t('Master quality')}` : '';
-  const codecLabel = video.codec === 'prores'
-    ? 'MOV · ProRes 422 HQ'
-    : video.codec === 'h264' ? 'MP4 · H.264' : 'WebM · VP8';
+  const codecLabel = video.codec === 'prores' ? 'MOV · ProRes 422 HQ'
+    : video.codec === 'vp8' ? 'WebM · VP8' : `MP4 · ${VIDEO_CODEC_LABELS[video.codec]}`;
   const rateLabel = video.codec === 'prores'
     ? t('Mezzanine')
     : `${(video.resolvedBitrate / 1_000_000).toFixed(1)} Mbps`;

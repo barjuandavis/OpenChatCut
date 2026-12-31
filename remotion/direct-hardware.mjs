@@ -8,11 +8,11 @@ function ffmpegPath(binariesDirectory) {
   return path.join(binariesDirectory, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
 }
 
-export function remuxHardwareOutputToAac({ input, output, binariesDirectory, signal }) {
+export function remuxHardwareOutputToAac({ input, output, codec, binariesDirectory, signal }) {
   const args = [
     '-hide_banner', '-y', '-i', input,
     '-map', '0:v:0', '-map', '0:a:0?',
-    '-c:v', 'copy', '-c:a', 'aac', '-b:a', '320k',
+    '-c:v', 'copy', ...(codec === 'h265' ? ['-tag:v', 'hvc1'] : []), '-c:a', 'aac', '-b:a', '320k',
     '-movflags', '+faststart', output,
   ];
   return new Promise((resolve, reject) => {
@@ -35,11 +35,14 @@ export async function renderDirectHardware({ render, options, binariesDirectory,
   try {
     const result = await render({
       ...options,
+      // ffmpegOverride picks the real encoder. Remotion only sees the container, and among its
+      // MP4 codecs just h264 accepts the MP3 track this pass needs.
+      codec: 'h264',
       outputLocation: intermediate,
       binariesDirectory,
       audioCodec: 'mp3',
     });
-    await remuxHardwareOutputToAac({ input: intermediate, output, binariesDirectory, signal });
+    await remuxHardwareOutputToAac({ input: intermediate, output, codec: options.codec, binariesDirectory, signal });
     return result;
   } finally {
     await rm(intermediate, { force: true }).catch(() => {});

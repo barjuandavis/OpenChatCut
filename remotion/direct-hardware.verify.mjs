@@ -18,31 +18,34 @@ const output = join(root, 'final.mp4');
 try {
   await mkdir(binaries);
   await copyFile(ffmpeg, join(binaries, executable));
-  await run(ffmpeg, [
-    '-hide_banner', '-loglevel', 'error',
-    '-f', 'lavfi', '-i', 'color=c=black:s=64x64:r=24:d=0.25',
-    '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
-    '-t', '0.25', '-c:v', 'libx264', '-c:a', 'libmp3lame', '-y', input,
-  ]);
-  let renderOptions;
-  const result = await renderDirectHardware({
-    render: async (options) => {
-      renderOptions = options;
-      await copyFile(input, options.outputLocation);
-      return 'rendered';
-    },
-    options: { outputLocation: output },
-    binariesDirectory: binaries,
-  });
-  assert.equal(result, 'rendered');
-  assert.equal(renderOptions.audioCodec, 'mp3');
-  assert.equal(renderOptions.binariesDirectory, binaries);
-  const { stdout } = await run(ffprobe, [
-    '-v', 'error', '-show_entries', 'stream=codec_name,codec_type', '-of', 'json', output,
-  ]);
-  const streams = JSON.parse(stdout).streams;
-  assert.ok(streams.some((stream) => stream.codec_type === 'video' && stream.codec_name === 'h264'));
-  assert.ok(streams.some((stream) => stream.codec_type === 'audio' && stream.codec_name === 'aac'));
+  for (const [codec, encoder, name, tag] of [['h264', 'libx264', 'h264', 'avc1'], ['h265', 'libx265', 'hevc', 'hvc1'], ['av1', 'libaom-av1', 'av1', 'av01']]) {
+    await run(ffmpeg, [
+      '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'color=c=black:s=64x64:r=24:d=0.25',
+      '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+      '-t', '0.25', '-c:v', encoder, '-c:a', 'libmp3lame', '-y', input,
+    ]);
+    let renderOptions;
+    const result = await renderDirectHardware({
+      render: async (options) => {
+        renderOptions = options;
+        await copyFile(input, options.outputLocation);
+        return 'rendered';
+      },
+      options: { outputLocation: output, codec },
+      binariesDirectory: binaries,
+    });
+    assert.equal(result, 'rendered');
+    assert.equal(renderOptions.audioCodec, 'mp3');
+    assert.equal(renderOptions.codec, 'h264', 'the only Remotion MP4 codec that accepts MP3 audio');
+    assert.equal(renderOptions.binariesDirectory, binaries);
+    const { stdout } = await run(ffprobe, [
+      '-v', 'error', '-show_entries', 'stream=codec_name,codec_type,codec_tag_string', '-of', 'json', output,
+    ]);
+    const streams = JSON.parse(stdout).streams;
+    assert.ok(streams.some((stream) => stream.codec_type === 'video' && stream.codec_name === name && stream.codec_tag_string === tag));
+    assert.ok(streams.some((stream) => stream.codec_type === 'audio' && stream.codec_name === 'aac'));
+  }
 } finally {
   await rm(root, { recursive: true, force: true });
 }

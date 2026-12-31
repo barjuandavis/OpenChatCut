@@ -1,5 +1,6 @@
 import type { ExportDestination } from './exportDestination';
-import { exportMediaExtension } from './exportMediaExtension';
+import { exportMediaExtension, type ExportMediaCodec } from './exportMediaExtension';
+import { isEncoderForCodec, isMp4VideoCodec } from './videoEncoders';
 import {
   exportFailureFrom,
   ExportFailureError,
@@ -43,7 +44,7 @@ export interface ServerExportContext {
 }
 
 export type ExportFormat = 'video' | 'audio';
-export type ExportCodec = 'h264' | 'vp8' | 'prores' | 'mp3';
+export type ExportCodec = ExportMediaCodec;
 
 function recoveryRecord(
   context: ServerExportContext,
@@ -117,7 +118,7 @@ function submissionBody(
   body.resolution = resolution;
   if (fps !== state.fps) body.fps = fps;
   if (requestedVideoBitrate !== undefined) body.videoBitrate = requestedVideoBitrate;
-  if (codec === 'h264' && encoderPreference && encoderPreference !== 'auto') body.encoder = encoderPreference;
+  if (isMp4VideoCodec(codec) && isEncoderForCodec(codec, encoderPreference)) body.encoder = encoderPreference;
   return body;
 }
 

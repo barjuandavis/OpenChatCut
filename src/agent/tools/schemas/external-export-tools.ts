@@ -1,4 +1,5 @@
 import type { AgentToolSchema } from '../../tool-schema';
+import { ALL_VIDEO_ENCODERS } from '../../../export/videoEncoders';
 
 const MAX_WAIT_SECONDS = 3600;
 
@@ -20,7 +21,7 @@ export const EXPORT_VIDEO_TOOL_SCHEMA: AgentToolSchema = {
     'Multiple exports queue automatically in the app. Polling and list:true report queuePosition and queuedSeconds while queued, elapsedSeconds and frame counts while running, steady-state estimatedRemainingSeconds once frame rendering is underway, and busy/activeCount across all projects.',
     'To rename an existing export label without re-rendering, pass both renderId and name.',
     'If the response or renderId is lost, call with list:true to find recent exports (name, state, absolute path) instead of rendering again.',
-    'MP4/H.264 by default. Optional frame boundaries use a half-open [startFrame, endFrameExclusive) range.',
+    'MP4/H.264 by default; codec h265 or av1 also writes MP4. Optional frame boundaries use a half-open [startFrame, endFrameExclusive) range.',
   ].join(' '),
   input_schema: {
     type: 'object',
@@ -28,11 +29,11 @@ export const EXPORT_VIDEO_TOOL_SCHEMA: AgentToolSchema = {
       name: { type: 'string', description: 'Label for this export, returned as `name` and shown by list. It is not the file on disk: read the absolute path from `filePath`. Defaults to the timeline name.' },
       list: { type: 'boolean', description: 'List recent export jobs on this machine (all projects) with renderId, name, status and filePath. Starts no render; other arguments are ignored.' },
       format: { type: 'string', enum: ['video', 'audio'], description: 'Defaults to video.' },
-      codec: { type: 'string', enum: ['h264', 'vp8', 'prores', 'mp3', 'wav'], description: 'Video: h264 (default), vp8, or prores. Audio: mp3 (default) or wav.' },
+      codec: { type: 'string', enum: ['h264', 'h265', 'av1', 'vp8', 'prores', 'mp3', 'wav'], description: 'Video: h264 (default, plays everywhere), h265 (HEVC) or av1 in MP4, vp8, or prores. Audio: mp3 (default) or wav.' },
       encoder: {
         type: 'string',
-        enum: ['h264_amf', 'h264_nvenc', 'h264_qsv', 'h264_videotoolbox', 'h264_vaapi', 'libx264'],
-        description: 'Optional H.264 video encoder override (e.g. h264_amf for AMD GPU). Omit to use the auto-detected hardware GPU encoder.',
+        enum: [...ALL_VIDEO_ENCODERS],
+        description: 'Optional encoder override for h264, h265 or av1; it must match codec (e.g. h264_amf, hevc_amf or av1_amf for an AMD GPU). Omit to use the auto-detected hardware GPU encoder.',
       },
       resolution: { type: 'string', enum: ['480p', '720p', '1080p', '4k'], description: 'Video only. Scale by the short side; omit to use the timeline size.' },
       fps: { type: 'integer', description: 'Video only. Target frame rate, one of 24/25/30/50/60; omit to use the timeline fps.' },

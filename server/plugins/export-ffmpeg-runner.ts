@@ -2,11 +2,11 @@
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { freemem, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { H264_HARDWARE_MAX_DIMENSION } from '../../src/export/mediaSettings.ts';
+import { hardwareFrameBlocker, type VideoEncoderId } from '../../src/export/videoEncoders.ts';
 import type { TimelineState } from '../../src/editor/types.ts';
 import {
-  h264EncoderProfile, h264EncodingArgs, h264FilterChain, h264GlobalArgs, resolveH264TargetBitrate,
-  type H264Encoder, type H264EncoderOutcome,
+  h264EncoderProfile, h264EncodingArgs, h264FilterChain, h264GlobalArgs, isHardwareH264Encoder,
+  resolveH264TargetBitrate, softwareEncoderFor, type H264EncoderOutcome,
 } from '../media-acceleration.ts';
 import { ffmpegBin, ffprobeBin } from '../media-binaries.ts';
 import { spawnMediaProcess } from '../media-process.ts';
@@ -72,8 +72,8 @@ function run(command: string, args: string[], signal: AbortSignal, onOutput?: (t
 
 const GIB = 1024 ** 3;
 
-function encodeParallelism(encoder: H264Encoder, width: number, height: number): number {
-  if (encoder === 'libx264') return 1;
+function encodeParallelism(encoder: VideoEncoderId, width: number, height: number): number {
+  if (!isHardwareH264Encoder(encoder)) return 1;
   const free = freemem();
   if (free < 4 * GIB || width >= 3840 || height >= 2160) return 1;
   if (free < 8 * GIB) return 2;
@@ -252,7 +252,7 @@ interface EncodeContext {
   stills: readonly string[];
   /** printf-style path of the rendered overlay frames, numbered as on the overlay timeline. */
   overlaySequence: string;
-  encoder: H264Encoder;
+  encoder: VideoEncoderId;
   bitrate: number | undefined;
 }
 
@@ -403,7 +403,7 @@ export interface FastExportOptions {
   plan: FastExportPlan;
   state: TimelineState;
   output: string;
-  encoder: H264Encoder;
+  encoder: VideoEncoderId;
   videoBitrate?: number;
   onProgress?: (progress: number) => void;
   signal?: AbortSignal;
@@ -414,8 +414,8 @@ export async function runFfmpegFastExport({
   plan, state, output, encoder: requested, videoBitrate, onProgress, signal, renderStills = renderFastStills,
 }: FastExportOptions): Promise<H264EncoderOutcome> {
   const { width, height } = plan.output;
-  const oversized = requested !== 'libx264' && Math.max(width, height) > H264_HARDWARE_MAX_DIMENSION;
-  const encoder = oversized ? 'libx264' : requested;
+  const blocker = isHardwareH264Encoder(requested) ? hardwareFrameBlocker(requested, width, height) : undefined;
+  const encoder = blocker ? softwareEncoderFor(requested) : requested;
   // Named like a render lease so the temp GC spares it while this process lives (storage-cache-gc.ts).
   const work = await mkdtemp(join(tmpdir(), `occ-render-${process.pid}-`));
   const stop = new AbortController();
@@ -445,7 +445,7 @@ export async function runFfmpegFastExport({
         overlaySequence: plan.overlays.length
           ? await renderFastOverlays(state, plan.overlays, plan.overlayFrames, plan.scale, work, () => advance(1), active) : '',
         // Same policy as Remotion: hardware needs a bitrate target, software Auto is constant quality.
-        bitrate: videoBitrate ?? (encoder === 'libx264' ? undefined : resolveH264TargetBitrate({ width, height, fps: plan.targetFps })),
+        bitrate: videoBitrate ?? (isHardwareH264Encoder(encoder) ? resolveH264TargetBitrate({ width, height, fps: plan.targetFps }) : undefined),
       };
       await pool(chunks, encodeParallelism(encoder, width, height), (chunk, index) => encodeChunk(chunk, context, chunkFile(index), active, advance), () => stop.abort());
     };
@@ -481,7 +481,7 @@ export async function runFfmpegFastExport({
     onProgress?.(1);
     return {
       encoder: h264EncoderProfile(encoder),
-      ...(oversized ? { encoderFallbackReason: `${requested}: frame ${width}x${height} exceeds the hardware H.264 limit of ${H264_HARDWARE_MAX_DIMENSION}` } : {}),
+      ...(blocker ? { encoderFallbackReason: blocker } : {}),
     };
   } finally {
     stop.abort();
