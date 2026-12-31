@@ -152,6 +152,7 @@ export function isTimelineItem(value: unknown): value is TimelineItem {
     && optionalFinite(item.playbackRate) && (item.playbackRate === undefined || item.playbackRate > 0)
     && (item.normalizedAudioSrc === undefined || typeof item.normalizedAudioSrc === 'string')
     && optionalFinite(item.normalizedAudioStartFrame) && (item.normalizedAudioStartFrame === undefined || item.normalizedAudioStartFrame >= 0)
+    && (item.normalizeAudioPending === undefined || item.normalizeAudioPending === true)
     && (item.processedAudioSrc === undefined || typeof item.processedAudioSrc === 'string')
     && optionalFinite(item.volume) && (item.volume === undefined || (item.volume >= 0 && item.volume <= 2))
     && (item.backgroundFill === undefined || typeof item.backgroundFill === 'boolean')

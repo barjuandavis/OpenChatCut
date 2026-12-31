@@ -3,10 +3,12 @@ import type { MutableRefObject } from 'react';
 import {
   clearNormalizedAudioSelection,
   detectNormalizedSplitIds,
+  pendingNormalizeItems,
   runNormalizeAudioQueue,
   summarizeNormalizeAudioSelection,
   type NormalizeAudioQueueEntry,
 } from '../audio/normalizeAudioQueue';
+import { isNormalizeAudioOn } from '../audio/normalizeAudio';
 import type { NormalizeAudioControlProps } from '../components/inspector/InspectorTypes';
 import type { t as translate } from '../i18n/locale';
 import { showAppToast } from '../ui/appToast';
@@ -55,6 +57,8 @@ export function useEditorNormalizeAudio({
   const [errorState, setErrorState] = useState<{ selectionKey: string; message: string } | null>(null);
   const activeRunRef = useRef<ActiveRun | null>(null);
   const pendingQueueRef = useRef<NormalizeAudioQueueEntry[]>([]);
+  // Last version of each pending clip that was queued: a failed one waits for its next edit, not every render.
+  const attemptedRef = useRef<ReadonlyMap<string, TimelineItem>>(new Map());
   const prevSnapshotRef = useRef<{ projectId: string; timelineId: string; items: readonly TimelineItem[] }>({
     projectId,
     timelineId,
@@ -80,6 +84,7 @@ export function useEditorNormalizeAudio({
       if (activeRunRef.current) activeRunRef.current.cancelled = true;
       activeRunRef.current = null;
       pendingQueueRef.current = [];
+      attemptedRef.current = new Map();
       setQueue(null);
       setErrorState(null);
     };
@@ -128,7 +133,11 @@ export function useEditorNormalizeAudio({
         targetIds: entries,
         takePending: () => pendingQueueRef.current.splice(0, pendingQueueRef.current.length),
         getLiveState: () => stateRef.current,
-        commitItem: (id, src, startFrame) => commands.batch([{ type: 'setNormalizedAudio', id, src, startFrame }], 'Normalize audio'),
+        commitItem: (id, src, startFrame) => {
+          const live = stateRef.current.items.find((item) => item.id === id);
+          const refresh = live !== undefined && isNormalizeAudioOn(live);
+          commands.batch([{ type: 'setNormalizedAudio', id, src, startFrame, refresh }], 'Normalize audio');
+        },
         errorMessage: (reason) => reason === 'rejected'
           ? t('Clip is locked or cannot be updated.')
           : t('Clip changed. Try again.'),
@@ -168,7 +177,7 @@ export function useEditorNormalizeAudio({
           setErrorState({ selectionKey: originSelectionKey, message: msg });
           showAppToast(msg, { error: true });
         }
-      } else if (result.total > 1 && result.completed > 0) {
+      } else if (result.completed > 1) {
         showAppToast(t('Normalized audio for {n} clips', { n: result.completed }));
       }
     } finally {
@@ -180,11 +189,17 @@ export function useEditorNormalizeAudio({
   useEffect(() => {
     const prev = prevSnapshotRef.current;
     prevSnapshotRef.current = { projectId, timelineId, items: state.items };
-    if (prev.projectId !== projectId || prev.timelineId !== timelineId) return;
-    const splitIds = detectNormalizedSplitIds(prev.items, state.items);
-    if (!splitIds.length) return;
-    void enqueueNormalize(splitIds.map((id) => ({ id, force: true })));
-  }, [enqueueNormalize, projectId, state.items, timelineId]);
+    const sameTimeline = prev.projectId === projectId && prev.timelineId === timelineId;
+    const splitIds = sameTimeline ? detectNormalizedSplitIds(prev.items, state.items) : [];
+    // Pending clips come from the document, so opening a project or an undo picks them up too.
+    const attempted = attemptedRef.current;
+    const pending = pendingNormalizeItems({ items: state.items, tracks: state.tracks });
+    attemptedRef.current = new Map(pending.map((item) => [item.id, item]));
+    void enqueueNormalize([
+      ...splitIds.map((id) => ({ id, force: true })),
+      ...pending.filter((item) => attempted.get(item.id) !== item).map(({ id }) => ({ id })),
+    ]);
+  }, [enqueueNormalize, projectId, state.items, state.tracks, timelineId]);
 
   const onToggle = useCallback(async (items: readonly TimelineItem[], enabled: boolean) => {
     if (activeRunRef.current) return;

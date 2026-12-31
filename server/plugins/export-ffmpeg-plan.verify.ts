@@ -65,6 +65,9 @@ assert.deepEqual(shape(stacked(1)), [[0, 30, 'top']]);
 assert.deepEqual(shape(stacked(0.5)), [[0, 30, 'low+top']]);
 assert.equal(stacked(1).audio.length, 2, 'a hidden picture is still heard');
 
+// A clip still waiting for its normalized render exports its own sound, on the same fast path.
+assert.ok(eligible(timeline([clip('a', 0, 30, { normalizeAudioPending: true })])).audio[0]!.file.endsWith('a.mp4'));
+
 // Hidden tracks are skipped even when unsupported; muted tracks are seen, not heard.
 const hidden = eligible(timeline([clip('a', 0, 30), clip('x', 0, 30, { track: 'V2', kind: 'motion-graphic' })],
   { tracks: { V1: { kind: 'video', muted: true }, V2: { kind: 'video', hidden: true } } }));

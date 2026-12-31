@@ -145,6 +145,28 @@ const ownedReceipt: AudioRenderReceipt = {
   );
 }
 
+// 3b. A background refresh of normalization that was already on lands mid-render: the effect still commits.
+{
+  const state = makeState();
+  const withAudio = (patch: Partial<TimelineState['items'][number]>): TimelineState => ({
+    ...state, items: state.items.map((it, index) => index === 0 ? { ...it, ...patch } : it),
+  });
+  const refreshed = withAudio({ normalizedAudioSrc: '/media/uploads/refreshed.m4a' });
+  for (const before of [withAudio({ normalizeAudioPending: true }), withAudio({ normalizedAudioSrc: '/media/uploads/parent.m4a' })]) {
+    const committed: Array<string | undefined> = [];
+    await commitAudioRenderOrRollback({
+      type: 'setProcessedAudio',
+      before: before.items[0]!,
+      liveState: refreshed,
+      receipt: ownedReceipt,
+      commit: (src) => committed.push(src),
+      errorMessage: (r) => `err:${r}`,
+      rollbackMedia: async () => { throw new Error('must not delete the finished effect'); },
+    });
+    assert.deepEqual(committed, [ownedReceipt.src]);
+  }
+}
+
 // 4. Track locked mid-render (reducer no-op): rolls back owned upload and throws.
 {
   const state = makeState();

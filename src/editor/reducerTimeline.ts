@@ -14,8 +14,9 @@ import { remapSplitTimelineCaptionReferences } from '../captions/reconcileSource
 import { normalizationStale } from '../audio/normalizeAudio';
 
 // A normalized WAV carries one gain measured over the clip's audible window. Once an
-// edit lets the clip play audio outside that window, the gain can clip: untick it.
-function dropStaleNormalization(before: TimelineState, after: TimelineState): TimelineState {
+// edit lets the clip play audio outside that window, the gain can clip: drop the render but
+// keep the setting on, so useEditorNormalizeAudio renders the new window.
+function expireStaleNormalization(before: TimelineState, after: TimelineState): TimelineState {
   if (after.items === before.items || !after.items.some((item) => item.normalizedAudioSrc)) return after;
   const previous = new Map(before.items.map((item) => [item.id, item]));
   let changed = false;
@@ -24,7 +25,7 @@ function dropStaleNormalization(before: TimelineState, after: TimelineState): Ti
     if (!old || old === item || !item.normalizedAudioSrc
       || old.normalizedAudioSrc !== item.normalizedAudioSrc || !normalizationStale(old, item)) return item;
     changed = true;
-    return { ...item, normalizedAudioSrc: undefined, normalizedAudioStartFrame: undefined };
+    return { ...item, normalizedAudioSrc: undefined, normalizedAudioStartFrame: undefined, normalizeAudioPending: true as const };
   });
   return changed ? { ...after, items } : after;
 }
@@ -58,7 +59,7 @@ export function settleMagnets<T extends TimelineState>(before: T, edited: T): T 
 export const reduce = (s: TimelineState, a: Action): TimelineState => reduceStep(s, a, true);
 
 export function reduceStep(s: TimelineState, a: Action, magnetise: boolean): TimelineState {
-  const applied = dropStaleNormalization(s, fitTimelineItems(applyAction(s, a)));
+  const applied = expireStaleNormalization(s, fitTimelineItems(applyAction(s, a)));
   const guarded = OVERLAP_GUARDED_ACTIONS.has(a.type) && introducesTrackOverlap(s, applied)
     ? s
     : applied;

@@ -1,5 +1,6 @@
 import type { MediaAsset, ProjectDoc, Timeline, TimelineItem, TimelineState } from './types';
 import { activeTimeline } from './types';
+import { isNormalizeAudioOn } from '../audio/normalizeAudio';
 import { fitItemToDuration } from './clipFit';
 import { reconcileTransitions } from './transitionReconcile';
 import { sequenceGraphError, sequenceReferencesTo } from './sequenceGraph';
@@ -215,6 +216,7 @@ function projectReduceStep(p: ProjectDoc, a: AnyAction, magnetise: boolean): Pro
           const {
             normalizedAudioSrc: _normalizedAudioSrc,
             normalizedAudioStartFrame: _normalizedAudioStartFrame,
+            normalizeAudioPending: _normalizeAudioPending,
             processedAudioSrc: _processedAudioSrc,
             voiceCleanup: _voiceCleanup,
             denoisedSrc: _staleDenoisedSrc,
@@ -226,6 +228,8 @@ function projectReduceStep(p: ProjectDoc, a: AnyAction, magnetise: boolean): Pro
           return fitItemToDuration({
             ...sourceIndependent,
             ...timing,
+            // An import still relinks its clips when its transcode finishes, so the setting must survive.
+            ...(isNormalizeAudioOn(item) && (replacementKind === 'audio' || replacementKind === 'video') && { normalizeAudioPending: true as const }),
             sourceAssetId: asset.id,
             src: a.src,
             sourceRevision: nextAsset.sourceRevision,

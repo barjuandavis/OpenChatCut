@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import { FontFamilyPicker } from './FontFamilyPicker';
 import { TextEditorialControls } from './TextEditorialControls';
 import { textBackdropBorder, textBackdropColor, textBackdropRgba } from './textBackdrop';
+import { isNormalizeAudioOn } from '../../audio/normalizeAudio';
 import { theme } from '../../theme';
 import type { TimelineItem, TransitionItem, TransitionType, ZoomEffect, ZoomShape } from '../../editor/types';
 import { AUDIO_TRANSITION_ORDER, TRANSITION_LABELS, TRANSITION_ORDER, ZOOM_SHAPE_LABELS, ZOOM_SHAPE_ORDER } from '../../editor/types';
@@ -31,7 +32,7 @@ export function IsolateVoiceControl({
   const active = Boolean(item.denoisedSrc);
   const canApply = Boolean(item.src?.startsWith('/media/uploads/'));
   const hasVst3 = Boolean(item.processedAudioSrc && !item.voiceCleanup);
-  const hasNorm = Boolean(item.normalizedAudioSrc);
+  const hasNorm = isNormalizeAudioOn(item);
   const clearNotice = hasVst3 && hasNorm
     ? (active
       ? t('Changing or clearing voice isolation removes the rendered VST3 effect and audio normalization.')

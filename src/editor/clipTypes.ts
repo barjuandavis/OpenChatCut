@@ -257,6 +257,8 @@ export interface TimelineItem extends TranscriptCarrier {
   normalizedAudioSrc?: string;
   /** Source frame where `normalizedAudioSrc` begins (0 / undefined for legacy full-length WAVs). */
   normalizedAudioStartFrame?: number;
+  /** Normalize audio is on, but an edit outdated the render: a new one is due. Plays un-normalized until then. */
+  normalizeAudioPending?: true;
   /** source in-point (frames) for video/audio trimming or a nested sequence source window */
   srcInFrame?: number;
   /** fade in/out durations (frames): opacity ramp for visual clips, volume ramp

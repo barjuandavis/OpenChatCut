@@ -21,6 +21,11 @@ export function normalizedAudioOffsetFrame(
   return Math.max(0, item.normalizedAudioStartFrame!);
 }
 
+/** The user's Normalize audio setting: stays on while an edited clip waits for its new render. */
+export function isNormalizeAudioOn(item: Pick<TimelineItem, 'normalizedAudioSrc' | 'normalizeAudioPending'>): boolean {
+  return Boolean(item.normalizedAudioSrc || item.normalizeAudioPending);
+}
+
 export type AudioRenderActionType = 'setProcessedAudio' | 'setNormalizedAudio';
 
 export interface AudioRenderCommitDecision {
@@ -53,7 +58,9 @@ export function evaluateAudioRenderCommit(
   if (!live) return { ok: false, reason: 'deleted', rollback };
   const stale = live.src !== before.src
     || live.processedAudioSrc !== before.processedAudioSrc
-    || live.normalizedAudioSrc !== before.normalizedAudioSrc
+    // Effects render from the source and replace normalization, so its background refresh must not void them.
+    || (live.normalizedAudioSrc !== before.normalizedAudioSrc
+      && !(type === 'setProcessedAudio' && isNormalizeAudioOn(before)))
     || live.denoisedSrc !== before.denoisedSrc
     || live.denoiseStrength !== before.denoiseStrength
     || (type === 'setNormalizedAudio' && normalizationStale(before, live));
@@ -104,11 +111,14 @@ export async function commitAudioRenderOrRollback(options: {
   throw new Error(options.errorMessage(decision.reason ?? 'rejected'));
 }
 
+/** Cutting a sped-up clip leaves its unmoved end a rounding error past the old one. */
+const FRAME_EPSILON = 1e-6;
+
 /** True when `after` can play audio that a normalization measured on `before` never saw. */
 export function normalizationStale(before: TimelineItem, after: TimelineItem): boolean {
   return (before.playbackRate ?? 1) !== (after.playbackRate ?? 1)
-    || sourceFrameAt(after, 0) < sourceFrameAt(before, 0)
-    || sourceFrameAt(after, after.durationInFrames) > sourceFrameAt(before, before.durationInFrames)
+    || sourceFrameAt(after, 0) < sourceFrameAt(before, 0) - FRAME_EPSILON
+    || sourceFrameAt(after, after.durationInFrames) > sourceFrameAt(before, before.durationInFrames) + FRAME_EPSILON
     || before.transcript !== after.transcript || before.deletedWordIdx !== after.deletedWordIdx
     || before.silenceFrames !== after.silenceFrames || before.gapCapsMs !== after.gapCapsMs
     || before.transcriptPlayOrder !== after.transcriptPlayOrder || before.cutPadFrames !== after.cutPadFrames;
