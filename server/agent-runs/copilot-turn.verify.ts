@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { executeServerCopilotTurn } from './copilot-turn';
-import { createRunWithCapability, flushRunPersistence } from './store';
+import { executeServerCopilotTurn, type ServerCopilotTurnInput } from './copilot-turn';
+import { claimToolRequest, createRunWithCapability, deliverToolResult, flushRunPersistence } from './store';
 import { createAcceptanceLoop } from './acceptance-loop';
 import { ToolActivation } from '../../src/agent/tool-activation';
 import { ToolFailureTracker } from '../../src/agent/toolFailure';
@@ -15,21 +15,23 @@ const schemas: readonly AgentToolSchema[] = [
 ];
 const current = new ToolActivation(schemas, [], ['read_timeline']);
 assert.equal(current.schemas().length, 1, 'the fixture has a narrower active set');
-const run = createRunWithCapability({
+const makeRun = () => createRunWithCapability({
   projectId: 'copilot-budget-verify', sessionGeneration: 'gen-1',
   backend: 'copilot', provider: 'openai', model: 'auto',
 }).run;
+const makeInput = (run: ReturnType<typeof makeRun>): ServerCopilotTurnInput => ({
+  run, messages: [{ role: 'user', content: 'Read timeline.' }], instructions: 'Editor agent.',
+  schemas: current.schemas(), model: 'auto', askOnly: false, projectId: run.projectId,
+  maxInputTokens: 100_000, maxOutputTokens: 1_000, contextWindowTokens: 128_000,
+  contextWindowEstimated: false, signal: new AbortController().signal, requestIndex: 1,
+  activation: { current, tail: Promise.resolve(), followupText: null,
+    toolFailures: new ToolFailureTracker(), acceptance: createAcceptanceLoop(false, 3) },
+});
+const run = makeRun();
 let budgetedTokens = 0;
 let sentTools: CopilotTurnRequest['tools'] = [];
 try {
-  await executeServerCopilotTurn({
-    run, messages: [{ role: 'user', content: 'Read timeline.' }], instructions: 'Editor agent.',
-    schemas: current.schemas(), model: 'auto', askOnly: false, projectId: run.projectId,
-    maxInputTokens: 100_000, maxOutputTokens: 1_000, contextWindowTokens: 128_000,
-    contextWindowEstimated: false, signal: new AbortController().signal, requestIndex: 1,
-    activation: { current, tail: Promise.resolve(), followupText: null,
-      toolFailures: new ToolFailureTracker(), acceptance: createAcceptanceLoop(false, 3) },
-  }, {
+  await executeServerCopilotTurn(makeInput(run), {
     prepareContext: async (options) => {
       budgetedTokens = options.requestOverheadTokens ?? 0;
       return prepareContext(options);
@@ -51,4 +53,33 @@ try {
 } finally {
   await flushRunPersistence(run);
 }
-console.log('copilot-turn.verify: actual full tool payload drives budgeting and usage');
+// ── Text reaches the chat while a slow tool is still running ─────────────────
+{
+  const run = makeRun();
+  const streamed = (type: string): string => run.events
+    .filter((event) => event.type === type)
+    .map((event) => (event.data as { text: string }).text)
+    .join('');
+  await executeServerCopilotTurn(makeInput(run), {
+    runTurn: async (_request, emit) => {
+      emit({ type: 'thinking-delta', delta: 'Need the frames.' });
+      emit({ type: 'text-delta', delta: 'Checking the timeline.' });
+      emit({ type: 'tool-start', callId: 'slow', name: 'read_timeline', args: {} });
+      const deadline = Date.now() + 5_000;
+      while (!(streamed('text-delta') && streamed('thinking-delta')) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(streamed('text-delta'), 'Checking the timeline.', 'text is visible before the tool returns');
+      assert.equal(streamed('thinking-delta'), 'Need the frames.', 'thinking is visible before the tool returns');
+      const { argsDigest } = run.toolRequests.get('slow')!;
+      assert.equal(claimToolRequest(run, { toolCallId: 'slow', argsDigest, claimId: 'verify-claim' }), 'claimed');
+      assert.equal(deliverToolResult(run, 'slow', { ok: true }), true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      emit({ type: 'text-delta', delta: ' Done.' });
+      emit({ type: 'done' });
+    },
+  });
+  await flushRunPersistence(run);
+  assert.equal(streamed('text-delta'), 'Checking the timeline. Done.', 'early flushes neither drop nor repeat text');
+}
+console.log('copilot-turn.verify: full tool payload budgeting and mid-tool text flush passed');

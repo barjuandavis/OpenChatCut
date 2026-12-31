@@ -119,6 +119,34 @@ function sequence(events: readonly AntigravityTurnStreamEvent[]): ServerAntigrav
   assert.deepEqual(resultData.result, { items: [{ name: 'a.mp4' }] });
 }
 
+// ── Text reaches the chat while a slow tool is still running ─────────────────
+{
+  resetAntigravitySessionsForTest();
+  const run = makeRun();
+  const streamed = (type: string): string => run.events
+    .filter((event) => event.type === type)
+    .map((event) => (event.data as { text: string }).text)
+    .join('');
+  await executeServerAntigravityTurn(makeInput(run), {
+    runTurn: async (_request, emit) => {
+      emit({ type: 'thinking-delta', delta: 'Need the frames.' });
+      emit({ type: 'text-delta', delta: 'Checking the timeline.' });
+      emit({ type: 'tool-start', callId: 'slow', name: 'mcp__openchatcut-builtin__view_timeline_frames', args: {} });
+      const deadline = Date.now() + 5_000;
+      while (!(streamed('text-delta') && streamed('thinking-delta')) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(streamed('text-delta'), 'Checking the timeline.', 'text is visible before the tool returns');
+      assert.equal(streamed('thinking-delta'), 'Need the frames.', 'thinking is visible before the tool returns');
+      emit({ type: 'tool-end', callId: 'slow', name: 'mcp__openchatcut-builtin__view_timeline_frames', args: {}, result: 'ok', success: true });
+      emit({ type: 'text-delta', delta: ' Done.' });
+      emit({ type: 'done' });
+    },
+  });
+  await flushRunPersistence(run);
+  assert.equal(streamed('text-delta'), 'Checking the timeline. Done.', 'early flushes neither drop nor repeat text');
+}
+
 // ── Large MCP result compaction ───────────────────────────────────────────────
 {
   resetAntigravitySessionsForTest();

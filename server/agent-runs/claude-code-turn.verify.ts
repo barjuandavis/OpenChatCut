@@ -158,7 +158,7 @@ function sequence(events: readonly ClaudeCodeTurnStreamEvent[]): ServerClaudeCod
       emit({ type: 'text-delta', delta: 'Checking the timeline.' });
       emit({ type: 'tool-start', callId: 'slow', name: 'mcp__openchatcut__view_timeline_frames', args: {} });
       const deadline = Date.now() + 5_000;
-      while (!streamed('text-delta') && Date.now() < deadline) {
+      while (!(streamed('text-delta') && streamed('thinking-delta')) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       assert.equal(streamed('text-delta'), 'Checking the timeline.', 'text is visible before the tool returns');

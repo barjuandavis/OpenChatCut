@@ -266,6 +266,11 @@ export async function executeServerAntigravityTurn(
     }
   };
 
+  // Show short replies while a slow tool runs. Same interval as collectServerText.
+  const flushTimer = setInterval(() => {
+    pending = flushTextEvents(input.run, pending, true);
+    pendingThinking = flushThinkingEvents(input.run, pendingThinking, true);
+  }, 2_000);
   await attempt(resumeSessionId);
   if (resumeSessionId && !input.signal.aborted && !text && !toolHistory.length && (!done || errorMessage !== null)) {
     forgetAntigravitySession(resumeKey);
@@ -276,6 +281,7 @@ export async function executeServerAntigravityTurn(
     pendingArgs.clear();
     await attempt(null);
   }
+  clearInterval(flushTimer);
   if (turnError || errorMessage || !done) forgetAntigravitySession(resumeKey);
   else if (acpSessionId) rememberAntigravitySession(resumeKey, acpSessionId);
 

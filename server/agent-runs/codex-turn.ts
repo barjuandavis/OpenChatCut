@@ -266,6 +266,11 @@ export async function executeServerCodexTurn(
   let turnError: unknown = null;
   const timeoutMs = deps.timeoutMs ?? CODEX_TURN_TIMEOUT_MS;
   const timer = setTimeout(() => stop(new Error(`Codex turn timed out after ${Math.round(timeoutMs / 1000)}s.`)), timeoutMs);
+  // Show short replies while a slow tool runs. Same interval as collectServerText.
+  const flushTimer = setInterval(() => {
+    pending = flushTextEvents(input.run, pending, true);
+    pendingThinking = flushThinkingEvents(input.run, pendingThinking, true);
+  }, 2_000);
   try {
     if (input.signal.aborted) relayAbort();
     // Register the stop race before starting the runner: abort/fatal errors
@@ -288,6 +293,7 @@ export async function executeServerCodexTurn(
     turnError = error;
   } finally {
     clearTimeout(timer);
+    clearInterval(flushTimer);
     input.signal.removeEventListener('abort', relayAbort);
     open = false;
     dispatch.close();

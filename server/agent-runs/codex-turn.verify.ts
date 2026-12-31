@@ -177,6 +177,35 @@ function sequence(events: readonly CodexTurnStreamEvent[]): ServerCodexTurnDeps 
   }
 }
 
+// ── Text reaches the chat while a slow tool is still running ─────────────────
+{
+  const run = makeRun();
+  const streamed = (type: string): string => run.events
+    .filter((event) => event.type === type)
+    .map((event) => (event.data as { text: string }).text)
+    .join('');
+  await executeServerCodexTurn(makeInput(run), {
+    settleToolResult: () => 'ok',
+    runTurn: async (_request, emit) => {
+      emit({ type: 'thinking-delta', delta: 'Need the frames.' });
+      emit({ type: 'text-delta', delta: 'Checking the timeline.' });
+      emit({ type: 'tool-start', callId: 'slow', name: searchMediaSchema.name, args: { query: 'clips' } });
+      const deadline = Date.now() + 5_000;
+      while (!(streamed('text-delta') && streamed('thinking-delta')) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(streamed('text-delta'), 'Checking the timeline.', 'text is visible before the tool returns');
+      assert.equal(streamed('thinking-delta'), 'Need the frames.', 'thinking is visible before the tool returns');
+      await deliverWhenRequested(run, 'slow', { items: [] });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      emit({ type: 'text-delta', delta: ' Done.' });
+      emit({ type: 'done' });
+    },
+  });
+  await flushRunPersistence(run);
+  assert.equal(streamed('text-delta'), 'Checking the timeline. Done.', 'early flushes neither drop nor repeat text');
+}
+
 // ── Delayed canonical tool remains registered with Codex ────────────────────
 {
   const run = makeRun();

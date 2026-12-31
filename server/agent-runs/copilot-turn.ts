@@ -238,12 +238,18 @@ export async function executeServerCopilotTurn(
     text: '', pending: '', pendingThinking: '', done: false, errorMessage: null, toolHistory: [],
   };
   pushRunEvent(input.run, 'text-start', {});
+  // Show short replies while a slow tool runs. Same interval as collectServerText.
+  const flushTimer = setInterval(() => {
+    state.pending = flushTextEvents(input.run, state.pending, true);
+    state.pendingThinking = flushThinkingEvents(input.run, state.pendingThinking, true);
+  }, 2_000);
   try {
     await (deps.runTurn ?? runServerCopilotTurn)(
       copilotRunRequest(input, prepared.messages, requestId, tools),
       copilotEventReceiver(input, prepared, state, requestId, schemas, tools), input.signal,
     );
   } finally {
+    clearInterval(flushTimer);
     flushTextEvents(input.run, state.pending, true);
     flushThinkingEvents(input.run, state.pendingThinking, true);
     pushRunEvent(input.run, 'text-end', serverRunTextMetadata(state.text));
