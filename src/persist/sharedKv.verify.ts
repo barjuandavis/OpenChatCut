@@ -505,8 +505,9 @@ try {
     installGlobal('window', { openChatCutDesktop: {
       projectStore: async (request: unknown) => {
         const input = request as {
-          operation: string; key: string; value: unknown; ownershipEpoch: number; entries: Record<string, unknown>;
+          operation: string; key: string; value: unknown; valueJson?: string; ownershipEpoch: number; entries: Record<string, unknown>;
         };
+        if (input.valueJson !== undefined) input.value = JSON.parse(input.valueJson);
         if (down) throw new Error('offline');
         if (input.operation === 'entry') return { found: Object.hasOwn(srv, input.key), value: srv[input.key] };
         if (input.operation === 'keys') return { keys: Object.keys(srv) };
@@ -520,7 +521,7 @@ try {
           const { epoch } = srv[ownershipKey] as { epoch: number };
           if (epoch !== input.ownershipEpoch) return { accepted: false, found: true, value: srv[key] };
           srv[key] = input.value;
-          return { accepted: true, found: true, value: input.value, currentRevision: `r-${JSON.stringify(input.value).length}`, ownershipEpoch: epoch };
+          return { accepted: true, found: true, currentRevision: `r-${JSON.stringify(input.value).length}`, ownershipEpoch: epoch };
         }
         throw new Error(`unexpected ${input.operation}`);
       },
@@ -547,6 +548,8 @@ try {
     assert.equal(kvRemoteMode(), 'local');
     await kvSet(key, docNamed('retried'));
     assert.deepEqual(srv[key], docNamed('retried'), 'the next save reaches the server at once');
+    assert.deepEqual(await kvGet(key), docNamed('retried'), 'an acknowledged save is cached without being sent back');
+    assert.deepEqual(local.get(key), docNamed('retried'));
     assert.equal(kvRemoteMode(), 'remote', 'an accepted save turns remote sync back on');
     assert.notEqual(browserProjectOwnership('owned')?.baseRevision, 'r0', 'the accepted revision is adopted');
     assert.equal(local.has(PENDING_KEYS_KEY), false);

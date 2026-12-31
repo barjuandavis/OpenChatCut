@@ -1,5 +1,5 @@
 import type { ProjectDoc } from '../editor/types';
-import { compactProjectDocForStorage, hydrateProjectDocFromStorage } from '../../shared/project-storage-codec';
+import { encodeStoredKvValue } from '../../shared/project-storage-codec';
 
 export interface ProjectMeta {
   id: string;
@@ -43,35 +43,20 @@ interface ProjectSaveState {
   blocked?: unknown;
 }
 
+/** `json` is the snapshot: `doc` as it was when the save was requested, encoded for storage. */
 type PersistProjectSnapshot = (
   projectId: string,
-  snapshot: ProjectDoc,
+  doc: ProjectDoc,
+  json: string,
 ) => Promise<{ saved: boolean; indexUpdated: boolean }>;
-
-/** Clone the compact form, so clips with equal transcripts share one array in the snapshot. What
- * leaves the renderer (contextBridge, then IPC) is copied word by word for every distinct array. */
-function immutableProjectSnapshot(doc: ProjectDoc): ProjectDoc {
-  const compact = compactProjectDocForStorage(doc);
-  try {
-    return hydrateProjectDocFromStorage(structuredClone(compact));
-  } catch {
-    return hydrateProjectDocFromStorage(JSON.parse(JSON.stringify(compact)) as ProjectDoc);
-  }
-}
 
 /** Serializes immutable project snapshots and retains the latest write outcome. */
 export class SaveCoordinator {
   private readonly states = new Map<string, ProjectSaveState>();
   private readonly persist: PersistProjectSnapshot;
-  private readonly snapshot: (doc: ProjectDoc) => ProjectDoc;
 
-
-  constructor(
-    persist: PersistProjectSnapshot,
-    snapshot: (doc: ProjectDoc) => ProjectDoc = immutableProjectSnapshot,
-  ) {
+  constructor(persist: PersistProjectSnapshot) {
     this.persist = persist;
-    this.snapshot = snapshot;
   }
 
   private stateFor(projectId: string): ProjectSaveState {
@@ -86,7 +71,8 @@ export class SaveCoordinator {
   private async persistRevision(
     state: ProjectSaveState,
     projectId: string,
-    snapshot: ProjectDoc,
+    doc: ProjectDoc,
+    json: string,
     revision: number,
     epoch: number,
   ): Promise<ProjectSaveResult> {
@@ -94,7 +80,7 @@ export class SaveCoordinator {
       return { projectId, revision, epoch, status: 'superseded', saved: false, indexUpdated: false };
     }
     try {
-      const persisted = await this.persist(projectId, snapshot);
+      const persisted = await this.persist(projectId, doc, json);
       if (!persisted.saved) {
         return {
           projectId, revision, epoch, status: 'failed', saved: false,
@@ -120,12 +106,13 @@ export class SaveCoordinator {
         saved: false, indexUpdated: false, error: state.blocked,
       });
     }
-    const snapshot = this.snapshot(doc);
+    // Text is an immutable snapshot, and what the store takes: a clone would only be copied again.
+    const json = encodeStoredKvValue(`project:${projectId}`, doc);
     const revision = ++state.nextRevision;
     const epoch = state.epoch;
     state.pending += 1;
     const result = state.tail.then(() =>
-      this.persistRevision(state, projectId, snapshot, revision, epoch));
+      this.persistRevision(state, projectId, doc, json, revision, epoch));
     state.tail = result.then((value) => {
       state.lastResult = value;
       state.pending -= 1;

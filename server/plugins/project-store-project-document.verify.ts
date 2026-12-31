@@ -37,7 +37,10 @@ const store: LockedProjectStore = {
     ? { found: true, value: entries.get(key) }
     : { found: false },
   writeEntry: async (key, value) => { entries.set(key, value); },
-  writeEntryExact: async (key, value) => { entries.set(key, value); },
+  knownProjectRevision: () => undefined,
+  writeProject: async (key, doc, _revision, ownership = {}) => {
+    for (const [name, value] of Object.entries({ [key]: doc, ...ownership })) entries.set(name, value);
+  },
   removeEntry: async (key) => { entries.delete(key); },
 };
 const compareAndSwap = createProjectDocumentStoreOperation(async (work) => work(store));

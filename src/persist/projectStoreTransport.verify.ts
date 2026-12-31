@@ -185,6 +185,32 @@ try {
   });
   assert.deepEqual(ipcRequest, { operation: 'entry', key: 'projects' });
 
+  // contextBridge copies objects node by node, so document rows cross it as text both ways.
+  const transcript = [{ id: 'w', text: 'hi', start: 0, end: 1 }];
+  const document = {
+    version: 1, assets: [{ id: 'a', transcript }],
+    timelines: [{ items: [{ id: 'c', sourceAssetId: 'a', transcript }] }],
+  };
+  const documentWrite = { operation: 'project-document-write', key: 'project:p', expectedRevision: null } as const;
+  await requestProjectStore({ ...documentWrite, value: document });
+  const { valueJson, ...envelope } = ipcRequest as unknown as { valueJson: string };
+  assert.deepEqual(envelope, documentWrite);
+  assert.equal((JSON.parse(valueJson) as typeof document).timelines[0]!.items[0]!.transcript, undefined, 'stored form');
+  await requestProjectStore({ ...documentWrite, value: 'changed since' }, valueJson);
+  assert.deepEqual(ipcRequest, { ...documentWrite, valueJson }, 'text taken earlier is sent as it is');
+  await requestProjectStore({ operation: 'set', key: 'version:p:1-m-v', value: { id: 'v', doc: document } });
+  assert.equal(typeof (ipcRequest as { valueJson?: unknown }).valueJson, 'string');
+  await requestProjectStore({ operation: 'set', key: 'setting', value: { a: 1 } });
+  assert.deepEqual(ipcRequest, { operation: 'set', key: 'setting', value: { a: 1 } }, 'other rows are unchanged');
+  globals.window = { openChatCutDesktop: { projectStore: async () => ({ found: true, valueJson }) } };
+  assert.deepEqual(await requestProjectStore({ operation: 'entry', key: 'project:p' }), { found: true, value: document });
+  globals.window = {};
+  globalThis.fetch = httpFetchMock;
+  calls.length = 0;
+  await requestProjectStore({ ...documentWrite, value: 'changed since' }, valueJson);
+  assert.deepEqual(JSON.parse(String(calls[0]!.init?.body)), { ...documentWrite, value: JSON.parse(valueJson) },
+    'over HTTP the same text is the request value');
+
   // Editor bootstrap only returns the MCP token (no editor credential).
   const { editorBootstrapInfo, invalidateEditorBootstrapInfo } = await loadEditorCredential();
   let credentialCalls = 0;

@@ -1,6 +1,10 @@
-import type {
-  ProjectStoreRequest,
-  ProjectStoreResponse,
+import { decodeStoredKvValue, encodeStoredKvValue } from '../../shared/project-storage-codec';
+import {
+  isProjectDocumentRow,
+  type ProjectStoreIpcRequest,
+  type ProjectStoreIpcResponse,
+  type ProjectStoreRequest,
+  type ProjectStoreResponse,
 } from '../../shared/project-store-transport';
 
 const API_PATH = '/api/project-store';
@@ -9,7 +13,7 @@ const PROJECT_OWNERSHIP_READY_TIMEOUT_MS = 15_000;
 const browserOwnershipWaiters = new Map<string, Set<BrowserProjectOwnershipWaiter>>();
 
 interface DesktopProjectStoreTransport {
-  projectStore(request: ProjectStoreRequest): Promise<ProjectStoreResponse>;
+  projectStore(request: ProjectStoreIpcRequest): Promise<ProjectStoreIpcResponse>;
 }
 
 export interface BrowserProjectOwnership {
@@ -119,7 +123,7 @@ function postJson(
   return { ...init, method: 'POST', body: JSON.stringify(value) };
 }
 
-async function requestHttp(request: ProjectStoreRequest): Promise<ProjectStoreResponse> {
+async function requestHttp(request: ProjectStoreRequest, valueJson?: string): Promise<ProjectStoreResponse> {
   const headers: Record<string, string> = {};
   let path = '';
   let init: RequestInit = { cache: 'no-store', headers };
@@ -159,7 +163,8 @@ async function requestHttp(request: ProjectStoreRequest): Promise<ProjectStoreRe
       break;
     case 'project-document-write':
       path = '/project-document/write';
-      init = postJson(init, headers, request);
+      init = postJson(init, headers, valueJson === undefined ? request : { ...request, value: undefined });
+      if (valueJson !== undefined) init.body = `${String(init.body).slice(0, -1)},"value":${valueJson}}`;
       break;
     case 'agent-run-lease':
       path = '/agent-runtime/lease';
@@ -220,11 +225,33 @@ async function requestHttp(request: ProjectStoreRequest): Promise<ProjectStoreRe
   return response.json() as Promise<ProjectStoreResponse>;
 }
 
+async function requestDesktop(
+  desktop: DesktopProjectStoreTransport,
+  request: ProjectStoreRequest,
+  valueJson?: string,
+): Promise<ProjectStoreResponse> {
+  if (!('key' in request) || !isProjectDocumentRow(request.key)) {
+    return await desktop.projectStore(request) as ProjectStoreResponse;
+  }
+  const { key } = request;
+  let message: ProjectStoreIpcRequest = request;
+  if ('value' in request) {
+    const { value, ...rest } = request;
+    message = { ...rest, valueJson: valueJson ?? encodeStoredKvValue(key, value) };
+  }
+  const response = await desktop.projectStore(message);
+  return 'valueJson' in response && response.valueJson !== undefined
+    ? { found: true, value: decodeStoredKvValue(key, response.valueJson) }
+    : response as ProjectStoreResponse;
+}
+
+/** `valueJson` is the encoded `request.value` of a document write, when the caller already has it. */
 export async function requestProjectStore(
   request: ProjectStoreRequest,
+  valueJson?: string,
 ): Promise<ProjectStoreResponse> {
   const desktop = desktopTransport();
-  return desktop ? desktop.projectStore(request) : requestHttp(request);
+  return desktop ? requestDesktop(desktop, request, valueJson) : requestHttp(request, valueJson);
 }
 
 /** Fetch helper for editor-side HTTP endpoints (bootstrap, storage

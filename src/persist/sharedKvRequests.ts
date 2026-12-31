@@ -67,7 +67,9 @@ export function validMutationResponse(value: unknown): value is ProjectStoreMuta
 }
 
 function validProjectDocumentMutation(value: unknown): value is ProjectDocumentMutationResponse {
-  if (!isRecord(value) || !validMutationResponse(value)) return false;
+  if (!isRecord(value)) return false;
+  // An accepted write need not send the document back.
+  if (value.accepted === true ? typeof value.found !== 'boolean' : !validMutationResponse(value)) return false;
   const currentRevision = value.currentRevision;
   const ownershipEpoch = value.ownershipEpoch;
   return (currentRevision === undefined || typeof currentRevision === 'string')
@@ -75,8 +77,10 @@ function validProjectDocumentMutation(value: unknown): value is ProjectDocumentM
       || (typeof ownershipEpoch === 'number' && Number.isSafeInteger(ownershipEpoch) && ownershipEpoch >= 1));
 }
 
-export async function requestProjectDocumentMutation(request: DocumentWrite): Promise<ProjectDocumentMutationResponse> {
-  const value = await requestProjectStore(request);
+export async function requestProjectDocumentMutation(
+  request: DocumentWrite, valueJson?: string,
+): Promise<ProjectDocumentMutationResponse> {
+  const value = await requestProjectStore(request, valueJson);
   if (!validProjectDocumentMutation(value)) throw new Error('invalid project document mutation response');
   return value;
 }

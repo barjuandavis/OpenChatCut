@@ -13,6 +13,7 @@ import type {
   ProjectStoreRequest,
   ProjectStoreResponse,
 } from '../../shared/project-store-transport';
+import { decodeStoredKvValue } from '../../shared/project-storage-codec';
 import { projectIdFromProjectStoreKey } from '../../shared/project-store-validation';
 import {
   configureLocalKvBackend, freshCache, hasIdb, injectedBackend,
@@ -299,9 +300,16 @@ export async function kvGet<T>(key: string): Promise<T | undefined> {
   return localGet<T>(key);
 }
 
-async function setProjectDocument(key: string, value: unknown): Promise<void> {
+/** Save a project document from `json`, its encoded form when the save was requested. */
+export async function kvSetProjectDocument(key: string, value: unknown, json: string): Promise<void> {
+  await ready();
+  await setProjectDocument(key, value, json);
+}
+
+async function setProjectDocument(key: string, value: unknown, json?: string): Promise<void> {
+  const localCopy = (): unknown => (json === undefined ? value : decodeStoredKvValue(key, json));
   if (injectedBackend || !canSync()) {
-    await localSet(key, value);
+    await localSet(key, localCopy());
     if (!injectedBackend) await markPendingKey(key);
     return;
   }
@@ -312,7 +320,7 @@ async function setProjectDocument(key: string, value: unknown): Promise<void> {
   // ownership the server is still tried first: only an owned write can land the
   // edits in the original project, a later merge would fork a recovery copy.
   const saveOffline = async (): Promise<void> => {
-    await localSet(key, value);
+    await localSet(key, localCopy());
     await markPendingKey(key);
   };
   if (offline && !ownership) return saveOffline();
@@ -332,7 +340,7 @@ async function setProjectDocument(key: string, value: unknown): Promise<void> {
     : { operation: 'project-document-write', key, expectedRevision: null, value };
   let result: ProjectDocumentMutationResponse;
   try {
-    result = await requestProjectDocumentMutation(request);
+    result = await requestProjectDocumentMutation(request, json);
   } catch (error) {
     await disableRemote();
     // A 4xx is an answer, not an outage: report it like an online save would.
@@ -354,7 +362,7 @@ async function setProjectDocument(key: string, value: unknown): Promise<void> {
     }
     advanceBrowserProjectOwnership(ownership, result.currentRevision);
   }
-  await cacheMutation(key, result);
+  await cacheMutation(key, { ...result, value });
   await clearPendingKey(key);
   if (offline) await reconnect();
 }

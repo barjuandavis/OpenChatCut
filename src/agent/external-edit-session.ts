@@ -173,6 +173,7 @@ export function revisionOf(doc: ProjectDoc): string {
   return rememberRevision(doc, hash);
 }
 
+const REVISION_SLICE_MS = 10;
 /** Roughly 5 ms of hashing. */
 const REVISION_SLICE_CHARS = 4_000_000;
 
@@ -181,6 +182,18 @@ const REVISION_SLICE_CHARS = 4_000_000;
 export async function revisionOfInSlices(doc: ProjectDoc, tick: () => Promise<unknown>): Promise<string> {
   const cached = revisionCache.get(doc);
   if (cached !== undefined) return cached;
+  // Clips can each hold their own transcript, so those are spelled out a few at a time first.
+  const arrayCache = new Map<readonly unknown[], string>();
+  let sliceEnd = performance.now() + REVISION_SLICE_MS;
+  for (const list of [doc.assets, ...doc.timelines.map((timeline) => timeline.items)]) {
+    for (const { transcript } of list ?? []) {
+      if (!transcript || transcript.length < 32 || arrayCache.has(transcript)) continue;
+      canonicalStringOf(transcript, arrayCache);
+      if (performance.now() < sliceEnd) continue;
+      await tick();
+      sliceEnd = performance.now() + REVISION_SLICE_MS;
+    }
+  }
   // A shared array repeats as the same string, so this holds references, not 50+ MB of text.
   // ponytail: one piece is never split; do that if a single transcript reaches tens of MB.
   const slices: string[][] = [[]];
@@ -192,7 +205,7 @@ export async function revisionOfInSlices(doc: ProjectDoc, tick: () => Promise<un
     }
     slices.at(-1)!.push(text);
     sliced += text.length;
-  }, new Map());
+  }, arrayCache);
   let hash = 0x811c9dc5;
   for (const slice of slices) {
     await tick();

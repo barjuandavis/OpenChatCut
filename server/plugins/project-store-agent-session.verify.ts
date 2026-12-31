@@ -21,7 +21,8 @@ const store: LockedProjectStore = {
     : { found: false },
   writeEntry: async (key, value) => { entries.set(key, value); },
   writeAgentRuntimeExact: async (key, value) => { entries.set(key, value); },
-  writeEntryExact: async (key, value) => { entries.set(key, value); },
+  knownProjectRevision: () => undefined,
+  writeProject: async (key, doc) => { entries.set(key, doc); },
   removeEntry: async (key) => { removed.push(key); entries.delete(key); },
 };
 let lockTail = Promise.resolve();

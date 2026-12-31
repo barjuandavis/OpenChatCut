@@ -1,6 +1,10 @@
+import { setImmediate as nextTick } from 'node:timers/promises';
 import { runProjectMigrations } from '../../src/persist/migrations/index.ts';
-import { revisionOf } from '../../src/agent/external-edit-session.ts';
+import { revisionOfInSlices } from '../../src/agent/external-edit-session.ts';
 import type { ProjectDoc } from '../../src/editor/types.ts';
+import { timePerfSpan } from '../perf-store.ts';
+import { rememberProjectRevision } from '../plugins/project-store-locked.ts';
+import { sqliteProjectRowsStamp } from '../storage/sqlite-store.ts';
 import {
   getStoredEntry,
   withSerializedProjectStore,
@@ -45,7 +49,8 @@ export interface ProjectEditLockStatus {
 }
 
 export type OwnershipRenewResult =
-  | { status: 'renewed'; claim: ProjectEditOwnershipClaim; doc: ProjectDoc }
+  /** A browser holds its own document, so only an offline owner is sure to get it. */
+  | { status: 'renewed'; claim: ProjectEditOwnershipClaim; doc?: ProjectDoc }
   | { status: 'stale' | 'blocked' };
 
 
@@ -64,9 +69,16 @@ async function storedProject(
   store: LockedProjectStore,
   projectId: string,
 ): Promise<{ doc: ProjectDoc; revision: string } | null> {
-  const entry = await store.readEntry(`project:${projectId}`);
+  const key = `project:${projectId}`;
+  const stamp = sqliteProjectRowsStamp();
+  const entry = await store.readEntry(key);
+  // In the desktop app this is Electron's main process, so yield between the heavy steps.
+  await nextTick();
   const doc = entry.found ? normalizedProject(entry.value) : null;
-  return doc ? { doc, revision: revisionOf(doc) } : null;
+  if (!doc) return null;
+  const revision = await revisionOfInSlices(doc, nextTick);
+  rememberProjectRevision(key, stamp, revision);
+  return { doc, revision };
 }
 
 export async function claimBrowserProjectOwnership(
@@ -161,7 +173,8 @@ export async function renewProjectEditOwnership(
   claim: ProjectEditOwnershipClaim,
   _baseRevision = claim.baseRevision,
 ): Promise<OwnershipRenewResult> {
-  return withSerializedProjectStore(async (store) => {
+  // Timed here because the profiler skips the long polls that renew an idle editor's lease.
+  return timePerfSpan({ cat: 'project-store', op: 'ownership-renew' }, () => withSerializedProjectStore(async (store) => {
     const ownership = await store.readEntry(projectEditOwnershipKey(claim.projectId));
     if (ownershipCompatibility(ownership, claim.projectId) === 'blocked') return { status: 'blocked' };
     const current = parseProjectEditOwnership(ownership.value, claim.projectId);
@@ -170,7 +183,11 @@ export async function renewProjectEditOwnership(
       || current.ownerId !== claim.ownerId
       || current.epoch !== claim.epoch
       || current.leaseExpiresAt <= Date.now()) return { status: 'stale' };
-    const project = await storedProject(store, claim.projectId);
+    // An idle editor renews every few seconds: reading and hashing its whole project each time
+    // held the main process for over 100 ms.
+    const revision = claim.ownerKind === 'browser'
+      ? store.knownProjectRevision(`project:${claim.projectId}`) : undefined;
+    const project = revision ? { revision, doc: undefined } : await storedProject(store, claim.projectId);
     if (!project || current.baseRevision !== project.revision) return { status: 'stale' };
     const renewed = { ...claim, baseRevision: project.revision };
     await store.writeEntry(
@@ -178,7 +195,7 @@ export async function renewProjectEditOwnership(
       renewedProjectEditOwnership(renewed, project.revision),
     );
     return { status: 'renewed', claim: renewed, doc: project.doc };
-  });
+  }));
 }
 
 export async function releaseProjectEditOwnership(claim: ProjectEditOwnershipClaim): Promise<void> {

@@ -1,5 +1,10 @@
 export const PROJECT_STORE_CHANNEL = 'openchatcut:project-store';
 
+/** Rows that hold a whole project document. Desktop IPC carries them as their stored JSON text
+ * (`valueJson`): contextBridge copies an object graph node by node, which froze the editor for
+ * ~110 ms per direction on a long transcript, but passes a string as it is. */
+export const isProjectDocumentRow = (key: string): boolean => /^(?:project|version):/.test(key);
+
 export type AgentRunLeaseAction = 'claim' | 'renew' | 'release' | 'check';
 export type ExportRecoveryLeaseAction =
   | 'claim' | 'renew' | 'release' | 'check' | 'retire'
@@ -138,3 +143,8 @@ export type ProjectStoreResponse =
   | { ok: true }
   | ProjectStoreMutationResponse
   | { semanticVectors: unknown };
+
+export type ProjectStoreIpcRequest =
+  | ProjectStoreRequest
+  | { operation: string; key: string; valueJson: string };
+export type ProjectStoreIpcResponse = ProjectStoreResponse | { found: boolean; valueJson?: string };

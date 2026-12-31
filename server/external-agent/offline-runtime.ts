@@ -192,7 +192,7 @@ export class OfflineExternalEditRuntime {
       );
     }
     this.ownership = renewed.claim;
-    this.baseDoc = renewed.doc;
+    if (renewed.doc) this.baseDoc = renewed.doc;
   }
 
   private async begin(
