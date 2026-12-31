@@ -2,7 +2,7 @@
 import { cpus, freemem, totalmem } from 'node:os';
 import { roundMs, type PerfMetaRecord } from '../../shared/perf-profiler.ts';
 import { exportFailureFrom } from '../../src/export/exportFailure.ts';
-import { getPerfRecorder, recordPerfMeta, recordPerfSample, timePerfSpan } from '../perf-store.ts';
+import { getPerfRecorder, recordPerfMeta, recordPerfSample, recordPerfSpan, timePerfSpan } from '../perf-store.ts';
 import type { ExportPlan } from './export-plan.ts';
 
 const SAMPLE_MS = 5_000;
@@ -43,21 +43,37 @@ function sampleLoad(): void {
   }
 }
 
+const exportMeta = (plan: ExportPlan, renderId: string): PerfMetaRecord => ({
+  renderId,
+  codec: plan.media.codec,
+  encoder: plan.encoder ?? null,
+  frames: plan.totalFrames,
+  fps: plan.format === 'video' ? plan.retimeFps ?? plan.state.fps : null,
+  mediaSec: plan.durationSeconds,
+});
+
+/** An export that was cancelled or failed while it waited for its turn. */
+export function recordQueuedExportFailure(plan: ExportPlan, renderId: string, waitMs: number, failure: string): void {
+  recordPerfSpan({
+    layer: 'server', cat: 'export', op: 'export.job', durMs: 0, waitMs, ok: false, meta: { ...exportMeta(plan, renderId), failure },
+  });
+}
+
+export interface ProfileExportOptions {
+  waitMs: number;
+  signal: AbortSignal;
+  /** Failure code of an error that does not carry its own. */
+  failureCode: string;
+}
+
 /** Record the start, outcome and machine load of one server export. `work` may add to `meta`. */
 export async function profileExport<T>(
   plan: ExportPlan,
   renderId: string,
+  { waitMs, signal, failureCode }: ProfileExportOptions,
   work: (meta: PerfMetaRecord) => Promise<T>,
-  waitMs?: number,
 ): Promise<T> {
-  const meta: PerfMetaRecord = {
-    renderId,
-    codec: plan.media.codec,
-    encoder: plan.encoder ?? null,
-    frames: plan.totalFrames,
-    fps: plan.format === 'video' ? plan.retimeFps ?? plan.state.fps : null,
-    mediaSec: plan.durationSeconds,
-  };
+  const meta = exportMeta(plan, renderId);
   if (!getPerfRecorder()) return work(meta);
   // The span is only written at the end; this survives an app that dies mid-export.
   recordPerfMeta({ event: 'milestone', milestone: 'export_start', detail: meta });
@@ -70,7 +86,8 @@ export async function profileExport<T>(
       try {
         return await work(meta);
       } catch (error) {
-        meta.failure = exportFailureFrom(error)?.code ?? (error instanceof Error ? error.name : 'unknown');
+        const aborted = signal.aborted || (error instanceof Error && error.name === 'AbortError');
+        meta.failure = exportFailureFrom(error)?.code ?? (aborted ? 'export_cancelled' : failureCode);
         throw error;
       }
     });

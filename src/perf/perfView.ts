@@ -50,7 +50,7 @@ const HIGH_MEMORY_MB = 2048;
 
 /** What went wrong in a session, in the user's words. Empty when nothing did. */
 export function diagnosePerfSummary(
-  { hotspots, stalls, resources }: Pick<PerfSessionSummary, 'hotspots' | 'stalls' | 'resources'>,
+  { hotspots, stalls, resources, errorCount: failed }: Pick<PerfSessionSummary, 'hotspots' | 'stalls' | 'resources' | 'errorCount'>,
   t: (key: string, params?: Record<string, string | number>) => string,
 ): string[] {
   const lines: string[] = [];
@@ -71,7 +71,6 @@ export function diagnosePerfSummary(
     }));
   }
   if (waits) lines.push(waits === 1 ? t('Playback paused once to wait for video') : t('Playback paused {n} times to wait for video', { n: waits }));
-  const failed = hotspots.reduce((sum, spot) => sum + spot.errorCount, 0);
   if (failed) lines.push(failed === 1 ? t('1 operation failed or was cancelled') : t('{n} operations failed or were cancelled', { n: failed }));
   if (resources.fps && resources.fps.min < LOW_FPS) {
     lines.push(t('Frame rate dropped to {min} fps (average {avg})', { min: Math.round(resources.fps.min), avg: Math.round(resources.fps.avg) }));

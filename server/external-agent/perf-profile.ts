@@ -14,7 +14,7 @@ const MAX_REPLY_CHARS = TOOL_ARTIFACT_THRESHOLD - 500;
 
 export const PERFORMANCE_PROFILE_TOOL: Tool = {
   name: 'get_performance_profile',
-  description: 'Diagnose why OpenChatCut is slow, laggy or stuttering, from its always-on session profiler. Read-only; works with no project bound and no editor open. action=summary (default): time hotspots, stalls, user lag marks, video exports (route, encoder, duration, size) and resource peaks, including host CPU and RAM while exporting. action=window: chronological events around aroundTs or a mark. action=markdown: the summary as a report. action=list_sessions: recorded sessions, newest first. truncated=true means the least significant entries were dropped to fit; for a window, retry with a smaller windowSec.',
+  description: 'Diagnose why OpenChatCut is slow, laggy or stuttering, from its always-on session profiler. Read-only; works with no project bound and no editor open. action=summary (default): time hotspots, stalls, user lag marks, video exports (route, encoder, duration, size) and resource peaks, including host CPU and RAM during server exports (not sampled for browser exports). action=window: chronological events around aroundTs or a mark. action=markdown: the summary as a report. action=list_sessions: recorded sessions, newest first. truncated=true means the least significant entries were dropped to fit; for a window, retry with a smaller windowSec.',
   inputSchema: {
     type: 'object',
     properties: {

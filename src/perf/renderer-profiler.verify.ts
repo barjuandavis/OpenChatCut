@@ -60,7 +60,7 @@ for (const [name, value] of Object.entries(stubs)) {
 }
 
 const {
-  getLivePerfSnapshot, markRendererLag, recordRendererProject, startRendererProfiler, startRendererSpan,
+  getLivePerfSnapshot, markRendererLag, recordRendererMilestone, recordRendererProject, startRendererProfiler, startRendererSpan,
   subscribeLivePerfSnapshot,
 } = await import('./renderer-profiler');
 
@@ -103,6 +103,9 @@ recordRendererProject('p1');
 recordRendererProject('p1');
 recordRendererProject(null);
 assert.deepEqual(drain().map((event) => event.type === 'meta' && [event.event, event.projectId]), [['project', 'p1'], ['project', null]]);
+
+recordRendererMilestone('export_start', { renderId: 'r1' });
+assert.deepEqual(drain(), [{ type: 'meta', t: Date.now(), sessionId: '', event: 'milestone', milestone: 'export_start', detail: { renderId: 'r1' } }]);
 
 // Seeks: scrubbing counts from the first pending seek; quick, abandoned and foreign ones are ignored.
 const video = new FakeVideo();

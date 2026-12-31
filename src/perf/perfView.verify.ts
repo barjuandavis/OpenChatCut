@@ -36,6 +36,8 @@ assert.deepEqual(diagnose(...ordinary), []);
 assert.deepEqual(diagnose(run(100)), ['Slowest operation: http GET /x took 100 ms']);
 assert.deepEqual(diagnose(run(100), run(1_400)), ['Slowest operation: http GET /x took 1.50 s over 2 runs, 1.40 s at worst']);
 assert.deepEqual(diagnose(run(5, false)), ['1 operation failed or was cancelled']);
+const failedExport = (op: string): PerfSpanEvent => ({ ...run(5, false), cat: 'export', op, meta: { renderId: 'r1' } });
+assert.deepEqual(diagnose(failedExport('export.render'), failedExport('export.job')), ['1 operation failed or was cancelled']);
 assert.deepEqual(diagnose({ type: 'stall', t: 5_000, layer: 'renderer', kind: 'raf_jank', durMs: 300 }),
   [`Longest stall: Slow frame for 300 ms at ${formatPerfClock(5_000)}`]);
 assert.deepEqual(diagnose({ type: 'stall', t: 5_000, layer: 'renderer', kind: 'video_waiting' }), ['Playback paused once to wait for video']);

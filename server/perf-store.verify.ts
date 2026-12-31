@@ -18,8 +18,13 @@ delete process.env.OPENCHATCUT_PROFILER;
 delete process.env.OPENCHATCUT_EDITOR_URL;
 const store = await import('./perf-store.ts');
 const { perfProfilerPlugin } = await import('./plugins/perf-profiler.ts');
-const { profileExport } = await import('./plugins/export-perf.ts');
+const { profileExport, recordQueuedExportFailure } = await import('./plugins/export-perf.ts');
 const { planExport } = await import('./plugins/export-plan.ts');
+const { acquireExportPermit } = await import('./plugins/export-runtime.ts');
+const { startExportJob } = await import('./plugins/export-job-submission.ts');
+const { registerExportRoute } = await import('./plugins/export-job-routes.ts');
+const { createExportFailure, ExportFailureError } = await import('../src/export/exportFailure.ts');
+const { resetSqliteStoreForTests } = await import('./storage/sqlite-store.ts');
 const { serverPlugins } = await import('./plugins/index.ts');
 const { createMiniConnect } = await import('../desktop/mini-connect.ts');
 
@@ -44,8 +49,10 @@ try {
   const exportPlan = planExport({
     state: { fps: 30, width: 64, height: 36, items: [], tracks: {}, trackOrder: [], selectedId: null }, fps: 60,
   });
+  const profile = (waitMs = 0, signal = new AbortController().signal) => ({ waitMs, signal, failureCode: 'export_render_failed' });
   mock.timers.enable({ apis: ['setInterval'] });
-  assert.equal(await profileExport(exportPlan, 'r0', async () => 7), 7, 'an export works without a recorder');
+  assert.equal(await profileExport(exportPlan, 'r0', profile(), async () => 7), 7, 'an export works without a recorder');
+  recordQueuedExportFailure(exportPlan, 'r0', 1, 'export_cancelled');
   assert.equal(existsSync(dir), false, 'a disabled or unstarted profiler never touches the disk');
 
   // Buffered: in memory first, on disk after the timer.
@@ -74,22 +81,22 @@ try {
   let seen = (await exportEvents(0)).length;
   mock.timers.tick(60_000);
   assert.equal((await exportEvents(seen)).length, 0, 'nothing is sampled while no export runs');
-  await profileExport(exportPlan, 'r1', async (meta) => {
+  await profileExport(exportPlan, 'r1', profile(3), async (meta) => {
     meta.route = 'remotion';
-    await assert.rejects(profileExport(exportPlan, 'r2', async () => {
+    await assert.rejects(profileExport(exportPlan, 'r2', profile(), async () => {
       mock.timers.tick(5_000);
       throw new Error('C:\\private\\path');
     }), /private/);
     mock.timers.tick(5_000);
     meta.outputBytes = 42;
-  }, 3);
+  });
   mock.timers.tick(60_000);
   const exported = await exportEvents(seen);
   assert.deepEqual(exported.map((event) => event.type === 'meta' ? event.milestone : event.type === 'sample' ? event.activeExports : event.type === 'span' && event.op),
     ['export_start', 'export_start', 2, 'export.job', 2, 1, 'export.job', 1], 'no sample after the last export ended');
   const [failedJob, finishedJob] = exported.flatMap((event) => event.type === 'span' ? [event] : []);
   const planned = { codec: 'h264', encoder: null, frames: 30, fps: 60, mediaSec: 1 };
-  assert.deepEqual([failedJob!.ok, failedJob!.meta], [false, { renderId: 'r2', ...planned, failure: 'Error' }], 'a failure is a code, never a message');
+  assert.deepEqual([failedJob!.ok, failedJob!.meta], [false, { renderId: 'r2', ...planned, failure: 'export_render_failed' }], 'a failure is a code, never a message');
   assert.deepEqual([finishedJob!.ok, finishedJob!.waitMs, finishedJob!.meta], [true, 3, { renderId: 'r1', ...planned, route: 'remotion', outputBytes: 42 }]);
   for (const event of exported) {
     if (event.type !== 'sample') continue;
@@ -97,10 +104,55 @@ try {
     assert.ok(event.hostCpuPct === undefined || (event.hostCpuPct >= 0 && event.hostCpuPct <= 100), `host CPU ${event.hostCpuPct}`);
   }
   seen += exported.length;
-  await profileExport(exportPlan, 'r3', async () => { mock.timers.tick(5_000); });
+  await profileExport(exportPlan, 'r3', profile(), async () => { mock.timers.tick(5_000); });
   assert.equal((await exportEvents(seen)).filter((event) => event.type === 'sample').length, 2, 'sampling restarts for the next export');
   assert.equal((await store.getPerfSessionSummary(recorder.sessionId))!.exports.length, 3);
   mock.timers.reset();
+
+  // Failure codes: the error's own, else a cancel, else what the caller says.
+  const cancelled = AbortSignal.abort();
+  const failures = [
+    [new ExportFailureError(createExportFailure({ stage: 'timeout', code: 'export_timeout', retryable: true, cleanupStatus: 'succeeded', targetPath: null, message: 'x' })), undefined],
+    [new DOMException('x', 'AbortError'), undefined], [new Error('killed'), cancelled], [new TypeError('x'), undefined],
+  ] as const;
+  for (const [error, signal] of failures) {
+    await assert.rejects(profileExport(exportPlan, 'codes', profile(0, signal), async () => { throw error; }), error);
+  }
+  const jobsOf = async (id?: string) => (await store.readPerfSessionEvents(recorder.sessionId))
+    .flatMap((event) => event.type === 'span' && event.op === 'export.job' && (!id || event.meta?.renderId === id) ? [event] : []);
+  assert.deepEqual((await jobsOf('codes')).map((job) => job.meta?.failure), ['export_timeout', 'export_cancelled', 'export_cancelled', 'export_render_failed']);
+
+  // Cancelled while queued behind another export, on both server routes: recorded without a start.
+  const release = await acquireExportPermit();
+  const queuedFrom = (await store.readPerfSessionEvents(recorder.sessionId)).length;
+  const queuedId = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+  const jobAbort = new AbortController();
+  const exportBody = { state: exportPlan.state, fps: 60 as const };
+  assert.equal(await startExportJob({ ...exportBody, operationId: queuedId }, { controller: jobAbort }), queuedId);
+  const exportApp = createMiniConnect((error) => { throw error; });
+  registerExportRoute({ middlewares: exportApp, config: { logger: console } } as unknown as ViteDevServer);
+  const exportServer = createServer((req, res) => exportApp.handle(req, res)).listen(0, '127.0.0.1');
+  await once(exportServer, 'listening');
+  const requestAbort = new AbortController();
+  const syncExport = fetch(`http://127.0.0.1:${(exportServer.address() as { port: number }).port}/export`, {
+    method: 'POST', body: JSON.stringify(exportBody), signal: requestAbort.signal,
+  });
+  await delay(300);
+  jobAbort.abort();
+  requestAbort.abort();
+  await assert.rejects(syncExport);
+  let queuedEvents: PerfEvent[] = [];
+  for (let i = 0; i < 50 && queuedEvents.length < 2; i += 1) {
+    await delay(50);
+    queuedEvents = (await store.readPerfSessionEvents(recorder.sessionId)).slice(queuedFrom);
+  }
+  release();
+  exportServer.closeAllConnections();
+  exportServer.close();
+  assert.deepEqual(queuedEvents.map((event) => event.type === 'span' && [event.op, event.ok, event.durMs, event.meta?.failure]),
+    Array.from({ length: 2 }, () => ['export.job', false, 0, 'export_cancelled']));
+  assert.ok(queuedEvents.some((event) => event.type === 'span' && event.meta?.renderId === queuedId));
+  for (const event of queuedEvents) assert.ok(event.type === 'span' && event.waitMs! > 100, 'the time spent waiting is kept');
 
   // Untrusted events: rebuilt from known fields, clamped into the session, bad ones refused.
   const before = (await store.readPerfSessionEvents(recorder.sessionId)).length;
@@ -232,5 +284,6 @@ try {
   console.log('perf-store.verify: kill switch, buffering, ingest, HTTP API, soft cap and retention ok');
 } finally {
   store.stopPerfRecorder();
+  resetSqliteStoreForTests();
   await rm(root, { recursive: true, force: true });
 }

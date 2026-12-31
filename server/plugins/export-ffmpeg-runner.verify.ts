@@ -134,7 +134,7 @@ try {
     warnings.length = 0;
     const direct = media('direct.mp4');
     await renderExportPlan(planExport({ state: timeline([item('full', 'ramp.mp4', 0, 30)]), fps: 60 }), direct, () => undefined, undefined, jobMeta);
-    assert.equal(jobMeta.route, 'ffmpeg-fastpath');
+    assert.deepEqual([jobMeta.route, jobMeta.encoder], ['ffmpeg-fastpath', 'libx264']);
     assert.deepEqual(warnings.filter((line) => /fast FFmpeg/.test(line)), []);
     const directVideo = (await probe(direct)).streams.find((stream) => stream.codec_type === 'video')!;
     assert.deepEqual([directVideo.r_frame_rate, Number(directVideo.nb_read_packets)], ['60/1', 60], 'already at the target rate, no retime pass');
