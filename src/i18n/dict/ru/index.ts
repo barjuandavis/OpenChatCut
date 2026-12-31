@@ -2401,7 +2401,7 @@ export const RU: Record<string, string> = {
   'This project is being edited in another window; the result could not be delivered. Close the other window and try again.': 'Проект редактируется в другом окне — результат не доставлен. Закройте другие окна и повторите.',
   'Unable to clear context and run history.': 'Не удалось очистить контекст и журнал запусков.',
   'Run {runId} ({status}) is still active. Stop it, confirm the inspector has no active tasks, then retry.': 'Запуск {runId} ({status}) ещё идёт. Остановите его, убедитесь, что в инспекторе нет активных задач, и повторите.',
-  'Confirm no other Agent is running, then retry.': 'Убедитесь, что другие агенты не работают, и повторите.',
+  '{client} still has an edit session open in this project. Ask it to finish or discard that session, then retry. A session without edits can be cleared after 10 idle minutes.': 'У {client} в этом проекте ещё открыт сеанс правок. Попросите завершить или отменить его и повторите. Сеанс без правок можно очистить после 10 минут простоя.',
   'Load earlier messages': 'Загрузить более ранние сообщения',
   'More tools': 'Ещё инструменты',
   'Select reference': 'Выбрать ссылку',

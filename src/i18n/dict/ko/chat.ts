@@ -342,7 +342,7 @@ export default {
   'This project is being edited in another window; the result could not be delivered. Close the other window and try again.': '이 프로젝트를 다른 창에서 편집 중이어서 결과를 전달하지 못했습니다. 다른 창을 닫고 다시 시도하세요.',
   'Unable to clear context and run history.': '컨텍스트와 실행 기록을 지울 수 없습니다.',
   'Run {runId} ({status}) is still active. Stop it, confirm the inspector has no active tasks, then retry.': '실행 {runId}({status})이(가) 아직 진행 중입니다. 실행을 중지하고 검사기에 활성 작업이 없는지 확인한 후 다시 시도하세요.',
-  'Confirm no other Agent is running, then retry.': '실행 중인 다른 에이전트가 없는지 확인한 후 다시 시도하세요.',
+  '{client} still has an edit session open in this project. Ask it to finish or discard that session, then retry. A session without edits can be cleared after 10 idle minutes.': '{client}의 편집 세션이 이 프로젝트에 아직 열려 있습니다. 세션을 완료하거나 취소하도록 요청한 후 다시 시도하세요. 편집이 없는 세션은 10분 동안 유휴 상태이면 지울 수 있습니다.',
   'Load earlier messages': '이전 메시지 불러오기',
   'More tools': '도구 더 보기',
   'Select reference': '참조 선택',

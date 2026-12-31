@@ -12,6 +12,7 @@ import {
 import {
   projectToolResultForPersistence,
   sanitizeJsonForArtifact,
+  type SanitizedArtifactJson,
 } from './runtime-artifact';
 import { SERVER_RUN_CAPABILITY_HEADER } from './serverRunProtocol';
 import { readStoredServerRun } from './serverRunSessionStorage';
@@ -52,6 +53,20 @@ export interface ServerRunDraftToolBody {
    */
   readonly landedRevision?: string;
 }
+
+/** One slice of a base body that is over the artifact limit; `set` names the save it belongs to. */
+interface ServerRunDraftBasePart {
+  readonly version: 1;
+  readonly kind: 'base-part';
+  readonly set: string;
+  readonly index: number;
+  readonly total: number;
+  readonly text: string;
+}
+
+/** Characters per base part. A slice of JSON text grows to at most 3 bytes per character
+ * (CJK; an escaped quote takes 2), so every part stays within MAX_ARTIFACT_BYTES. */
+const BASE_PART_CHARS = Math.floor((MAX_ARTIFACT_BYTES - 1024) / 3);
 
 export interface ServerRunDraft {
   readonly base: ServerRunDraftBaseBody;
@@ -96,6 +111,15 @@ function parseBase(value: unknown): ServerRunDraftBaseBody | null {
   };
 }
 
+function parseBasePart(value: unknown): ServerRunDraftBasePart | null {
+  const item = record(value);
+  if (!item || item.version !== 1 || item.kind !== 'base-part'
+    || typeof item.set !== 'string' || typeof item.text !== 'string'
+    || !Number.isSafeInteger(item.total) || !Number.isSafeInteger(item.index)
+    || (item.index as number) < 0 || (item.index as number) >= (item.total as number)) return null;
+  return item as unknown as ServerRunDraftBasePart;
+}
+
 function parseTool(value: unknown): ServerRunDraftToolBody | null {
   const item = record(value);
   if (!item || item.version !== 1 || item.kind !== 'tool'
@@ -128,9 +152,37 @@ async function storeBody(
 ): Promise<void> {
   const sanitized = sanitizeJsonForArtifact(body);
   if (!sanitized) throw new Error('Server run draft could not be sanitized.');
-  if (sanitized.storedBytes > MAX_ARTIFACT_BYTES) {
-    throw new Error('Server run draft exceeds the durable artifact limit.');
+  const metadata = body.kind === 'tool'
+    ? { toolCallId: body.toolCallId, toolName: body.name }
+    : { toolName: 'server_run_draft_base' };
+  if (sanitized.storedBytes <= MAX_ARTIFACT_BYTES) {
+    await storeSanitized(projectId, runId, sanitized, metadata);
+    return;
   }
+  // Only the user's own project document may span artifacts; tool output stays capped.
+  if (body.kind === 'tool') throw new Error('Server run draft exceeds the durable artifact limit.');
+  const set = crypto.randomUUID();
+  const total = Math.ceil(sanitized.body.length / BASE_PART_CHARS);
+  for (let index = 0; index < total; index += 1) {
+    const text = sanitized.body.slice(index * BASE_PART_CHARS, (index + 1) * BASE_PART_CHARS);
+    const part = JSON.stringify({
+      version: 1, kind: 'base-part', set, index, total, text,
+    } satisfies ServerRunDraftBasePart);
+    await storeSanitized(projectId, runId, {
+      ...sanitized,
+      body: part,
+      originalChars: part.length,
+      storedBytes: new TextEncoder().encode(part).byteLength,
+    }, metadata);
+  }
+}
+
+async function storeSanitized(
+  projectId: string,
+  runId: string,
+  sanitized: SanitizedArtifactJson,
+  metadata: { readonly toolCallId?: string; readonly toolName: string },
+): Promise<void> {
   const response = await fetch(`/api/agent-runs/${encodeURIComponent(runId)}/draft`, {
     method: 'POST',
     headers: {
@@ -147,9 +199,7 @@ async function storeBody(
         redacted: sanitized.redacted,
         binaryOmitted: sanitized.binaryOmitted,
         body: sanitized.body,
-        ...(body.kind === 'tool'
-          ? { toolCallId: body.toolCallId, toolName: body.name }
-          : { toolName: 'server_run_draft_base' }),
+        ...metadata,
       },
     }),
   });
@@ -219,10 +269,20 @@ export async function loadServerRunDraft(projectId: string, runId: string): Prom
   const records = await Promise.all(indexes.map((item) => loadAgentArtifact(projectId, item.artifactId)));
   let base: ServerRunDraftBaseBody | null = null;
   const tools = new Map<string, ServerRunDraftToolBody>();
+  const partSets = new Map<string, string[]>();
   for (const artifact of records) {
     if (!artifact) throw new Error('Server run draft artifact is unavailable.');
     let value: unknown;
     try { value = JSON.parse(artifact.body); } catch { throw new Error('Server run draft artifact is invalid.'); }
+    const part = parseBasePart(value);
+    if (part) {
+      const texts = partSets.get(part.set) ?? new Array<string>(part.total);
+      partSets.set(part.set, texts);
+      texts[part.index] = part.text;
+      // An unfinished set is a save that was interrupted: it counts as no base.
+      if (Object.keys(texts).length < part.total) continue;
+      try { value = JSON.parse(texts.join('')); } catch { throw new Error('Server run draft artifact is invalid.'); }
+    }
     const nextBase = parseBase(value);
     if (nextBase) {
       if (base) throw new Error('Server run draft contains multiple base snapshots.');

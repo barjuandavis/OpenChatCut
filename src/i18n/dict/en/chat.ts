@@ -366,7 +366,7 @@ export default {
   '工程正在其他窗口编辑，结果未能送达。请关闭其他窗口后重试。': 'This project is being edited in another window; the result could not be delivered. Close the other window and try again.',
   '无法清空上下文与运行记录。': 'Unable to clear context and run history.',
   '运行 {runId}（{status}）仍在进行。请先停止该运行，确认检查器中没有活动任务后再重试。': 'Run {runId} ({status}) is still active. Stop it, confirm the inspector has no active tasks, then retry.',
-  '请确认没有其他 Agent 正在运行，并重试。': 'Confirm no other Agent is running, then retry.',
+  '{client} 在此工程中仍有未关闭的编辑会话。请让它完成或放弃该会话后重试。没有编辑的会话闲置 10 分钟后即可清空。': '{client} still has an edit session open in this project. Ask it to finish or discard that session, then retry. A session without edits can be cleared after 10 idle minutes.',
   '加载更早消息': 'Load earlier messages',
   '更多工具': 'More tools',
   '选择引用': 'Select reference',

@@ -343,7 +343,7 @@ export default {
   'This project is being edited in another window; the result could not be delivered. Close the other window and try again.': 'โปรเจกต์กำลังถูกแก้ในหน้าต่างอื่น ส่งผลลัพธ์ไม่ได้ ปิดหน้าต่างอื่นแล้วลองใหม่',
   'Unable to clear context and run history.': 'ล้างบริบทและประวัติรันไม่ได้',
   'Run {runId} ({status}) is still active. Stop it, confirm the inspector has no active tasks, then retry.': 'รัน {runId} ({status}) ยังทำงานอยู่ หยุดก่อน ยืนยันว่าตัวตรวจไม่มีงานที่กำลังทำ แล้วลองใหม่',
-  'Confirm no other Agent is running, then retry.': 'ยืนยันว่าไม่มี Agent อื่นกำลังทำงาน แล้วลองใหม่',
+  '{client} still has an edit session open in this project. Ask it to finish or discard that session, then retry. A session without edits can be cleared after 10 idle minutes.': '{client} ยังเปิดเซสชันแก้ไขอยู่ในโปรเจกต์นี้ ให้ทำให้เสร็จหรือยกเลิกเซสชันนั้น แล้วลองใหม่ เซสชันที่ไม่มีการแก้ไขจะล้างได้หลังไม่มีการใช้งาน 10 นาที',
   'Load earlier messages': 'โหลดข้อความก่อนหน้า',
   'More tools': 'เครื่องมือเพิ่มเติม',
   'Select reference': 'เลือกอ้างอิง',

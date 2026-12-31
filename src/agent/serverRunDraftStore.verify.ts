@@ -3,6 +3,7 @@ import { CURRENT_PROJECT_VERSION } from '../../shared/project-version';
 import {
   loadAgentArtifact,
   loadAgentRuntimeSidecar,
+  MAX_ARTIFACT_BYTES,
   resetAgentRuntimeStoreMemory,
   storeAgentArtifact,
 } from '../persist/agentRuntimeStore.ts';
@@ -119,6 +120,36 @@ const landedTools = draft.tools.filter((tool) => tool.toolCallId === 'call-lande
 assert.equal(landedTools.length, 1, 'the re-save replaces the record');
 assert.equal(landedTools[0]?.landed, true, 'the landed flag survives the round trip');
 assert.equal(draft.tools.find((tool) => tool.toolCallId === 'call-private-download')?.landed, undefined, 'unlanded calls carry no flag');
+
+// A project document over the artifact limit spans several artifacts; each one, and any
+// single tool result, still obeys the limit.
+{
+  const largeProject = `server-run-draft-large-${Date.now()}`;
+  const large = await startAgentRun({ projectId: largeProject, userInput: 'edit', askOnly: false });
+  // Slices of this text cut through surrogate pairs and escapes.
+  const text = '\u{1F3AC}"'.repeat(1_000_000) + '\u5B57\\'.repeat(2_000_000);
+  const input = { text, content: 'c', askOnly: false, references: [], baseDoc: draft.base.baseDoc };
+  const accept = globalThis.fetch;
+  let posts = 0;
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    posts += 1;
+    return posts === 2 ? new Response('{}', { status: 500 }) : accept(url, init);
+  }) as typeof fetch;
+  await assert.rejects(saveServerRunDraftBase(largeProject, large.runId, input), /HTTP 500/);
+  globalThis.fetch = accept;
+  assert.equal(await loadServerRunDraft(largeProject, large.runId), null, 'an interrupted save is no base');
+  await saveServerRunDraftBase(largeProject, large.runId, input);
+  const { artifacts } = await loadAgentRuntimeSidecar(largeProject);
+  assert(artifacts.length > 2 && artifacts.every((item) => item.originalBytes <= MAX_ARTIFACT_BYTES));
+  const loaded = await loadServerRunDraft(largeProject, large.runId);
+  assert(loaded?.base.text === text, 'a base over the limit survives the round trip');
+  assert.equal(JSON.stringify(loaded.base.baseDoc), JSON.stringify(draft.base.baseDoc));
+  await assert.rejects(saveServerRunDraftTool(largeProject, large.runId, {
+    toolCallId: 'call-huge', argsDigest: 'd', name: 'read', args: {}, actions: [],
+    result: 'x'.repeat(MAX_ARTIFACT_BYTES),
+  }), /exceeds the durable artifact limit/, 'tool output stays capped');
+  await large.finalize('interrupted', 'large draft verifier complete');
+}
 
 await recorder.finalize('interrupted', 'privacy verifier complete');
 

@@ -1,7 +1,8 @@
 import { useCallback, useRef } from 'react';
 import { t } from '../i18n/locale';
 import { flushChatWrites } from '../persist/projectStore';
-import { clearAgentSessionContext } from '../persist/agentRuntimeStore';
+import { clearAgentSessionContext, loadAgentRuntimeSidecar } from '../persist/agentRuntimeStore';
+import { loadExternalProposal, type StoredExternalProposal } from '../persist/externalProposalStore';
 import { loadProposalRecord } from '../persist/proposalStore';
 import { initialAgentMessages } from './agent-session';
 import { planRetryRewind } from './retry-rewind';
@@ -15,7 +16,46 @@ type ClearBlockedError = Error & {
   run?: { runId?: string; status?: string };
 };
 
-export async function clearAgentHistory(state: AgentHookState, projectId: string): Promise<void> {
+export type DiscardExternalSessions = (sessionIds: string[]) => Promise<void>;
+
+const EXTERNAL_IDLE_MS = 10 * 60_000;
+
+/**
+ * An external client that leaves without closing its edit session keeps the run active for good:
+ * every editor load resumes the draft and renews its lease, and nothing in the UI ends it. With
+ * no edits and no recent activity there is nothing to lose, so clearing history may close it.
+ */
+async function externalSessionAbandoned(
+  projectId: string,
+  external: StoredExternalProposal | null,
+): Promise<boolean> {
+  if (external?.status !== 'drafting' || external.operationCount > 0) return false;
+  const { runs } = await loadAgentRuntimeSidecar(projectId);
+  const run = runs.find((item) => item.runId === external.agentRunId);
+  return !!run && Date.now() - (run.events.at(-1)?.createdAt ?? run.createdAt) > EXTERNAL_IDLE_MS;
+}
+
+function clearFailureDetail(error: unknown, external: StoredExternalProposal | null): string {
+  const { code, run } = error as ClearBlockedError;
+  if (code === 'agent_session_clear_blocked' && run?.runId) {
+    return external?.agentRunId === run.runId
+      ? t('{client} still has an edit session open in this project. Ask it to finish or discard that session, then retry. A session without edits can be cleared after 10 idle minutes.', {
+        client: external.clientName,
+      })
+      : t('Run {runId} ({status}) is still active. Stop it, confirm the inspector has no active tasks, then retry.', {
+        runId: run.runId,
+        status: run.status ?? 'unknown',
+      });
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '');
+}
+
+export async function clearAgentHistory(
+  state: AgentHookState,
+  projectId: string,
+  discardExternalSessions?: DiscardExternalSessions,
+): Promise<void> {
   if (state.runningRef.current) {
     // Do not fail silently: the user clicked clear and nothing happened.
     state.setMessages((current) => [...current, {
@@ -27,8 +67,13 @@ export async function clearAgentHistory(state: AgentHookState, projectId: string
   const hydrationEpoch = ++state.hydrationEpochRef.current;
   state.hydratedRef.current = false;
   state.setHydrated(false);
+  let external: StoredExternalProposal | null = null;
   try {
     await flushChatWrites(projectId);
+    external = await loadExternalProposal(projectId).catch(() => null);
+    if (external && await externalSessionAbandoned(projectId, external)) {
+      await discardExternalSessions?.([external.sessionId]);
+    }
     const durable = await loadProposalRecord(projectId);
     const durableRunId = durable?.phase !== 'settled'
       ? durable?.proposal.agentRunId
@@ -42,18 +87,9 @@ export async function clearAgentHistory(state: AgentHookState, projectId: string
     if (state.hydrationEpochRef.current !== hydrationEpoch) return;
     state.hydratedRef.current = true;
     state.setHydrated(true);
-    const blocked = error as ClearBlockedError;
-    const runId = blocked.run?.runId;
-    const status = blocked.run?.status;
-    const detail = blocked.code === 'agent_session_clear_blocked' && runId
-      ? t('Run {runId} ({status}) is still active. Stop it, confirm the inspector has no active tasks, then retry.', {
-        runId,
-        status: status ?? 'unknown',
-      })
-      : t('Confirm no other Agent is running, then retry.');
     state.setMessages((current) => [...current, {
       role: 'error',
-      text: `${t('Unable to clear context and run history.')}\n${detail}`,
+      text: `${t('Unable to clear context and run history.')}\n${clearFailureDetail(error, external)}`,
     }]);
     return;
   }
@@ -101,7 +137,9 @@ export function useAgentHistoryActions(state: AgentHookState, projectId: string)
   const stateRef = useRef(state);
   stateRef.current = state;
   const clearHistory = useCallback(
-    () => { void clearAgentHistory(stateRef.current, projectId); },
+    (discardExternalSessions?: DiscardExternalSessions) => {
+      void clearAgentHistory(stateRef.current, projectId, discardExternalSessions);
+    },
     [projectId],
   );
   const rollbackChangeSession = useCallback(

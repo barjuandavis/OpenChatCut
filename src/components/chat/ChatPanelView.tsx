@@ -48,7 +48,7 @@ function CollapsedPanel({ controller }: { controller: ChatPanelController }) {
 }
 
 function ChatHeader({ controller }: { controller: ChatPanelController }) {
-  const { props, t, agent, composer } = controller;
+  const { props, t, agent, composer, externalProposal } = controller;
   return <div className="cc-chat-header">
     <div className="cc-chat-brand">
       <BrandMark size={20} />
@@ -59,7 +59,7 @@ function ChatHeader({ controller }: { controller: ChatPanelController }) {
     </div>
     <AgentRunInspector projectId={props.projectId} />
     <button type="button" onClick={() => {
-      agent.clearHistory();
+      agent.clearHistory(externalProposal.discardSessions);
       composer.setCodexReasoningOverride(undefined);
     }} disabled={agent.running} title={t('Clear chat')}
       style={{ background: 'none', border: 'none', color: theme.textDim, cursor: agent.running ? 'default' : 'pointer', opacity: agent.running ? 0.4 : 1, padding: 2, lineHeight: 0 }}>

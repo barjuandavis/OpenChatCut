@@ -99,6 +99,9 @@ export async function rotateAgentSessionGeneration(projectId: string): Promise<s
       operation: 'agent-session-rotate',
       projectId,
     });
+    if ('error' in response && response.error) {
+      throw Object.assign(new Error(response.error.code), response.error);
+    }
     if (!validRotationResponse(response)) {
       throw new Error('Invalid Agent session rotation response.');
     }

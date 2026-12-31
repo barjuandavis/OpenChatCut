@@ -18,6 +18,7 @@ import {
   searchSemanticVectors,
   upsertSemanticVectors,
 } from './storage/semantic-vectors.ts';
+import { AgentSessionClearBlockedError } from './plugins/project-store-agent-session.ts';
 import {
   writeAgentRuntime,
   writeProjectDocument,
@@ -42,7 +43,13 @@ export async function executeProjectStoreRequest(
 /** executeProjectStoreRequest() for the desktop bridge, where document rows travel as JSON text. */
 export async function executeProjectStoreIpcRequest(input: unknown): Promise<ProjectStoreIpcResponse> {
   if (!isProjectStoreRecord(input) || typeof input.key !== 'string' || !isProjectDocumentRow(input.key)) {
-    return executeProjectStoreRequest(input);
+    try {
+      return await executeProjectStoreRequest(input);
+    } catch (error) {
+      // Electron keeps only an error's message across IPC, so the reason travels as a response.
+      if (!(error instanceof AgentSessionClearBlockedError)) throw error;
+      return { accepted: false, found: false, error: { code: error.code, run: error.run } };
+    }
   }
   const { key } = input;
   if (input.operation === 'entry' && isProjectStoreRequest(input)) {
