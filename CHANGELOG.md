@@ -30,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Claude Code replies now reach the chat within about two seconds. Text under 8,192 characters used to stay in server memory until the whole turn ended, so a turn waiting on a slow tool looked like it had never answered, and cancelling it lost the text.
   Claude Code 的回复现在约两秒内就会显示在对话中。此前不足 8,192 个字符的文本会一直留在服务端内存里，直到整轮结束才显示：等待慢工具时看起来像没有回应，取消后文本也会丢失。
+- The Codex connection works with recent Codex CLI versions (including 0.180), which refused to start because of a setting OpenChatCut passed to it. On Windows, Codex installed by the official installer is also found when its folder is not on `PATH`.
 - A clip's `sourceCrop` now combines with its canvas crop and crop keyframes instead of replacing them; the selection outline, safe-zone placement and shader transitions follow the clip's own `fit` (#19).
 - `auto_reframe` centers the subject, no longer slides letterbox bars into view, and no longer zooms twice on a clip that already covers the canvas.
 - Video previews load faster and stop rebuilding in a loop: preview proxies are now at most 540p at 30 fps, H.264 recordings with keyframes up to 8 seconds apart play directly, a proxy encode no longer holds up thumbnails and waveforms, and timeline edits no longer cancel one in progress. The preview cache limit rises from 512 MiB to 10 GiB (`MEDIA_PREVIEW_MAX_BYTES` still overrides it), and temporary files left by a crash or quit are removed.

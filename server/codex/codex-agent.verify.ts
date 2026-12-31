@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { CodexTurnStreamEvent } from '../../shared/codex-agent.ts';
 import { CODEX_DISABLED_FEATURES, CodexAppServerClient } from './app-server.ts';
 import { codexCommand } from './command.ts';
+import { resolveCodexCli } from './installation.ts';
 import { CodexTurnManager } from './turn-manager.ts';
 import { mapCodexModels, parseCodexTurnRequest } from '../plugins/codex-agent.ts';
 import { KEY_NAMES, seedKeystore } from '../keystore.ts';
@@ -45,7 +46,9 @@ import { createInterface } from 'node:readline';
 const requiredFeatureArgs = ${JSON.stringify(CODEX_DISABLED_FEATURES.map((feature) => `features.${feature}=false`))};
 if (requiredFeatureArgs.some((arg) => !process.argv.includes(arg))) process.exit(71);
 if (!process.argv.includes('features.code_mode_host=true')) process.exit(71);
-if (!process.argv.includes('tools.view_image=false') || !process.argv.includes('web_search=disabled')) process.exit(71);
+if (!process.argv.includes('features.view_image=false') || !process.argv.includes('web_search=disabled')) process.exit(71);
+// Codex 0.180 exits at startup on a -c field it does not know, such as the old tools.view_image.
+if (process.argv.some((arg) => arg.startsWith('tools.'))) process.exit(1);
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 let activeThread = '';
@@ -117,6 +120,7 @@ lines.on('line', (line) => {
       || message.params.config?.features?.code_mode_host !== true
       || message.params.config?.features?.computer_use !== false
       || message.params.config?.features?.unified_exec !== false
+      || message.params.config?.features?.view_image !== false
       || message.params.config?.web_search !== 'disabled') process.exit(81);
     activeThread = 'thread-1';
     send({ id: message.id, result: { thread: { id: activeThread } } });
@@ -194,6 +198,23 @@ const previousAccessToken = process.env.CODEX_ACCESS_TOKEN;
 process.env.OPENAI_API_KEY = 'must-not-reach-codex';
 process.env.CODEX_ACCESS_TOKEN = 'must-not-reach-codex';
 await writeFile(scriptPath, FAKE_APP_SERVER, 'utf8');
+
+if (process.platform === 'win32') {
+  // The official Windows installer's folder must be found by an app whose PATH predates the install.
+  const { PATH, LOCALAPPDATA, APPDATA, OPENCHATCUT_CODEX_PATH } = process.env;
+  const installed = join(directory, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe');
+  await mkdir(dirname(installed), { recursive: true });
+  await writeFile(installed, '');
+  Object.assign(process.env, { PATH: '', LOCALAPPDATA: directory, APPDATA: directory, OPENCHATCUT_CODEX_PATH: '' });
+  try {
+    assert.equal(await resolveCodexCli(), installed);
+  } finally {
+    for (const [name, value] of Object.entries({ PATH, LOCALAPPDATA, APPDATA, OPENCHATCUT_CODEX_PATH })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
 
 const client = new CodexAppServerClient(process.execPath, [scriptPath]);
 assert.deepEqual(mapCodexModels({

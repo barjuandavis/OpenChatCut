@@ -41,6 +41,7 @@ function commonCandidates(): string[] {
   if (process.platform === 'win32') {
     return [
       process.env.APPDATA ? join(process.env.APPDATA, 'npm', 'codex.cmd') : '',
+      process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe') : '',
       process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Programs', 'codex', 'codex.exe') : '',
       process.env.USERPROFILE ? join(process.env.USERPROFILE, '.local', 'bin', 'codex.exe') : '',
     ].filter(Boolean);
