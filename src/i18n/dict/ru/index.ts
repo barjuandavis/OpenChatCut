@@ -2402,6 +2402,7 @@ export const RU: Record<string, string> = {
   'Unable to clear context and run history.': 'Не удалось очистить контекст и журнал запусков.',
   'Run {runId} ({status}) is still active. Stop it, confirm the inspector has no active tasks, then retry.': 'Запуск {runId} ({status}) ещё идёт. Остановите его, убедитесь, что в инспекторе нет активных задач, и повторите.',
   '{client} still has an edit session open in this project. Ask it to finish or discard that session, then retry. A session without edits can be cleared after 10 idle minutes.': 'У {client} в этом проекте ещё открыт сеанс правок. Попросите завершить или отменить его и повторите. Сеанс без правок можно очистить после 10 минут простоя.',
+  'An edit proposal from {client} is waiting for your review in this project. Apply or reject it, then retry.': 'Предложение правок от {client} в этом проекте ждёт вашей проверки. Примените или отклоните его и повторите.',
   'Load earlier messages': 'Загрузить более ранние сообщения',
   'More tools': 'Ещё инструменты',
   'Select reference': 'Выбрать ссылку',

@@ -1,5 +1,5 @@
 import type { ExternalEditSession } from './external-edit-session';
-import { ExternalEditSessionOutcomeError } from './external-edit-session';
+import { ExternalEditSessionOutcomeError, finishExternalEditSession } from './external-edit-session';
 import {
   EXTERNAL_ACTIVE_STATUSES,
   externalSessionId,
@@ -51,6 +51,28 @@ export async function executeExternalSessionRecovery(
     );
   }
   return dependencies.info(session);
+}
+
+/**
+ * Close an abandoned draft; one with edits or a call in progress is left alone. The session closes
+ * in memory in the same tick as that check, so a call arriving during the writes is refused
+ * instead of having its edit thrown away.
+ */
+export async function discardIdleExternalSession(
+  sessionId: string,
+  sessions: Map<string, ExternalEditSession>,
+  busy: boolean,
+  persistCancelled: (session: ExternalEditSession) => Promise<void>,
+): Promise<void> {
+  const session = sessions.get(sessionId);
+  if (busy || session?.status !== 'drafting' || session.operationCount > 0) return;
+  sessions.set(sessionId, finishExternalEditSession(session, 'cancelled'));
+  try {
+    await persistCancelled(session);
+  } catch (error) {
+    sessions.set(sessionId, session);
+    throw error;
+  }
 }
 
 export async function discardOrphanedExternalSessions(

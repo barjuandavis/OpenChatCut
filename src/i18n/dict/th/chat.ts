@@ -344,6 +344,7 @@ export default {
   'Unable to clear context and run history.': 'ล้างบริบทและประวัติรันไม่ได้',
   'Run {runId} ({status}) is still active. Stop it, confirm the inspector has no active tasks, then retry.': 'รัน {runId} ({status}) ยังทำงานอยู่ หยุดก่อน ยืนยันว่าตัวตรวจไม่มีงานที่กำลังทำ แล้วลองใหม่',
   '{client} still has an edit session open in this project. Ask it to finish or discard that session, then retry. A session without edits can be cleared after 10 idle minutes.': '{client} ยังเปิดเซสชันแก้ไขอยู่ในโปรเจกต์นี้ ให้ทำให้เสร็จหรือยกเลิกเซสชันนั้น แล้วลองใหม่ เซสชันที่ไม่มีการแก้ไขจะล้างได้หลังไม่มีการใช้งาน 10 นาที',
+  'An edit proposal from {client} is waiting for your review in this project. Apply or reject it, then retry.': 'ข้อเสนอการแก้ไขจาก {client} กำลังรอให้คุณตรวจสอบในโปรเจกต์นี้ ใช้หรือปฏิเสธข้อเสนอก่อน แล้วลองใหม่',
   'Load earlier messages': 'โหลดข้อความก่อนหน้า',
   'More tools': 'เครื่องมือเพิ่มเติม',
   'Select reference': 'เลือกอ้างอิง',

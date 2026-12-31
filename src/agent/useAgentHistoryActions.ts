@@ -16,7 +16,7 @@ type ClearBlockedError = Error & {
   run?: { runId?: string; status?: string };
 };
 
-export type DiscardExternalSessions = (sessionIds: string[]) => Promise<void>;
+export type DiscardIdleSession = (sessionId: string) => Promise<void>;
 
 const EXTERNAL_IDLE_MS = 10 * 60_000;
 
@@ -38,6 +38,11 @@ async function externalSessionAbandoned(
 function clearFailureDetail(error: unknown, external: StoredExternalProposal | null): string {
   const { code, run } = error as ClearBlockedError;
   if (code === 'agent_session_clear_blocked' && run?.runId) {
+    if (external?.agentRunId === run.runId && external.status === 'awaiting_review') {
+      return t('An edit proposal from {client} is waiting for your review in this project. Apply or reject it, then retry.', {
+        client: external.clientName,
+      });
+    }
     return external?.agentRunId === run.runId
       ? t('{client} still has an edit session open in this project. Ask it to finish or discard that session, then retry. A session without edits can be cleared after 10 idle minutes.', {
         client: external.clientName,
@@ -54,7 +59,7 @@ function clearFailureDetail(error: unknown, external: StoredExternalProposal | n
 export async function clearAgentHistory(
   state: AgentHookState,
   projectId: string,
-  discardExternalSessions?: DiscardExternalSessions,
+  discardIdleSession?: DiscardIdleSession,
 ): Promise<void> {
   if (state.runningRef.current) {
     // Do not fail silently: the user clicked clear and nothing happened.
@@ -72,7 +77,7 @@ export async function clearAgentHistory(
     await flushChatWrites(projectId);
     external = await loadExternalProposal(projectId).catch(() => null);
     if (external && await externalSessionAbandoned(projectId, external)) {
-      await discardExternalSessions?.([external.sessionId]);
+      await discardIdleSession?.(external.sessionId);
     }
     const durable = await loadProposalRecord(projectId);
     const durableRunId = durable?.phase !== 'settled'
@@ -137,8 +142,8 @@ export function useAgentHistoryActions(state: AgentHookState, projectId: string)
   const stateRef = useRef(state);
   stateRef.current = state;
   const clearHistory = useCallback(
-    (discardExternalSessions?: DiscardExternalSessions) => {
-      void clearAgentHistory(stateRef.current, projectId, discardExternalSessions);
+    (discardIdleSession?: DiscardIdleSession) => {
+      void clearAgentHistory(stateRef.current, projectId, discardIdleSession);
     },
     [projectId],
   );

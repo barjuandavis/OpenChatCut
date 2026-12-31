@@ -2,7 +2,7 @@ import type { AgentContextUsage } from './context-compaction';
 import type { DisplayMessage, LiveTool } from './agent-session';
 import type { AgentChangeSession } from './changeLog';
 import type { Proposal } from './proposal';
-import type { DiscardExternalSessions } from './useAgentHistoryActions';
+import type { DiscardIdleSession } from './useAgentHistoryActions';
 import type { AgentSend } from './useAgentRun';
 
 /**
@@ -22,7 +22,7 @@ export interface AgentController {
   readonly send: AgentSend;
   readonly stop: () => void;
   readonly enhance: (prompt: string) => Promise<string>;
-  readonly clearHistory: (discardExternalSessions?: DiscardExternalSessions) => void;
+  readonly clearHistory: (discardIdleSession?: DiscardIdleSession) => void;
   readonly applyProposal: (selected: Set<number>) => void;
   readonly forceApplyProposal: (selected: Set<number>) => void;
   readonly reProposeStale: () => void;

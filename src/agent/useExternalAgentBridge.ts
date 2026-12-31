@@ -67,7 +67,7 @@ export interface ExternalProposalController {
   applyProposal: (selected: Set<number>) => void;
   forceApplyProposal: (selected: Set<number>) => void;
   rejectProposal: () => void;
-  discardSessions: (sessionIds: string[]) => Promise<void>;
+  discardIdleSession: (sessionId: string) => Promise<void>;
   /** Pending real-project tool confirmation from an external session. */
   pendingGuard: ExternalGuardRequest | null;
   confirmGuard: (id: string, allow: boolean) => void;
@@ -432,11 +432,11 @@ function useExternalActions(
     () => runAction(runtimeRef.current?.runtime.reject()),
     [runAction, runtimeRef],
   );
-  const discardSessions = useCallback(
-    async (sessionIds: string[]) => runtimeRef.current?.runtime.discardOwnerSessions(sessionIds),
+  const discardIdleSession = useCallback(
+    async (sessionId: string) => runtimeRef.current?.runtime.discardIdleSession(sessionId),
     [runtimeRef],
   );
-  return { applyProposal, forceApplyProposal, rejectProposal, discardSessions };
+  return { applyProposal, forceApplyProposal, rejectProposal, discardIdleSession };
 }
 
 function useExternalGuard(

@@ -28,7 +28,7 @@ import { formatToolApprovalDetails } from './approval-details';
 import { redactTextForAgentRuntime } from './runtime-artifact';
 import { effectiveToolInvocationArgs } from './execution-policy';
 import { executeExternalGlobalReadTool } from './external-global-read';
-import { discardOrphanedExternalSessions, executeExternalSessionRecovery } from './external-session-recovery';
+import { discardIdleExternalSession, discardOrphanedExternalSessions, executeExternalSessionRecovery } from './external-session-recovery';
 import type { ExternalBridgeBinding, ExternalGuardRequest, ExternalProposalSnapshot } from './external-bridge-types';
 export type { ExternalBridgeBinding, ExternalGuardRequest, ExternalProposalSnapshot } from './external-bridge-types';
 
@@ -41,6 +41,7 @@ export class ExternalBridgeRuntime {
   private readonly persistence: ExternalBridgePersistence;
   private readonly runs = new Map<string, ExternalSessionRunLedger>();
   private readonly approvalGate = new ExternalApprovalGate();
+  private callsInFlight = 0;
   onGuardRequest: ((request: ExternalGuardRequest) => void) | null = null;
   constructor(
     projectId: string, editorInstanceId: string, getContext: () => AgentContext,
@@ -89,12 +90,12 @@ export class ExternalBridgeRuntime {
     this.proposalSessionId = null;
   }
 
-  async execute(
-    name: string,
-    rawArgs: Record<string, unknown>,
-    binding: ExternalBridgeBinding,
-    signal?: AbortSignal,
-  ): Promise<unknown> {
+  async execute(name: string, rawArgs: Record<string, unknown>, binding: ExternalBridgeBinding, signal?: AbortSignal): Promise<unknown> {
+    this.callsInFlight += 1;
+    try { return await this.dispatch(name, rawArgs, binding, signal); } finally { this.callsInFlight -= 1; }
+  }
+
+  private async dispatch(name: string, rawArgs: Record<string, unknown>, binding: ExternalBridgeBinding, signal?: AbortSignal): Promise<unknown> {
     throwIfExternalCallCancelled(signal);
     const invocationArgs = effectiveToolInvocationArgs(
       name,
@@ -296,11 +297,17 @@ export class ExternalBridgeRuntime {
     );
   }
 
+  discardIdleSession(sessionId: string): Promise<void> {
+    return discardIdleExternalSession(
+      sessionId, this.sessions, this.callsInFlight > 0, (session) => this.markTerminal(session, 'cancelled'),
+    );
+  }
+
   async reject(): Promise<void> {
     const session = this.currentProposalSession();
     if (!session) return;
     await this.requireRun(session.id).confirmOwnership();
-    await this.complete(session, 'rejected');
+    await this.markTerminal(session, 'rejected');
   }
 
   private async begin(clientName: unknown, approvalMode: unknown, reuseExisting?: unknown): Promise<unknown> {
@@ -463,13 +470,6 @@ export class ExternalBridgeRuntime {
       this.runs.get(session.id),
       (guardId) => this.confirmRealTool(guardId, false),
     );
-  }
-  private async complete(
-    session: ExternalEditSession,
-    status: Extract<ExternalEditSessionTerminalStatus, 'applied' | 'rejected'>,
-    appliedOperationCount?: number,
-  ): Promise<void> {
-    await this.markTerminal(session, status, appliedOperationCount);
   }
 
   private finishInMemory(

@@ -367,6 +367,7 @@ export default {
   '无法清空上下文与运行记录。': 'Unable to clear context and run history.',
   '运行 {runId}（{status}）仍在进行。请先停止该运行，确认检查器中没有活动任务后再重试。': 'Run {runId} ({status}) is still active. Stop it, confirm the inspector has no active tasks, then retry.',
   '{client} 在此工程中仍有未关闭的编辑会话。请让它完成或放弃该会话后重试。没有编辑的会话闲置 10 分钟后即可清空。': '{client} still has an edit session open in this project. Ask it to finish or discard that session, then retry. A session without edits can be cleared after 10 idle minutes.',
+  '{client} 的编辑提案正在此工程中等待你审核。请先应用或拒绝该提案，然后重试。': 'An edit proposal from {client} is waiting for your review in this project. Apply or reject it, then retry.',
   '加载更早消息': 'Load earlier messages',
   '更多工具': 'More tools',
   '选择引用': 'Select reference',

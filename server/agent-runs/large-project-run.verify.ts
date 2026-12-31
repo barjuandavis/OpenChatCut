@@ -102,7 +102,7 @@ let ipcFailure: Error | undefined;
 Object.defineProperty(globalThis, 'window', {
   configurable: true,
   value: {
-    location: { href: 'http://127.0.0.1/' },
+    location: { href: 'http://127.0.0.1/' }, addEventListener: () => undefined, removeEventListener: () => undefined,
     openChatCutDesktop: {
       projectStore: async (request: unknown) => {
         try {
@@ -191,6 +191,13 @@ function browser(projectId: string) {
   return { ctx, draft, view, state, finishRun, send: (text: string) => sendServerRun(environment, text) };
 }
 const errors = (messages: DisplayMessage[]) => messages.filter((item) => item.role === 'error').map((item) => item.text);
+/** Date the project's run events 11 minutes back: past the idle limit for external sessions. */
+const goIdle = (projectId: string) => mutate(projectId, (current) => [{
+  ...current,
+  runs: current.runs.map((run) => ({
+    ...run, events: run.events.map((event) => ({ ...event, createdAt: event.createdAt - 11 * 60_000 })),
+  })),
+}, undefined]);
 const runs = async (projectId: string) => (await loadAgentRuntimeSidecar(projectId)).runs;
 
 try {
@@ -236,22 +243,71 @@ try {
     const bridge = new ExternalBridgeRuntime(projectId, 'editor', () => page.ctx, () => undefined);
     const binding = { projectId, editorInstanceId: 'editor', baseRevision: revisionOf(page.draft.getDoc()) };
     await bridge.execute('begin_edit_session', { clientName: 'Claude' }, binding);
-    const discard = (ids: string[]) => bridge.discardOwnerSessions(ids);
+    const discard = (id: string) => bridge.discardIdleSession(id);
     await clearAgentHistory(page.state, projectId, discard);
     assert.match(errors(page.view.messages).join(), /Claude still has an edit session open/);
     assert.deepEqual((await runs(projectId)).map((run) => run.status), ['running'], 'a session in use is left alone');
 
-    await mutate(projectId, (current) => [{
-      ...current,
-      runs: current.runs.map((run) => ({
-        ...run, events: run.events.map((event) => ({ ...event, createdAt: event.createdAt - 11 * 60_000 })),
-      })),
-    }, undefined]);
+    await goIdle(projectId);
     await clearAgentHistory(page.state, projectId, discard);
     assert.deepEqual(page.view.messages, [], 'an abandoned empty session no longer blocks clearing');
     assert.equal((await runs(projectId)).length, 0);
     assert.equal((await loadExternalProposal(projectId))?.status, 'cancelled');
     await bridge.execute('begin_edit_session', { clientName: 'Claude' }, binding);
+    await bridge.disconnect();
+  }
+
+  // Clearing never costs an external client its edits, whenever they arrive.
+  {
+    const projectId = 'external-edits';
+    const page = browser(projectId);
+    const bridge = new ExternalBridgeRuntime(projectId, 'editor', () => page.ctx, () => undefined);
+    const binding = { projectId, editorInstanceId: 'editor', baseRevision: revisionOf(page.draft.getDoc()) };
+    const begin = async () => (await bridge.execute(
+      'begin_edit_session', { clientName: 'Claude', approvalMode: 'manual' }, binding,
+    ) as { editSessionId: string }).editSessionId;
+    const edit = (editSessionId: string, ratio: string) => (
+      bridge.execute('set_aspect_ratio', { editSessionId, ratio }, binding)
+    );
+    const assertKept = async (operationCount: number, why: string) => {
+      const kept = await loadExternalProposal(projectId);
+      assert.deepEqual([kept?.status, kept?.operationCount, kept?.draftCheckpoint?.operations.length],
+        ['drafting', operationCount, operationCount], why);
+      assert.deepEqual((await runs(projectId)).map((run) => run.status), ['running']);
+      assert.match(errors(page.view.messages).at(-1)!, /Claude still has an edit session open/);
+    };
+
+    const sessionId = await begin();
+    await goIdle(projectId);
+    let landing: Promise<unknown> | undefined;
+    await clearAgentHistory(page.state, projectId, async (id) => {
+      landing = edit(id, '1:1');
+      await bridge.discardIdleSession(id);
+    });
+    await landing;
+    await assertKept(1, 'an edit in progress when the discard starts is kept');
+
+    await goIdle(projectId);
+    let asked = false;
+    await clearAgentHistory(page.state, projectId, async () => { asked = true; });
+    assert.equal(asked, false, 'an idle session with edits is never offered for discard');
+    await bridge.discardIdleSession(sessionId);
+    await assertKept(1, 'an idle session with edits survives, even when asked to close');
+
+    globalThis.requestAnimationFrame = (callback) => { callback(0); return 1; };
+    await bridge.execute('review_edit_session', { editSessionId: sessionId, summary: 'Square' }, binding);
+    await clearAgentHistory(page.state, projectId, (id) => bridge.discardIdleSession(id));
+    assert.match(errors(page.view.messages).at(-1)!, /proposal from Claude is waiting for your review.*Apply or reject it/);
+    assert.equal((await loadExternalProposal(projectId))?.status, 'awaiting_review');
+    await bridge.reject();
+
+    const empty = await begin();
+    const closing = bridge.discardIdleSession(empty);
+    await assert.rejects(edit(empty, '9:16'), /is cancelled/, 'a call that arrives during the discard is refused');
+    await closing;
+    assert.equal((await loadExternalProposal(projectId))?.status, 'cancelled');
+    await clearAgentHistory(page.state, projectId);
+    assert.deepEqual(page.view.messages, []);
     await bridge.disconnect();
   }
 

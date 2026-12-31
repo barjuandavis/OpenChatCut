@@ -67,6 +67,8 @@ interface ServerRunDraftBasePart {
 /** Characters per base part. A slice of JSON text grows to at most 3 bytes per character
  * (CJK; an escaped quote takes 2), so every part stays within MAX_ARTIFACT_BYTES. */
 const BASE_PART_CHARS = Math.floor((MAX_ARTIFACT_BYTES - 1024) / 3);
+/** Up to 256 MiB of stored parts, far above any real project. */
+const MAX_BASE_PARTS = 32;
 
 export interface ServerRunDraft {
   readonly base: ServerRunDraftBaseBody;
@@ -116,7 +118,8 @@ function parseBasePart(value: unknown): ServerRunDraftBasePart | null {
   if (!item || item.version !== 1 || item.kind !== 'base-part'
     || typeof item.set !== 'string' || typeof item.text !== 'string'
     || !Number.isSafeInteger(item.total) || !Number.isSafeInteger(item.index)
-    || (item.index as number) < 0 || (item.index as number) >= (item.total as number)) return null;
+    || (item.index as number) < 0 || (item.index as number) >= (item.total as number)
+    || (item.total as number) > MAX_BASE_PARTS) return null;
   return item as unknown as ServerRunDraftBasePart;
 }
 
@@ -163,6 +166,7 @@ async function storeBody(
   if (body.kind === 'tool') throw new Error('Server run draft exceeds the durable artifact limit.');
   const set = crypto.randomUUID();
   const total = Math.ceil(sanitized.body.length / BASE_PART_CHARS);
+  if (total > MAX_BASE_PARTS) throw new Error('Server run draft exceeds the durable artifact limit.');
   for (let index = 0; index < total; index += 1) {
     const text = sanitized.body.slice(index * BASE_PART_CHARS, (index + 1) * BASE_PART_CHARS);
     const part = JSON.stringify({
@@ -289,7 +293,7 @@ export async function loadServerRunDraft(projectId: string, runId: string): Prom
       base = nextBase;
       continue;
     }
-    const tool = parseTool(value);
+    const tool = part ? null : parseTool(value);
     if (!tool) throw new Error('Server run draft artifact is invalid.');
     const previous = tools.get(tool.toolCallId);
     if (previous && previous.argsDigest !== tool.argsDigest) {

@@ -8,7 +8,7 @@ import {
 import type { AgentSendOptions } from './useAgentRun';
 import type { AgentHookState } from './useAgentState';
 import { useAgentProposalActions } from './useAgentProposalActions';
-import { useAgentHistoryActions, type DiscardExternalSessions } from './useAgentHistoryActions';
+import { useAgentHistoryActions, type DiscardIdleSession } from './useAgentHistoryActions';
 import {
   agentSessionSnapshot,
   useAgentHydration,
@@ -44,7 +44,7 @@ export interface ServerRunProposalBridge {
   readonly forceApplyProposal: (selected: Set<number>) => void;
   readonly rejectProposal: () => void;
   readonly reProposeStale: () => void;
-  readonly clearHistory: (discardExternalSessions?: DiscardExternalSessions) => void;
+  readonly clearHistory: (discardIdleSession?: DiscardIdleSession) => void;
   readonly rollbackChangeSession: (id: string, force?: boolean) => boolean;
   readonly canRollbackChangeSession: (id: string) => boolean;
   readonly rewindTurn: (index: number) => boolean;

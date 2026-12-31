@@ -5,6 +5,7 @@ import {
   loadAgentRuntimeSidecar,
   MAX_ARTIFACT_BYTES,
   resetAgentRuntimeStoreMemory,
+  sha256Text,
   storeAgentArtifact,
 } from '../persist/agentRuntimeStore.ts';
 import { startAgentRun } from './runtime-ledger.ts';
@@ -148,6 +149,24 @@ assert.equal(draft.tools.find((tool) => tool.toolCallId === 'call-private-downlo
     toolCallId: 'call-huge', argsDigest: 'd', name: 'read', args: {}, actions: [],
     result: 'x'.repeat(MAX_ARTIFACT_BYTES),
   }), /exceeds the durable artifact limit/, 'tool output stays capped');
+  const storePart = (runId: string, part: Record<string, unknown>) => fetch(`/api/agent-runs/${runId}/draft`, {
+    method: 'POST',
+    body: JSON.stringify({ projectId: largeProject, artifact: part }),
+  });
+  const corrupt = async (part: Record<string, unknown>) => {
+    const run = await startAgentRun({ projectId: largeProject, userInput: 'edit', askOnly: false });
+    const body = JSON.stringify({ version: 1, kind: 'base-part', set: 's', index: 0, total: 1, ...part });
+    await storePart(run.runId, {
+      artifactId: `srd_${run.runId.replace(/[^a-z0-9]/gi, '').slice(-12)}`, body, bodySha256: await sha256Text(body),
+      originalBytes: new TextEncoder().encode(body).byteLength, originalChars: body.length,
+    });
+    await assert.rejects(loadServerRunDraft(largeProject, run.runId), /draft artifact is invalid/);
+    await run.finalize('interrupted', 'corrupt part verifier complete');
+  };
+  await corrupt({ total: 2 ** 40, text: '{}' });
+  await corrupt({ text: JSON.stringify({
+    version: 1, kind: 'tool', toolCallId: 'c', argsDigest: 'd', name: 'edit_item', args: {}, result: {}, actions: [],
+  }) });
   await large.finalize('interrupted', 'large draft verifier complete');
 }
 
