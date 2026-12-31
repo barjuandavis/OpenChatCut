@@ -140,6 +140,44 @@ export async function restoreOrCreateExportDirectory(
   };
 }
 
+/**
+ * The folder exports are written to. Restores and selections run one at a time: a slow restore can neither
+ * replace a newer selection nor drop it from the saved state, and every grant handed out stays revealable.
+ */
+export function createExportDirectorySession<Grant extends { grantId: string }>(
+  statePath: string,
+  defaultDirectory: string,
+  createGrant: (directory: string) => Grant,
+) {
+  let active: { directory: string; grant: Grant } | null = null;
+  let queue: Promise<unknown> = Promise.resolve();
+  const exclusive = <Result>(task: () => Promise<Result>): Promise<Result> => {
+    const result = queue.then(task);
+    queue = result.catch(() => undefined);
+    return result;
+  };
+  return {
+    currentDirectory: (): string | null => active?.directory ?? null,
+    select: (directory: string): Promise<Grant> => exclusive(async () => {
+      const grant = createGrant(directory);
+      active = { directory, grant };
+      await persistExportDirectory(statePath, directory, grant.grantId);
+      return grant;
+    }),
+    restore: (): Promise<Grant | null> => exclusive(async () => {
+      const restored = await restoreOrCreateExportDirectory(statePath, defaultDirectory);
+      if (!restored) return null;
+      if (active?.directory === restored.directory) return active.grant;
+      const grant = createGrant(restored.directory);
+      active = { directory: restored.directory, grant };
+      await persistExportDirectory(
+        statePath, restored.directory, grant.grantId, restored.state, restored.keepCurrentDestinationId,
+      );
+      return grant;
+    }),
+  };
+}
+
 export async function resolvePersistedExportDestination(
   statePath: string,
   destinationId: string,

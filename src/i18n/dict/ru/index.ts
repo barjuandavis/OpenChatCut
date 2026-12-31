@@ -754,6 +754,8 @@ export const RU: Record<string, string> = {
   'Rendered but not saved': 'Отрендерено, но не сохранено',
   'Save it again, or choose another location below. No re-rendering needed.': 'Сохраните ещё раз или выберите другое место ниже. Повторный рендеринг не нужен.',
   'Save again': 'Сохранить ещё раз',
+  'The timeline or settings changed since this render. Save this version, or export the current one.': 'После этого рендеринга таймлайн или настройки изменились. Сохраните эту версию или экспортируйте текущую.',
+  'This export finished rendering, but the save was not confirmed.': 'Рендеринг этого экспорта завершён, но сохранение не подтверждено.',
   'Render again': 'Отрендерить заново',
   "This export's folder is no longer available.": 'Папка этого экспорта больше недоступна.',
   'The browser controls the download location': 'Место сохранения определяется настройками загрузок браузера',

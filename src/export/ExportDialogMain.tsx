@@ -6,7 +6,7 @@ import { ExportDestinationBar } from './ExportDestinationBar';
 import { ExportFooter } from './ExportDialogFooter';
 import { ExportTabContent } from './ExportDialogTabs';
 import { EXPORT_TABS, type ExportDialogModel } from './useExportDialogModel';
-import type { ExportTab, RenderEngine } from './useExportWorkflow';
+import { canResaveExport, type ExportTab, type RenderEngine } from './useExportWorkflow';
 import type { ExportEngineInfo } from './exportWorkflowTypes';
 
 function RenderBadge({ tab, renderEngine, engine, reason }: {
@@ -37,15 +37,15 @@ function ExportMainHeader({ model }: { model: ExportDialogModel }) {
 
 function BackgroundExportJobs({ model }: { model: ExportDialogModel }) {
   const t = useT();
-  const { jobs, selectedJobId, viewJob, cancelJob, dismissJob, clearFinishedJobs } = model.workflow;
+  const { jobs, selectedJobId, viewJob, cancelJob, dismissJob, clearFinishedJobs, starting } = model.workflow;
   if (jobs.length === 0) return null;
   return (
     <section className="cc-export-progress" aria-label={t('Background export tasks')}>
       <div className="cc-export-progress-head">
         <strong>{t('Background export')}</strong>
         <span>{jobs.length}</span>
-        {jobs.some(isTerminalExportJob) && (
-          <button type="button" className="cc-export-job-clear" onClick={clearFinishedJobs}>
+        {jobs.some((job) => isTerminalExportJob(job) && !canResaveExport(job)) && (
+          <button type="button" className="cc-export-job-clear" onClick={() => void clearFinishedJobs()} disabled={starting}>
             {t('Clear finished')}
           </button>
         )}
@@ -61,7 +61,8 @@ function BackgroundExportJobs({ model }: { model: ExportDialogModel }) {
               {job.label} · {time} · {job.progress.phase} · {job.progress.percent}%
             </button>
             {isTerminalExportJob(job) ? (
-              <button type="button" className="cc-export-job-dismiss" onClick={() => dismissJob(job.id)}
+              <button type="button" className="cc-export-job-dismiss" onClick={() => void dismissJob(job.id)}
+                disabled={starting}
                 aria-label={`${t('Dismiss')} ${job.label} ${time}`} title={t('Dismiss')}>×</button>
             ) : (
               <button type="button" onClick={() => cancelJob(job.id)}>{t('Cancel')}</button>
@@ -78,6 +79,8 @@ function StructuredExportFailure({ model }: { model: ExportDialogModel }) {
   if (!failure) return model.workflow.error
     ? <p className="cc-export-error">{model.workflow.error}</p>
     : null;
+  // The delivery bar explains how to recover; "not retryable" next to "Save again" would contradict it.
+  if (model.workflow.canResave) return <p className="cc-export-error" role="alert">{failure.message}</p>;
   return (
     <div className="cc-export-error" role="alert">
       <strong>{failure.message}</strong>

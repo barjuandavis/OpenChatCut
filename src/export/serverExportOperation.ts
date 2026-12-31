@@ -1,4 +1,9 @@
-import type { BackgroundExportJobSetters, ExportJobStore } from './backgroundExportStore';
+import {
+  isTerminalExportJob,
+  type BackgroundExportJob,
+  type BackgroundExportJobSetters,
+  type ExportJobStore,
+} from './backgroundExportStore';
 import { isAbortError } from './browserExport';
 import { recordExport } from '../persist/exportHistoryStore';
 import {
@@ -151,6 +156,20 @@ async function saveCompleted(
   return targetCommitted;
 }
 
+/**
+ * The user cancelled this save, so reopening the project must offer the render instead of writing it.
+ * Best effort: without the mark, the render is still kept.
+ */
+async function requireChoiceAfterCancel(renderId: string, held: ServerExportDeliveryClaim | null): Promise<void> {
+  const claim = held ?? await claimServerExportDelivery(renderId);
+  if (!claim) return;
+  try {
+    await markServerExportDeliveryAmbiguous(renderId, claim);
+  } finally {
+    if (!held) await releaseServerExportDelivery(renderId, claim);
+  }
+}
+
 function recordServerPerformance(context: ServerExportContext, completed: ExportJobResult, startedAt: number): void {
   if (!completed.encoder || !completed.width || !completed.height) return;
   recordExportPerformance(completed.encoder, {
@@ -196,6 +215,9 @@ async function exportMedia(
       await verifyDelivered(context, completed, signal);
     }
     return completed;
+  } catch (error) {
+    if (signal?.aborted && !targetCommitted) await requireChoiceAfterCancel(renderId, claim).catch(() => undefined);
+    throw error;
   } finally {
     if (claim) await releaseServerExportDelivery(renderId, claim).catch(() => undefined);
     if (targetCommitted) {
@@ -208,12 +230,15 @@ export function createServerExporter(context: ServerExportContext) {
   return (format: ExportFormat, signal?: AbortSignal) => exportMedia(context, format, signal);
 }
 
+const RECOVERED_SERVER_EXPORT_PREFIX = 'server-export-';
+
 interface ResumePersistedServerExportsOptions {
   exportJobs: ExportJobStore;
   projectId: string;
   t: Translate;
 }
 
+const UNCONFIRMED_SAVE = 'This export finished rendering, but the save was not confirmed.';
 const RESELECT_RECOVERY_DESTINATION = 'Access to the export destination has expired. Select the export location again and retry.';
 
 function recoveredContext(
@@ -272,7 +297,7 @@ async function runRecoveredServerExport(
     } else {
       setters.setDelivery({ retained: { renderId: record.renderId } });
       if (record.stage === 'delivery-ambiguous') {
-        throw new ExportDestinationError(RESELECT_RECOVERY_DESTINATION);
+        throw new ExportDestinationError(UNCONFIRMED_SAVE);
       }
       if (!hasServerExportDestinationAuthority(record.destination)) {
         throw new ExportDestinationError(RESELECT_RECOVERY_DESTINATION);
@@ -318,6 +343,9 @@ async function runRecoveredServerExport(
     } : current);
   } catch (reason) {
     if (isServerRenderError(reason)) setters.setDelivery(null);
+    if (signal.aborted && !targetCommitted) {
+      await requireChoiceAfterCancel(record.renderId, claim).catch(() => undefined);
+    }
     const cancelled = isAbortError(reason);
     const existing = exportFailureFrom(reason);
     const message = exportDestinationErrorMessage(reason, t);
@@ -354,10 +382,11 @@ export async function resumePersistedServerExports({
   const records = await listServerExportJobs(projectId);
   for (const record of records) {
     exportJobs.recover({
-      id: `server-export-${record.renderId}`,
+      id: `${RECOVERED_SERVER_EXPORT_PREFIX}${record.renderId}`,
       label: record.label,
       targetPath: record.targetPath,
       createdAt: record.createdAt,
+      sourceSignature: record.sourceSignature,
       execute: ({ signal, setters }) => runRecoveredServerExport(record, setters, signal, t),
     });
   }
@@ -392,10 +421,31 @@ export async function rebindAndResumePersistedServerExport({
     // No target path here: the store would hand back a running export with the same target instead of
     // starting this delivery, and the destination write already refuses a target that is in use.
     targetPath: null,
+    sourceSignature: rebound.sourceSignature,
     execute: ({ signal, setters }) => runRecoveredServerExport(rebound, setters, signal, t, claim),
   });
 }
 
 export async function retirePersistedServerExport(renderId: string): Promise<boolean> {
   return retireAndDeleteExportJob(renderId);
+}
+
+/** The server render a finished job still holds on to, if any. */
+export function unresolvedServerRenderId(job: BackgroundExportJob | undefined): string | null {
+  const retained = job?.delivery?.retained;
+  if (retained) return 'renderId' in retained ? retained.renderId : null;
+  return job && job.progress.phase !== 'completed' && job.id.startsWith(RECOVERED_SERVER_EXPORT_PREFIX)
+    ? job.id.slice(RECOVERED_SERVER_EXPORT_PREFIX.length)
+    : null;
+}
+
+/** Remove a finished job along with its server render, so it cannot come back when the project reopens. */
+export async function dismissExportJob(exportJobs: ExportJobStore, jobId: string): Promise<boolean> {
+  const job = exportJobs.getSnapshot().jobs.find((entry) => entry.id === jobId);
+  if (!job || !isTerminalExportJob(job)) return false;
+  const renderId = unresolvedServerRenderId(job);
+  if (renderId && !await retirePersistedServerExport(renderId)) {
+    throw new ExportDestinationError('This export is being recovered in another window. Please try again shortly.');
+  }
+  return exportJobs.dismiss(jobId);
 }

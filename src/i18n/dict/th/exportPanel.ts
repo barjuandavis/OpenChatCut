@@ -31,6 +31,8 @@ export default {
   'Rendered but not saved': 'เรนเดอร์แล้วแต่ยังไม่ได้บันทึก',
   'Save it again, or choose another location below. No re-rendering needed.': 'บันทึกอีกครั้ง หรือเลือกตำแหน่งอื่นด้านล่าง โดยไม่ต้องเรนเดอร์ใหม่',
   'Save again': 'บันทึกอีกครั้ง',
+  'The timeline or settings changed since this render. Save this version, or export the current one.': 'ไทม์ไลน์หรือการตั้งค่าเปลี่ยนไปหลังการเรนเดอร์นี้ บันทึกเวอร์ชันนี้ หรือส่งออกเวอร์ชันปัจจุบัน',
+  'This export finished rendering, but the save was not confirmed.': 'เรนเดอร์ไฟล์ส่งออกนี้เสร็จแล้ว แต่ยังไม่ยืนยันว่าบันทึกสำเร็จ',
   'Render again': 'เรนเดอร์ใหม่',
   "This export's folder is no longer available.": 'โฟลเดอร์ของไฟล์ส่งออกนี้ใช้งานไม่ได้แล้ว',
   'The browser controls the download location': 'ตำแหน่งบันทึกขึ้นกับการตั้งค่าดาวน์โหลดของเบราว์เซอร์',

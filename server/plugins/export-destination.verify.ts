@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -48,11 +49,12 @@ function sourceRequest(url: string, source: string): IncomingMessage {
 }
 
 function response(): ServerResponse {
-  return {
+  return Object.assign(new EventEmitter(), {
     statusCode: 0,
+    writableFinished: false,
     setHeader: () => undefined,
     end: () => undefined,
-  } as unknown as ServerResponse;
+  }) as unknown as ServerResponse;
 }
 
 const directory = await mkdtemp(join(tmpdir(), 'openchatcut-export-destination-'));
@@ -118,8 +120,7 @@ try {
   assert.equal(await readFile(join(directory, localizedName), 'utf8'), 'server-side export copy');
   // Folder exports keep existing files: the copy gets a free name, which the client is told.
   const names: string[] = [];
-  const namedResponse = (): ServerResponse => ({
-    ...response(),
+  const namedResponse = (): ServerResponse => Object.assign(response(), {
     setHeader: (key: string, value: string) => {
       if (key === 'X-OpenChatCut-Export-Filename') names.push(decodeURIComponent(value));
     },
@@ -144,6 +145,44 @@ try {
     () => handleExportDestinationPut(keepRequest(request(`/${grant.grantId}/..%2Fevil.mp4`, 'bad')), response()),
     /invalid export filename/,
   );
+
+  // The name is reserved on disk while the export is written, so another program cannot take it.
+  const keepRoute = `/${grant.grantId}/reserved.mp4`;
+  const reserving = keepRequest(streamingRequest(keepRoute)) as PassThrough & IncomingMessage;
+  const reservedResponse = response();
+  const reservedWrite = handleExportDestinationPut(reserving, reservedResponse);
+  reserving.write('partial');
+  await new Promise<void>((resolve) => { setTimeout(resolve, 50); });
+  await assert.rejects(open(join(directory, 'reserved.mp4'), 'wx'), { code: 'EEXIST' });
+  if (process.platform === 'win32') {
+    await assert.rejects(
+      () => handleExportDestinationPut(request(`/${grant.grantId}/RESERVED.mp4`, 'racer'), response()),
+      /already being written/,
+      'names differing only in case are one file on Windows',
+    );
+  }
+  // Cancelling removes both the partial data and the reservation.
+  reservedResponse.emit('close');
+  await assert.rejects(reservedWrite);
+  assert.deepEqual((await readdir(directory)).filter((name) => /reserved|\.part$/i.test(name)), []);
+
+  // The same holds while the server copies its own render, which is what desktop saves use.
+  const largeSource = join(directory, 'large-source.mp4');
+  await writeFile(largeSource, Buffer.alloc(64 * 1024 * 1024, 1));
+  for (const [name, keep] of [['copied.mp4', true], ['chosen.mp4', false]] as const) {
+    if (!keep) await writeFile(join(directory, name), 'previous version');
+    const copyRequest = sourceRequest(`/${grant.grantId}/${name}`, '/media/uploads/large-source.mp4');
+    const copyResponse = response();
+    const copying = handleExportDestinationPut(keep ? keepRequest(copyRequest) : copyRequest, copyResponse, () => largeSource);
+    while (!(await readdir(directory)).some((entry) => entry.endsWith('.part'))) await new Promise(setImmediate);
+    copyResponse.emit('close');
+    await assert.rejects(copying, 'a cancelled copy must stop');
+    assert.deepEqual((await readdir(directory)).filter((entry) => entry.endsWith('.part')), []);
+    if (keep) assert.ok(!(await readdir(directory)).includes(name), 'a cancelled save leaves no stray file');
+    else assert.equal(await readFile(join(directory, name), 'utf8'), 'previous version');
+  }
+  await handleExportDestinationPut(keepRequest(request(`/${grant.grantId}/copied.mp4`, 'retry')), response());
+  assert.equal(await readFile(join(directory, 'copied.mp4'), 'utf8'), 'retry', 'saving again reuses the original name');
 
   const emptySource = join(directory, 'empty-source.mp4');
   await writeFile(emptySource, '');

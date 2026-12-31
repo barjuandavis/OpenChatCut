@@ -47,6 +47,7 @@ export interface PersistedServerExportJob {
   state: TimelineState;
   destination: ServerExportRecoveryDestination;
   autoQaEnabled: boolean;
+  sourceSignature?: string;
   stage: ServerExportRecoveryStage;
   remoteAuthorityEstablished?: true;
   deliveryClaim?: ServerExportDeliveryClaim;
@@ -132,6 +133,7 @@ export function validRecord(value: unknown): value is PersistedServerExportJob {
     && !!record.state && typeof record.state === 'object'
     && validDestination(record.destination)
     && typeof record.autoQaEnabled === 'boolean'
+    && (record.sourceSignature === undefined || typeof record.sourceSignature === 'string')
     && (record.stage === 'polling' || record.stage === 'output-ready'
       || record.stage === 'delivery-ambiguous' || record.stage === 'target-committed')
     && (record.deliveryClaim === undefined

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  createExportDirectorySession,
   persistExportDirectory,
   resolvePersistedExportDestination,
   restoreOrCreateExportDirectory,
@@ -50,6 +51,23 @@ try {
   await mkdir(custom);
   assert.equal((await restoreOrCreateExportDirectory(freshState, defaultDirectory))?.directory, resolvedCustom,
     'the chosen folder is used again once it is back');
+
+  // A selection made while the dialog is still restoring wins, and both grants stay revealable.
+  const sessionState = join(root, 'session', 'export-destination.json');
+  let grants = 0;
+  const session = createExportDirectorySession(sessionState, defaultDirectory, () => {
+    grants += 1;
+    return { grantId: String(grants).repeat(32) };
+  });
+  const [restoredGrant, repeatedGrant, selectedGrant] = await Promise.all([
+    session.restore(), session.restore(), session.select(resolvedCustom),
+  ]);
+  assert.equal(repeatedGrant, restoredGrant, 'overlapping restores share one grant');
+  assert.equal(session.currentDirectory(), resolvedCustom);
+  assert.equal(await session.restore(), selectedGrant);
+  assert.equal((await restorePersistedExportDirectory(sessionState))?.directory, resolvedCustom);
+  assert.equal(await resolvePersistedExportDestination(sessionState, restoredGrant!.grantId), created!.directory);
+  assert.equal(await resolvePersistedExportDestination(sessionState, selectedGrant.grantId), resolvedCustom);
 } finally {
   await rm(root, { recursive: true, force: true });
 }

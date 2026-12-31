@@ -31,6 +31,8 @@ export default {
   '已渲染但未保存': 'Rendered but not saved',
   '再次保存，或在下方选择其他位置。无需重新渲染。': 'Save it again, or choose another location below. No re-rendering needed.',
   '再次保存': 'Save again',
+  '此次渲染后时间线或设置已更改。可保存此版本，或导出当前版本。': 'The timeline or settings changed since this render. Save this version, or export the current one.',
+  '此导出已完成渲染，但保存未得到确认。': 'This export finished rendering, but the save was not confirmed.',
   '重新渲染': 'Render again',
   '此导出所在的文件夹已不可用。': "This export's folder is no longer available.",
   '保存位置由浏览器下载设置决定': 'The browser controls the download location',

@@ -97,6 +97,8 @@ export interface UseExportWorkflowOptions {
   resolution: ExportResolution;
   fps: number;
   requestedVideoBitrate?: number;
+  /** What this export renders; kept with the job to tell whether a retained render is still current. */
+  sourceSignature?: string;
   encoderPreference?: ExportEncoderPreference;
   subtitleFormat: 'srt' | 'txt';
   subtitleCaptions: CaptionsData | null;

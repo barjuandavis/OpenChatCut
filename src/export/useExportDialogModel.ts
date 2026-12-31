@@ -118,12 +118,16 @@ export interface ExportWorkflowModel {
   progress: ExportProgress | null;
   qa: ExportQaUiState | null;
   renderEngine: RenderEngine;
+  /** The timeline or settings changed since the viewed render was made. */
+  outdated: boolean;
   resave: () => Promise<void>;
   resetFeedback: () => void;
   revealSaved: () => Promise<void>;
   selectedJobId: string | null;
-  dismissJob: (jobId: string) => void;
-  clearFinishedJobs: () => void;
+  dismissJob: (jobId: string) => Promise<void>;
+  clearFinishedJobs: () => Promise<void>;
+  /** A start, save or dismissal is being set up; further clicks are ignored. */
+  starting: boolean;
   cancelJob: (jobId: string) => void;
   viewJob: (jobId: string | null) => void;
   run: () => Promise<void>;

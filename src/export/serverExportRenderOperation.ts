@@ -71,6 +71,7 @@ function recoveryRecord(
     state: context.options.state,
     destination: context.destination,
     autoQaEnabled: context.autoQaEnabled,
+    ...(context.options.sourceSignature ? { sourceSignature: context.options.sourceSignature } : {}),
     stage: 'polling',
   };
 }

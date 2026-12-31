@@ -30,6 +30,8 @@ export default {
   'Rendered but not saved': '렌더링되었지만 저장되지 않음',
   'Save it again, or choose another location below. No re-rendering needed.': '다시 저장하거나 아래에서 다른 위치를 선택하세요. 다시 렌더링할 필요가 없습니다.',
   'Save again': '다시 저장',
+  'The timeline or settings changed since this render. Save this version, or export the current one.': '이 렌더링 이후 타임라인이나 설정이 변경되었습니다. 이 버전을 저장하거나 현재 버전을 내보내세요.',
+  'This export finished rendering, but the save was not confirmed.': '이 내보내기는 렌더링이 끝났지만 저장이 확인되지 않았습니다.',
   'Render again': '다시 렌더링',
   "This export's folder is no longer available.": '이 내보내기의 폴더를 더 이상 사용할 수 없습니다.',
   'The browser controls the download location': '저장 위치는 브라우저 다운로드 설정을 따릅니다',

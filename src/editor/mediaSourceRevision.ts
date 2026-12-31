@@ -42,7 +42,7 @@ function finite(value: number | undefined): string {
   return typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
 }
 
-function hash32(value: string, seed: number): string {
+export function hash32(value: string, seed: number): string {
   let hash = seed >>> 0;
   for (let index = 0; index < value.length; index += 1) {
     hash ^= value.charCodeAt(index);

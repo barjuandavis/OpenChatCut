@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useT } from '../i18n/locale';
 import { createArtifactExporters } from './artifactExportOperations';
 import {
@@ -18,11 +18,14 @@ import {
 import type { ExportDestination } from './exportDestination';
 import { immutableExportSnapshot } from './exportMediaPlan';
 import { exportMediaExtension } from './exportMediaExtension';
+import { exportSourceSignature } from './exportSourceSignature';
 import { materializeBlobMedia } from './materializeBlobMedia';
 import {
   createServerExporter,
+  dismissExportJob,
   rebindAndResumePersistedServerExport,
   retirePersistedServerExport,
+  unresolvedServerRenderId,
 } from './serverExportOperation';
 import { createVideoExporter, resaveBrowserExport } from './videoExportOperation';
 import { useExportDestination } from './useExportDestination';
@@ -141,7 +144,6 @@ const EMPTY_WORKFLOW = {
   qa: ExportQaUiState | null;
   renderEngine: RenderEngine;
 };
-const RECOVERED_SERVER_EXPORT_PREFIX = 'server-export-';
 
 export function initialExportDialogJobId(jobs: readonly BackgroundExportJob[]): string | null {
   // Reopening a finished export should offer a new export, while a render still
@@ -150,12 +152,6 @@ export function initialExportDialogJobId(jobs: readonly BackgroundExportJob[]): 
   if (active) return active.id;
   const latest = jobs.at(-1);
   return latest?.progress.phase === 'completed' ? null : latest?.id ?? null;
-}
-
-function recoveredServerRenderId(jobId: string | null): string | null {
-  return jobId?.startsWith(RECOVERED_SERVER_EXPORT_PREFIX)
-    ? jobId.slice(RECOVERED_SERVER_EXPORT_PREFIX.length)
-    : null;
 }
 
 /** A failed or cancelled job whose finished render can still be saved: "retry" must not render again. */
@@ -173,8 +169,32 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
   const viewedJob = viewedJobId ? jobSnapshot.jobs.find((job) => job.id === viewedJobId) : undefined;
   const state = viewedJob ?? EMPTY_WORKFLOW;
   const retained = viewedJob && isTerminalExportJob(viewedJob) ? viewedJob.delivery?.retained : undefined;
-  // While a finished render waits to be saved, the destination is chosen for that file.
-  const destinationState = useExportDestination(retained ? viewedJob?.label : suggestedExportFilename(options));
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+  const { state: timeline, project, timelineId, tab, codec, resolution, fps, requestedVideoBitrate, encoderPreference } = options;
+  const holdsRender = !!retained;
+  const currentSignature = useMemo(() => holdsRender ? exportSourceSignature({
+    state: timeline, project, timelineId, tab, codec, resolution, fps, requestedVideoBitrate, encoderPreference,
+  }) : null, [holdsRender, timeline, project, timelineId, tab, codec, resolution, fps, requestedVideoBitrate, encoderPreference]);
+  // An unknown signature (a render from an older version) counts as changed: rendering again is the safe default.
+  const outdated = holdsRender && viewedJob?.sourceSignature !== currentSignature;
+  // While a current render waits to be saved, the destination is chosen for that file.
+  const destinationState = useExportDestination(
+    retained && !outdated ? viewedJob?.label : suggestedExportFilename(options),
+  );
+
+  /** One start, save or dismissal at a time, so a double click cannot save or render twice. */
+  const exclusive = async (action: () => Promise<void>) => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
+    try {
+      await action();
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  };
 
   const saveRetained = async (selected: ExportDestination) => {
     if (!viewedJob || !retained) return;
@@ -185,6 +205,7 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
         ? exportJobs.start({
           label: viewedJob.label,
           targetPath: null,
+          sourceSignature: viewedJob.sourceSignature,
           execute: ({ signal, setters }) => resaveBrowserExport(
             { destination, t, ...setters }, viewedJob.label, retained, signal,
           ),
@@ -204,9 +225,9 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
     }
   };
 
-  const run = async () => {
+  const startExport = async () => {
     if (state.busy) return;
-    if (state.progress?.phase === 'completed') {
+    if (state.progress?.phase === 'completed' && !outdated) {
       options.onClose();
       return;
     }
@@ -222,7 +243,8 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
       return;
     }
     setSetupError(null);
-    let capturedOptions = snapshotWorkflowOptions(options);
+    const sourceSignature = exportSourceSignature(options);
+    let capturedOptions = snapshotWorkflowOptions({ ...options, sourceSignature });
     const mediaPlanSnapshot = capturedOptions.project
       ? {
           ...capturedOptions.project,
@@ -238,9 +260,8 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
       return;
     }
     // Last step before starting, so nothing that can still fail costs the user a finished render.
-    const replacedRenderId = retained && 'renderId' in retained
-      ? retained.renderId
-      : recoveredServerRenderId(viewedJobId);
+    // An outdated render is a different video, so it stays in the list until the user dismisses it.
+    const replacedRenderId = outdated ? null : unresolvedServerRenderId(viewedJob);
     if (replacedRenderId) {
       try {
         if (!await retirePersistedServerExport(replacedRenderId)) {
@@ -252,10 +273,11 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
         return;
       }
     }
-    if (viewedJob && retained) exportJobs.dismiss(viewedJob.id);
+    if (viewedJob && retained && !outdated) exportJobs.dismiss(viewedJob.id);
     const jobId = exportJobs.start({
       label: filename,
       targetPath,
+      sourceSignature,
       async execute({ signal, setters }) {
         const operations = createWorkflowOperations(
           capturedOptions,
@@ -281,11 +303,21 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
     });
     setViewedJobId(jobId);
   };
+  const dismissJobs = (jobIds: readonly string[]) => exclusive(async () => {
+    setSetupError(null);
+    for (const jobId of jobIds) {
+      try {
+        if (await dismissExportJob(exportJobs, jobId) && viewedJobId === jobId) setViewedJobId(null);
+      } catch (reason) {
+        setSetupError(exportDestinationErrorMessage(reason, t));
+      }
+    }
+  });
   const chooseDestination = async () => {
     setSetupError(null);
     try {
       const selected = await destinationState.chooseDestination();
-      if (selected && canResaveExport(viewedJob)) await saveRetained(selected);
+      if (selected && canResaveExport(viewedJob) && !outdated) await exclusive(() => saveRetained(selected));
     } catch (reason) {
       setSetupError(exportDestinationErrorMessage(reason, t));
     }
@@ -318,7 +350,8 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
       setSetupError(null);
       setViewedJobId(null);
     },
-    resave: () => saveRetained(destinationState.destination),
+    outdated,
+    resave: () => exclusive(() => saveRetained(destinationState.destinationFor(viewedJob?.label))),
     revealSaved: async () => {
       const saved = state.delivery?.saved;
       if (!saved?.destinationId) return;
@@ -329,21 +362,14 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
         setSetupError(t("This export's folder is no longer available."));
       }
     },
-    run,
+    run: () => exclusive(startExport),
+    starting,
     selectedJobId: viewedJob?.id ?? null,
-    dismissJob: (jobId: string) => {
-      if (exportJobs.dismiss(jobId) && viewedJobId === jobId) {
-        setSetupError(null);
-        setViewedJobId(null);
-      }
-    },
-    clearFinishedJobs: () => {
-      exportJobs.clearTerminal();
-      if (viewedJobId && !exportJobs.getSnapshot().jobs.some((job) => job.id === viewedJobId)) {
-        setSetupError(null);
-        setViewedJobId(null);
-      }
-    },
+    dismissJob: (jobId: string) => dismissJobs([jobId]),
+    // Unsaved renders are not finished; each one needs its own dismissal.
+    clearFinishedJobs: () => dismissJobs(jobSnapshot.jobs
+      .filter((job) => isTerminalExportJob(job) && !canResaveExport(job))
+      .map((job) => job.id)),
     toggleAutoQa: () => undefined,
     viewJob: (jobId: string | null) => {
       setSetupError(null);
