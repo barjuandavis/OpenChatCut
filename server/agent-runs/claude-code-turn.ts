@@ -310,6 +310,13 @@ export async function executeServerClaudeCodeTurn(
       input.signal.removeEventListener('abort', forwardAbort);
     }
   };
+  // Without this, a reply under the 8 192-char event size stays in memory until
+  // the CLI exits: a turn waiting on a slow tool looks like it never answered,
+  // and cancelling it loses the text. Same interval as collectServerText.
+  const flushTimer = setInterval(() => {
+    pending = flushTextEvents(input.run, pending, true);
+    pendingThinking = flushThinkingEvents(input.run, pendingThinking, true);
+  }, 2_000);
   await attempt(resumeSessionId);
   // A session the CLI cannot load fails before producing anything at all. That
   // is indistinguishable from never having started, so fall back to a cold
@@ -331,6 +338,7 @@ export async function executeServerClaudeCodeTurn(
     pendingArgs.clear();
     await attempt(null);
   }
+  clearInterval(flushTimer);
   if (turnError || errorMessage || !done) forgetClaudeCodeSession(resumeKey);
   else if (cliSessionId) rememberClaudeCodeSession(resumeKey, cliSessionId);
   flushTextEvents(input.run, pending, true);
