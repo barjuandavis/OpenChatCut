@@ -285,9 +285,10 @@ export async function runNormalizeAudioQueue(options: {
     const superseded = supersededRender(before, getLiveState(), receipt);
     if (superseded) {
       await rollbackAudioRenderReceipt(receipt, rollbackMedia, onRollbackError);
-      if (superseded === 'retry') queue.push({ id });
-      else skipped += 1;
       drainPending(index);
+      if (superseded === 'skip') skipped += 1;
+      else if (queue.some((entry, i) => i > index && entry.id === id)) total -= 1; // that edit already queued it
+      else queue.push({ id });
       emit(null, null);
       continue;
     }
@@ -304,6 +305,13 @@ export async function runNormalizeAudioQueue(options: {
         onRollbackError,
       });
       completed += 1;
+      // Edits made while it rendered (volume, a move) queued the clip again, but this result fits them too.
+      drainPending(index);
+      for (let i = queue.length - 1; i > index; i -= 1) {
+        if (queue[i]!.id !== id || queue[i]!.force) continue;
+        queue.splice(i, 1);
+        total -= 1;
+      }
     } catch (error) {
       failed += 1;
       lastError = error instanceof Error && error.message ? error.message : errorMessage('rejected');

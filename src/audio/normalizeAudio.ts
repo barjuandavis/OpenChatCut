@@ -58,7 +58,9 @@ export function evaluateAudioRenderCommit(
   if (!live) return { ok: false, reason: 'deleted', rollback };
   const stale = live.src !== before.src
     || live.processedAudioSrc !== before.processedAudioSrc
-    || live.normalizedAudioSrc !== before.normalizedAudioSrc
+    // Effects render from the source and replace normalization, so its background refresh must not void them.
+    || (live.normalizedAudioSrc !== before.normalizedAudioSrc
+      && !(type === 'setProcessedAudio' && isNormalizeAudioOn(before)))
     || live.denoisedSrc !== before.denoisedSrc
     || live.denoiseStrength !== before.denoiseStrength
     || (type === 'setNormalizedAudio' && normalizationStale(before, live));

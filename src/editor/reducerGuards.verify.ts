@@ -97,6 +97,11 @@ const seamState = (): TimelineState => ({
   const importing = { activeTimelineId: 'tl', timelines: [{ ...normalized, id: 'tl', name: 'Main', order: 0 }],
     assets: [{ id: 'm', name: 'm', kind: 'video', src: '/m.mp4', durationInFrames: 900 }] } as unknown as ProjectDoc;
   assert.equal(audioOf(projectReduce(importing, { type: 'pool.relinkAsset', id: 'm', src: '/ready.mp4' }).timelines[0]), 'pending');
+  assert.equal(audioOf(projectReduce(importing, { type: 'pool.relinkAsset', id: 'm', src: '/still.png', kind: 'image' }).timelines[0]), 'off');
+  assert.equal(audioOf(reduce(normalized, { type: 'relinkTimelineItem', id: 'a', src: '/still.png', kind: 'image' })), 'off');
+  const effect = { type: 'setProcessedAudio', id: 'a', src: '/media/uploads/fx.wav' } as const;
+  const effectPending = { ...pending, items: pending.items.map((item) => ({ ...item, processedAudioSrc: effect.src })) };
+  assert.equal(audioOf(reduce(effectPending, effect)), 'off', 're-applying the same effect render clears the setting too');
   // Moving a clip over the head of a sped-up neighbour only shortens it, whatever the rounding.
   for (let cut = 1; cut < 100; cut += 1) {
     const fast: TimelineState = { ...normalized, items: [clip({ startFrame: 100, durationInFrames: 100, srcInFrame: 50,

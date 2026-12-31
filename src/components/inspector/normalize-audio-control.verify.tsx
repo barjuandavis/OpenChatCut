@@ -238,10 +238,13 @@ function idleControl(overrides: Partial<NormalizeAudioControlProps> = {}): Norma
     // The whole loop: an extended clip stays checked, renders again by itself, and undo is not trapped by it.
     const fresh: string[] = [];
     let renderFails = false;
+    let held: Promise<void> | undefined;
     globalThis.fetch = (async (url: unknown) => {
       if (url !== '/api/normalize-audio') return Response.json({});
       fresh.push(`/media/uploads/fresh-${fresh.length + 1}.m4a`);
-      return renderFails ? new Response(null, { status: 422 }) : Response.json({ path: fresh.at(-1), rollbackToken: 'tok' });
+      const path = fresh.at(-1);
+      await held;
+      return renderFails ? new Response(null, { status: 422 }) : Response.json({ path, rollbackToken: 'tok' });
     }) as typeof fetch;
     const project: ProjectDoc = structuredClone(transferVerifyDoc);
     const clipId = activeEditorState(project).items[0]!.id;
@@ -286,6 +289,34 @@ function idleControl(overrides: Partial<NormalizeAudioControlProps> = {}): Norma
     renderFails = false;
     await settle(() => editor.commands.setItemTiming(clipId, { durationInFrames: 121 }));
     assert.equal(audioSrc(), fresh.at(-1), 'the next edit tries again');
+
+    // Edits that keep the render valid while it is in flight must not cause a second one.
+    const hold = () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held = promise;
+      return () => { held = undefined; resolve(); };
+    };
+    let release = hold();
+    let before = fresh.length;
+    await settle(() => editor.commands.setItemTiming(clipId, { durationInFrames: 130 }));
+    await settle(() => editor.commands.setItemVolume(clipId, 0.5));
+    await settle(release);
+    assert.equal(fresh.length, before + 1, 'a volume change mid-render does not render twice');
+    assert.equal(audioSrc(), fresh.at(-1));
+
+    // A refresh that lands after an undo keeps the redo entries.
+    release = hold();
+    before = fresh.length;
+    await settle(() => editor.commands.setItemTiming(clipId, { durationInFrames: 140 }));
+    await settle(() => editor.commands.setItemVolume(clipId, 0.8));
+    await settle(() => editor.commands.undo());
+    await settle(release);
+    assert.equal(fresh.length, before + 1);
+    assert.equal(audioSrc(), fresh.at(-1));
+    assert.equal(editor.canRedo, true, 'the refresh keeps redo');
+    await settle(() => editor.commands.redo());
+    assert.equal(editor.state.items[0]!.volume, 0.8);
+    assert.equal(audioSrc(), fresh.at(-1), 'the redone version gets its render too');
 
     act(() => { root.unmount(); });
     assert.equal(

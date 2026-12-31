@@ -229,7 +229,7 @@ function projectReduceStep(p: ProjectDoc, a: AnyAction, magnetise: boolean): Pro
             ...sourceIndependent,
             ...timing,
             // An import still relinks its clips when its transcode finishes, so the setting must survive.
-            ...(isNormalizeAudioOn(item) && { normalizeAudioPending: true as const }),
+            ...(isNormalizeAudioOn(item) && (replacementKind === 'audio' || replacementKind === 'video') && { normalizeAudioPending: true as const }),
             sourceAssetId: asset.id,
             src: a.src,
             sourceRevision: nextAsset.sourceRevision,

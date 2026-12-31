@@ -101,7 +101,7 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       const relinked: RelinkableTimelineItem = {
         ...sourceIndependent,
         ...timing,
-        ...(isNormalizeAudioOn(target) && { normalizeAudioPending: true as const }),
+        ...(isNormalizeAudioOn(target) && (replacementKind === 'audio' || replacementKind === 'video') && { normalizeAudioPending: true as const }),
         src: a.src,
         name: a.name ?? target.name,
         width: a.width ?? target.width,
@@ -186,7 +186,7 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       const nextStartFrame = a.src && Number.isFinite(a.startFrame) ? Math.max(0, a.startFrame!) : undefined;
       if ((processed ? item.processedAudioSrc : item.normalizedAudioSrc) === a.src
         && (processed || (item.normalizedAudioStartFrame === nextStartFrame && !item.normalizeAudioPending))
-        && !(processed && a.src && (item.denoisedSrc || item.normalizedAudioSrc))) return s;
+        && !(processed && a.src && (item.denoisedSrc || isNormalizeAudioOn(item)))) return s;
       const patch = processed
         ? { processedAudioSrc: a.src, voiceCleanup: a.src ? a.voiceCleanup : undefined,
             normalizedAudioSrc: undefined, normalizedAudioStartFrame: undefined, normalizeAudioPending: undefined,
