@@ -1,68 +1,83 @@
-# macOS render tuning: preliminary M4 Max results
+# Render worker test on an Apple M4 Max
 
-Hardware encoding accelerates the final compression stage. Source decoding,
-browser compositing and frame capture can still dominate total export time.
-Increasing the number of concurrent render tabs can make those stages slower.
+This document gives the results of a test with different numbers of render workers. A render worker is a browser page that draws video frames during an export.
 
-## Observed workload
+> [!NOTE]
+> These results come from an earlier version with Remotion 4.0.509. FFmpeg can now render a simple timeline directly, without render workers. Do the test again before you use these values.
 
-Measured on an Apple M4 Max (16 CPU cores, 64 GiB RAM), OpenChatCut's
-`b3747ca6` checkout, Remotion 4.0.509, with VideoToolbox H.264 at 80 Mbps.
-Two short 3840×2160/60 video-only test timelines used different 4K/59.94 HEVC
-clips at roughly 100 Mbps, with playback rates of 1.494 and 1.579. They had no
-titles, effects or audible audio. Source files were read from an external
-volume. The serve bundle was prepared before timing; each measurement includes
-browser setup, frame rendering and final encoding.
+A hardware encoder makes only the last part of the export faster. The export must also decode the source and draw the frames. Too many workers can make these parts slower.
 
-| Test segment | Render workers | Wall time |
-| --- | ---: | ---: |
-| A: 120 output frames | 13 (automatic on this machine) | 14.03 s; repeat 11.69 s |
-| A | 8 | 9.41 s |
-| A | 4 | 8.39 s |
-| B: 180 output frames | 13 | 13.02 s |
-| B | 4 | 9.62 s; repeat 9.56 s |
+## Test conditions
 
-Four workers reduced elapsed time by about 26–28% versus the warm 13-worker
-measurements. All test exports reported Apple VideoToolbox. Segment A retained
-120 frames at each worker count, with identical decoded frame hashes after
-scaling to 960×540 for comparison. This is a timing/consistency check, not a
-lossless-quality claim or a measured speedup for an entire project.
+| Item | Value |
+|---|---|
+| Computer | Apple M4 Max, 16 CPU cores, 64 GiB of memory |
+| Source commit | `b3747ca6` |
+| Encoder | VideoToolbox H.264 at 80 Mbps |
+| Output | 3840 × 2160 at 60 frames per second |
+| Source clips | 4K HEVC at 59.94 frames per second and approximately 100 Mbps |
+| Playback rate | 1.494 for segment A and 1.579 for segment B |
+| Source location | External disk |
 
-A later check of the same segments included one and two workers:
+The two timelines contained only video. They had no titles, effects, or sound. Each time includes the browser start, the frame render, and the last encode. It does not include the bundle build.
 
-| Test segment | 1 worker | 2 workers | 4 workers |
-| --- | ---: | ---: | ---: |
+## Results
+
+Test 1 compared the automatic value with lower values. The automatic value on this computer was 13.
+
+| Segment | Workers | Time | Second time |
+|---|---:|---:|---:|
+| A (120 frames) | 13 | 14.03 s | 11.69 s |
+| A (120 frames) | 8 | 9.41 s | Not measured |
+| A (120 frames) | 4 | 8.39 s | Not measured |
+| B (180 frames) | 13 | 13.02 s | Not measured |
+| B (180 frames) | 4 | 9.62 s | 9.56 s |
+
+With 4 workers, the export time was 26% to 28% less than with 13 workers. This comparison does not include the first export of segment A. Segment A had the same decoded frames for each number of workers, at a scale of 960 × 540.
+
+Test 2 used the same segments with fewer workers.
+
+| Segment | 1 worker | 2 workers | 4 workers |
+|---|---:|---:|---:|
 | A | 12.62 s | 10.25 s | 9.92 s |
 | B | 15.30 s | 11.74 s | 11.38 s |
 
-One worker was slower in both cases. Two and four were close (about 3% apart),
-and the four-worker timings varied between rounds. Four is a provisional local
-choice, not proof of a universal optimum. A full 3,701-frame, 61.68-second edit
-with music and a credit overlay rendered with four workers in 241.30 seconds;
-there is no precisely timed full-project baseline here for a speedup claim.
+One worker was slower than two or four workers. The difference between two and four workers was approximately 3%.
 
-## Test your own project
+A full project of 3,701 frames (61.68 seconds) had music and a credit overlay. With 4 workers, its export time was 241.30 seconds. There is no measurement of this project with a different number of workers.
 
-1. Keep the codec, output resolution, frame rate, bitrate, media and selected
-   timeline range constant. Use representative motion and any effects you use.
-2. Compare the automatic worker count with 4 and 8. For a source checkout,
-   start the server with `OPENCHATCUT_RENDER_CONCURRENCY=4 npm run dev`.
-   Stop the existing development server first; an already-running process will
-   not pick up a new environment variable. An isolated profile's saved
-   `settings.env` overrides a shell value, if that key is already saved there.
-3. Measure more than once, alternate the order, and avoid competing renders.
-   Keep cold bundle generation separate from render timing.
-4. Check frame count, representative frames and audio before keeping the setting.
-   Remove the override and restart to restore automatic selection.
+## Limits of the test
 
-## Further testing needed
+- The test used short segments and one computer.
+- The best value can be different for long timelines, effects, titles, sound, and other disks.
+- There was no test on Windows or Linux.
+- The results do not show that 4 workers is the best value for all Mac computers.
 
-These are short samples from one machine and a narrow video workload. Longer
-timelines, effects, titles, transitions, audio, different storage, memory
-pressure and other Apple Silicon models can change the best worker count.
-Windows and Linux were not benchmarked. This finding does not justify capping
-all Macs at four workers, and no platform's automatic default is changed here.
+## Do the test on your computer
 
-Remotion also recommends benchmarking concurrency because both excessive and
-insufficient concurrency can reduce performance:
-<https://www.remotion.dev/docs/performance#concurrency>.
+1. Select a part of your timeline that has typical motion and effects.
+2. Stop the development server.
+3. Start the server with the automatic value.
+
+   ```bash
+   npm run dev
+   ```
+
+4. Export the part.
+5. Record the time.
+6. Stop the server.
+7. Start the server with 4 workers.
+
+   ```bash
+   OPENCHATCUT_RENDER_CONCURRENCY=4 npm run dev
+   ```
+
+8. Export the same part with the same settings.
+9. Record the time.
+10. Do steps 2 to 9 again.
+11. Compare the times.
+12. Examine the picture and the sound of each file.
+
+Do not run other exports during the test. To use the automatic value again, start the server without the variable.
+
+Remotion also tells you to measure this value. Refer to [Remotion performance](https://www.remotion.dev/docs/performance#concurrency).

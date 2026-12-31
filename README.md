@@ -1,673 +1,535 @@
-<p align="center">
-  <img src="public/openchatcut-icon.png" width="96" alt="OpenChatCut" />
-</p>
+# OpenChatCut (personal fork)
 
-<h1 align="center">OpenChatCut (Personal Fork)</h1>
+OpenChatCut is a video editor that runs on your computer. You edit clips on a multitrack timeline by hand, or you tell an AI agent to edit them.
 
-<p align="center">
-  <strong>Personal fork of <a href="https://github.com/0xsline/OpenChatCut">0xsline/OpenChatCut</a></strong> · maintained by <a href="https://github.com/barjuandavis/OpenChatCut">@barjuandavis</a> · <a href="README_ZH.md">简体中文 (upstream)</a>
-</p>
-
-<p align="center">
-  <strong>Local-first, agent-native AI video editor with a real multitrack timeline and MCP.</strong><br />
-  Configured with the <a href="https://github.com/barjuandavis/davis-dev-skills"><code>davis-dev-skills</code></a> agent workflow and local Windows desktop packaging.
-</p>
-
-<p align="center">
-  <a href="#what-is-openchatcut">Introduction</a> ·
-  <a href="#product-tour">Product Tour</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#building-the-windows-exe-from-source">Windows Build</a> ·
-  <a href="#using-openchatcut-with-codex--claude-code">Agent / MCP</a> ·
-  <a href="#development-and-verification">Dev Workflow</a> ·
-  <a href="#changelog">Changelog</a> ·
-  <a href="#license">License</a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/barjuandavis/OpenChatCut"><img alt="Fork Repository" src="https://img.shields.io/badge/Fork-barjuandavis%2FOpenChatCut-181717?style=flat&logo=github" /></a>
-  <a href="https://github.com/0xsline/OpenChatCut"><img alt="Upstream Repository" src="https://img.shields.io/badge/Upstream-0xsline%2FOpenChatCut-4B5563?style=flat&logo=github" /></a>
-  <img alt="Local First" src="https://img.shields.io/badge/data-local_first-111827?style=flat" />
-  <img alt="React" src="https://img.shields.io/badge/React-19-149ECA?style=flat&logo=react&logoColor=white" />
-  <img alt="Remotion" src="https://img.shields.io/badge/Remotion-4-0B84F3?style=flat" />
-  <img alt="Electron" src="https://img.shields.io/badge/Electron-43-47848F?style=flat&logo=electron&logoColor=white" />
-  <img alt="MCP" src="https://img.shields.io/badge/MCP-Agent_native-7C3AED?style=flat" />
-</p>
+This repository, `barjuandavis/OpenChatCut`, is an independent personal fork. It is different from the original OpenChatCut in many functions. It does not check the original project for updates.
 
 > [!NOTE]
-> This repository is a personal fork of [0xsline/OpenChatCut](https://github.com/0xsline/OpenChatCut), licensed under [AGPL-3.0-or-later](LICENSE). It tracks `upstream` for upstream updates while adding personal workflow scaffolding ([`AGENTS.md`](AGENTS.md), [`project-adapter.md`](project-adapter.md), [`memory/`](memory/MEMORY.md), `.githooks/pre-commit`, and vendored `davis-dev-skills` in `.agents/skills/` and `.claude/skills/`) and personal customizations.
+> The text in this repository's user documents obeys the rules of ASD-STE100 Simplified Technical English.
 
-<p align="center">
-  <img src="assets/readme-pic/01-editor-overview.png" alt="OpenChatCut editor overview with the agent workspace, media pool, preview, and multitrack timeline" />
-</p>
+## Contents
 
-<p align="center">
-  <sub>From a single instruction to a real timeline: agents, media, previews, motion graphics, transitions, effects, and multitrack audio all work together in one project.</sub>
-</p>
+- [Functions](#functions)
+- [Requirements](#requirements)
+- [Start the editor from source](#start-the-editor-from-source)
+- [Build the Windows application](#build-the-windows-application)
+- [Run with Docker](#run-with-docker)
+- [Connect an AI agent to the editor](#connect-an-ai-agent-to-the-editor)
+- [Connect an external agent with MCP](#connect-an-external-agent-with-mcp)
+- [Use the occ command line](#use-the-occ-command-line)
+- [Export a project](#export-a-project)
+- [Find performance problems](#find-performance-problems)
+- [Data and security](#data-and-security)
+- [Development](#development)
+- [License](#license)
 
----
+## Functions
 
-## What is OpenChatCut?
+### Timeline
 
-OpenChatCut is an **open-source ChatCut alternative**: a video editor that brings **conversational agents** and **professional timeline editing** into the same workspace. It is independent open source (AGPL), not affiliated with the commercial ChatCut product.
-
-**OpenChatCut = local video projects + multitrack timeline + AI agents + MCP + production-ready exports.**
-
-It does not merely generate a video that can no longer be changed. Every edit is written to real tracks, clips, transitions, captions, effects, and media inside the project. You can continue editing manually, undo or redo changes, save versions, or hand the project to another agent.
-
-OpenChatCut is built for creators and developers who want AI to participate in the actual editing workflow without giving up professional control, rather than starting over from an empty chat box or an immutable generated result.
-
-- Website: [https://openchatcut.com](https://openchatcut.com)
-- Open-source ChatCut alternative guide: [https://openchatcut.com/blog/open-source-chatcut-alternative](https://openchatcut.com/blog/open-source-chatcut-alternative)
-- ChatCut vs OpenChatCut: [https://openchatcut.com/blog/chatcut-vs-openchatcut](https://openchatcut.com/blog/chatcut-vs-openchatcut)
-
-- 🤖 **Agent-native**: the built-in agent and external MCP agents share the same editing tools.
-- 🎞️ **Real timeline**: multiple video and audio tracks, transitions, effects, LUTs, zooms, and keyframes.
-- 📝 **Transcript-driven editing**: word-level transcription, text-based cuts, pause handling, speakers, and linked captions.
-- ✨ **Generation and media**: images, video, speech, music, sound effects, and online media search.
-- 🧩 **Motion Graphics and WebGL**: editable motion templates, custom shaders, visual effects, and transitions.
-- 👁️ **Visual geometry**: in-browser person segmentation and face-safe zones — captions avoid the speaker automatically, reframe follows the subject, and overlay graphics land in empty space.
-- 📦 **Production-ready exports**: MP4, audio, captions, FCPXML, and complete project data.
-- 🖥️ **Local-first**: projects and media stay on your machine by default, while API keys remain server-side.
-
-## Community
-
-Join the OpenChatCut community to discuss workflows, share feedback, and follow development:
-
-- [Join Discord](https://discord.gg/bSGUAeWYkh)
-- Scan the QR code below with WeChat.
-
-<p align="center">
-  <br />
-  <img src="assets/readme-pic/wechat-community.jpg" width="220" alt="OpenChatCut WeChat community QR code" />
-</p>
-
----
-
-## Product Tour
-
-The following screenshots show real OpenChatCut projects and editor states, not static mockups.
-
-<table>
-  <tr>
-    <td width="50%" valign="top" align="center">
-      <img src="assets/readme-pic/02-project-dashboard.png" alt="OpenChatCut local project dashboard" /><br />
-      <sub><b>Local project management</b> — Create, import, duplicate, export, and continue editing multiple real projects.</sub>
-    </td>
-    <td width="50%" valign="top" align="center">
-      <img src="assets/readme-pic/03-agent-transitions.png" alt="An agent generating music and editing transitions on a multitrack timeline" /><br />
-      <sub><b>Complete agent-driven editing</b> — Generate music, invoke tools, and write transitions, captions, and multitrack media directly to the timeline.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top" align="center">
-      <img src="assets/readme-pic/04-motion-graphics.png" alt="Agent tool execution history and the Motion Graphics library" /><br />
-      <sub><b>Motion Graphics and agents</b> — Browse motion templates or let an agent generate and assemble editable MG clips.</sub>
-    </td>
-    <td width="50%" valign="top" align="center">
-      <img src="assets/readme-pic/05-effects.png" alt="OpenChatCut WebGL visual effects library" /><br />
-      <sub><b>WebGL visual effects</b> — Apply pixelation, duotone, fisheye, kaleidoscope, softening, light leaks, and more directly to clips.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top" align="center">
-      <img src="assets/readme-pic/06-zoom.png" alt="OpenChatCut camera movement and zoom effects library" /><br />
-      <sub><b>Camera movement and zoom</b> — Push, pull, slow zoom, fast zoom, and eased camera effects work directly with the timeline.</sub>
-    </td>
-    <td width="50%" valign="top" align="center">
-      <img src="assets/readme-pic/07-lut.png" alt="Comparing LUT color styles in OpenChatCut using a Tokyo Tower reference image" /><br />
-      <sub><b>LUTs and color styles</b> — Compare camera transforms and film looks in real time against a consistent reference frame.</sub>
-    </td>
-  </tr>
-</table>
-
----
-
-## Why OpenChatCut?
-
-Traditional editors excel at precise control. One-shot AI video generators excel at producing results quickly. OpenChatCut connects both approaches through one continuously editable project:
-
-| Capability | Traditional timeline editor | One-shot AI video generation | **OpenChatCut** |
-|---|:---:|:---:|:---:|
-| Track- and clip-level precision | ✅ | ❌ | **✅** |
-| Modify a project with natural language | ❌ | ✅ | **✅** |
-| Inspectable and undoable changes | ✅ | Usually unavailable | **✅** |
-| Linked transcript and visuals | Partial | ❌ | **✅** |
-| Direct control from Codex / Claude Code | ❌ | ❌ | **✅ MCP** |
-| Built-in and external agent collaboration | ❌ | ❌ | **✅ Shared tools** |
-| Local projects and BYOK | Product-dependent | Usually cloud-based | **✅** |
-
-The core editing loop:
-
-```text
-Describe the goal → Agent reads the project → Produces verifiable edits → Writes to the timeline
-                  → Preview / adjust / undo → Captions and mixing → Export
-```
-
----
-
-## Core Capabilities
-
-| Area | Implemented capabilities |
+| Function | Description |
 |---|---|
-| Timeline | Multitrack editing, move, trim, split, ripple edits, snapping, keyframes, markers, undo, and redo |
-| Visuals | WebGL effects, LUTs, chroma key, zoom, transitions, and custom shaders |
-| Audio | Multiple audio tracks, sound effects, background music, voice-over recording, loudness, auto-ducking, and vocal isolation |
-| Transcript | Transcription jobs, word-level editing, pause compression, search, speakers, and clip views |
-| Captions | Automatic captions, named styles, translation, timeline overlays, and SRT export |
-| Motion Graphics | Built-in templates, a secure sandbox, custom templates, and video rendering |
-| AI generation | Image, video, speech, music, and sound-effect jobs with progress tracking |
-| Media | Uploads, folders, online image/video/audio search, and Firecrawl visual-media fallback |
-| Export | MP4, audio, captions, FCPXML, project import/export, export history, hardware-aware H.264, H.265, and AV1 encoding, and resource-aware export queueing |
-| Publishing | Agent-driven publishing of finished renders to TikTok, Instagram, YouTube, LinkedIn, Facebook, X, Threads, Pinterest, and Bluesky via Upload-Post, with a preview and explicit confirmation first |
-| Agent | Built-in conversational agent, skills, proposal-based edits, and external Streamable HTTP MCP |
+| Edit modes | Select (`V`), trim (`N`), slip (`U`), blade (`B`), and pen (`P`). |
+| Ripple edit | Closes the gap when you trim or remove a clip. |
+| Rate stretch | Changes the clip speed to agree with a new clip length. |
+| Snap | Moves the playhead and clips to clip edges and markers. Hold `Alt` to bypass the snap. |
+| Pointer guide | Snaps to an edge only when the pointer moves slowly. |
+| Select forward or backward | `]` selects all clips at or after the selected clip. `[` selects all clips at or before it. |
+| Magnetise clips | Closes all gaps on a track and keeps them closed. |
+| Keyframes and markers | Animate clip properties and mark points in time. |
+| Effects | WebGL effects, transitions, zooms, LUTs, and custom shaders. |
+| Auto-reframe | Moves the frame to keep the subject in view. |
+| Motion tracking | Follows a subject in the video. |
+| Multicam | Synchronizes camera angles by source timecode, capture clock, or audio. |
+| Review comments | Attach comments to a frame or to an area of the picture. |
 
-### Added in this fork
+Press `Ctrl+Alt+K` to see all keyboard shortcuts. On macOS, press `Cmd+Alt+K`.
 
-| Feature | Where | What it does |
-|---|---|---|
-| Normalize audio | Inspector → Audio tab, checkbox above Volume | Compresses the clip's audio and sets its peak to −1 dBFS. The Volume control still applies afterward. The checkbox unticks itself when the clip is extended, slipped, re-timed, or has words restored, so tick it again after such an edit. |
-| VST3 effects | Inspector → Audio tab, below Volume (Windows x64 desktop app) | Scans installed VST3 effects, exposes their parameters as sliders, and renders the effect offline onto the clip. Applying an effect starts from the original audio and clears normalization and voice isolation; normalize again afterward if needed. One-time setup: [desktop/VST3.md](desktop/VST3.md). VST2 is not supported. |
-| Select forward / backward | Timeline toolbar, or `]` and `[` | `]` selects the selected clip and every clip that starts at or after it; `[` selects every clip that starts at or before it. Clips on locked tracks are left out. |
-| Magnetise clips | Magnet button on each track header | Moves the track's first clip to time zero and closes every gap, and keeps gaps closed on later edits. Linked audio and video keep their offset. |
-| English-first interface | Whole app | English is the source language for UI text; other locales translate from it. |
+### Media
 
-If preview playback stutters, set **Preview quality → Smooth**. It plays lightweight copies of the media and leaves the originals untouched for export.
+| Function | Description |
+|---|---|
+| Import | Imports files and folders into the media pool. |
+| Folder watch | Imports new files from a folder automatically. This function is available only in the desktop application. |
+| Phone upload | Shows a QR code. A phone on the same network can then upload files. |
+| Timeline import | Imports FCPXML and EDL files. |
+| Stock media | Searches Pexels, Pixabay, Unsplash, and Freesound. Each service must have an API key. |
 
----
+### Audio and speech
 
-## Community Resources
+| Function | Description |
+|---|---|
+| Transcription on your computer | Uses Whisper models. The sizes are Tiny, Base, Small, Medium, and Large v3 Turbo. |
+| Cloud transcription | Uses AssemblyAI, OpenAI, Mistral, Deepgram, Groq, ElevenLabs, Cartesia, or Google Gemini. |
+| Text-based edit | Removes a part of the clip when you delete its words from the transcript. |
+| Captions | Makes captions from the transcript, with styles, translation, and SRT export. |
+| Normalize audio | Compresses the clip audio and sets its peak to −1 dBFS. |
+| Voice isolation | Decreases background noise around a voice. |
+| Voice cleanup | Has two controls: **Echo reduction** and **Enhance voice**. |
+| Auto duck | Decreases the volume of one track when a voice plays on a different track. |
+| Voiceover | Records narration from the playhead position. You can record many takes. |
+| VST3 effects | Applies installed VST3 effects on Windows x64. Refer to [VST3 effects](desktop/VST3.md). |
+| Text to speech | Uses a cloud provider, for example Doubao, Google Gemini, ElevenLabs, or OpenAI. |
 
-The [OpenChatCut resource library](https://openchatcut.com/resources) is a shared catalog for reusable MG animations, sound effects, transitions, visual effects, zooms, and LUTs.
+**Normalize audio** stays on when you trim, extend, or change the speed of a clip. The editor then renders the audio again in the background.
 
-<p align="center">
-  <a href="https://openchatcut.com/resources">
-    <img src="assets/readme-pic/08-community-resources.en.png" alt="OpenChatCut community resource library" />
-  </a>
-</p>
+Gemini gives speaker labels only for recordings of 15 minutes or less.
 
-### Discover and install
+### Motion graphics
 
-- Hover visual cards to watch the complete result, or play audio resources before downloading.
-- Copy a resource's install URL into OpenChatCut's Extension Center, or download its original package.
-- Browse the website catalog inside the editor and manage installed extensions locally.
+A graphic contains HTML, CSS, editable fields, and Anime.js animation tracks. It cannot contain JavaScript.
 
-### Contribute a resource
+- Change the text, styles, and timing of a graphic in the Inspector.
+- An agent uses `create_graphic`, `inspect_graphic`, and `edit_graphic` to work on the same graphic.
+- `edit_graphic` compares revision numbers. It rejects a change that uses an old revision.
+- When an agent changes a graphic, the editor keeps your manual changes if they are still applicable.
 
-1. Open [Contribute a resource](https://openchatcut.com/resources/submit) and choose its category.
-2. Upload the resource and the category-specific preview inputs; the site renders the published preview.
-3. Add the creator and license information, then submit it for review and publication.
+### Media generation
 
-Installable visual resources use the editor's `openchatcut-plugin@1` format and runtime validation. Official OpenChatCut resources use the MIT license; community contributors select a license during submission, and each published card identifies its creator and license.
+Agents can make images, video, speech, music, and sound effects. Set the providers in **Settings → AI Generation**. Refer to [Fal.ai generation](FAL.md) for one provider that makes images and video.
 
----
+## Requirements
 
-## Use Cases
+| Item | Requirement |
+|---|---|
+| Node.js | `>=24.22.1 <25`. The file `.nvmrc` gives the version `24.22.1`. |
+| Package manager | npm |
+| Docker (optional) | Docker Compose 2.24 or later |
+| Python (optional) | Python 3.13, 64-bit, for VST3 effects |
 
-- **Talking-head and interview editing**: transcribe audio or video, remove mistakes, pauses, and repetition through text, then generate captions automatically.
-- **Fast multiformat assembly**: import video, images, and audio, then let an agent create the rough cut, transitions, soundtrack, and pacing.
-- **Short-form and social content**: reframe the canvas and generate titles, captions, voice-over, music, and visual packaging.
-- **Motion Graphics**: use built-in templates or ask an agent to create editable motion-graphics clips.
-- **Developer automation**: use MCP to let Codex, Claude Code, or another compatible client inspect and modify a real project.
+The `bash` commands in this document are for a POSIX shell, for example Git Bash on Windows.
 
-## Workflow
+You can edit and export a project without an API key. A cloud function must have an API key or a subscription for its provider.
 
-1. Create a project and import local media.
-2. Edit manually on the timeline or describe the result you want.
-3. The agent reads project context and invokes editing tools.
-4. Review the proposal and preview the result, then apply, adjust, or undo it.
-5. Finish captions, audio, effects, and color.
-6. Export video, audio, captions, FCPXML, or the complete project.
+## Start the editor from source
 
----
+1. Clone the repository.
 
-## Quick Start
+   ```bash
+   git clone https://github.com/barjuandavis/OpenChatCut.git
+   cd OpenChatCut
+   ```
 
-### Desktop installers
+2. Install the dependencies.
 
-Build the Windows x64 installer locally (see [Building the Windows `.exe` from source](#building-the-windows-exe-from-source)), or browse fork releases at [barjuandavis/OpenChatCut Releases](https://github.com/barjuandavis/OpenChatCut/releases) and upstream prebuilt installers (macOS, Windows, Linux) at [0xsline/OpenChatCut Releases](https://github.com/0xsline/OpenChatCut/releases/latest).
+   ```bash
+   npm ci
+   ```
 
-### Run from source
+3. Start the development server.
 
-Requires Node.js `24.22.1` (`>=24.22.1 <25`, pinned in `.nvmrc` and `package.json`) and npm.
+   ```bash
+   npm run dev
+   ```
 
-On Linux x64, `npm install` also downloads ONNX Runtime's optional CUDA provider (several hundred MB from NuGet). For a CPU-only install, run `ONNXRUNTIME_NODE_INSTALL=skip npm install` instead.
+4. Open `http://localhost:5199` in a browser on the same computer.
 
-```bash
-git clone https://github.com/barjuandavis/OpenChatCut.git
-cd OpenChatCut
-git config core.hooksPath .githooks
-npm ci
-cp .env.example .env.local
-npm run dev
-```
+On Linux x64, `npm ci` also downloads a large CUDA package. To prevent this download, run `ONNXRUNTIME_NODE_INSTALL=skip npm ci`.
 
-Open:
+The browser must have a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts). The editor does not open from a different computer through plain HTTP.
 
-```text
-http://localhost:5199
-```
-
-The editor needs a browser [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts): open OpenChatCut at `http://localhost` or `http://127.0.0.1` on the machine running it, or serve it over HTTPS. Over plain HTTP from another device (a LAN IP or reverse proxy), browsers disable Web Crypto, WebCodecs, and the clipboard, so the project list still loads but the editor shows this requirement instead of opening.
-
-Only add the model or media-service credentials you actually use to `.env.local`. Features without configured third-party credentials report the missing key explicitly; local timeline editing, built-in media, and other configured capabilities continue to work.
-
-Development launches are isolated per Git checkout/worktree by default. `npm run dev` and
-`npm run desktop:dev` keep that checkout's projects, imported media, generation jobs,
-credentials, settings, and local authorization state under its own profile in
-`~/.openchatcut/dev-profiles/`. Use `npm run dev:shared` only when you intentionally need
-the legacy shared development store.
-
-### Run with Docker
-
-Requires Docker with Compose v2.24 or newer (Docker Desktop on macOS/Windows, or Docker Engine on Linux). The image builds the source checkout on Node.js 24 and runs the same web editor as `npm run dev`.
-
-```bash
-git clone https://github.com/barjuandavis/OpenChatCut.git
-cd OpenChatCut
-docker compose up -d --build
-```
-
-Then open `http://localhost:5199` on the same machine. The first build downloads dependencies and runtime assets (MediaPipe models, whisper.cpp, and Remotion's headless Chromium), so it takes a few minutes; later builds reuse the cached layers.
-
-Everyday commands:
-
-```bash
-docker compose logs -f          # follow the server log
-docker compose down             # stop; your data stays in the volume
-docker compose up -d --build    # rebuild and restart after `git pull`
-```
-
-**API keys and settings.** Add keys in **Settings** inside the editor; they are saved in the data volume and survive restarts and rebuilds. Alternatively, `cp .env.example .env.local` and fill in the keys you use; Compose passes `.env.local` to the container when it exists (values saved in Settings take precedence). Do not set host paths such as `MEDIA_DIR` or `OPENCHATCUT_DATA_DIR` there: inside the container they point nowhere.
-
-**Data.** Projects, versions, imported media, generation jobs, saved settings, the MCP token, and custom skills live in the `openchatcut-data` volume, mounted at `/home/node/.openchatcut`. `docker compose down` keeps it; `docker compose down -v` deletes it. Back it up with:
-
-```bash
-docker run --rm -v openchatcut_openchatcut-data:/data -v "$PWD":/backup busybox tar czf /backup/openchatcut-data.tgz -C /data .
-```
-
-**Port and network access.** The container publishes the editor on `127.0.0.1:5199` only. Editor endpoints trust requests that reach them as local requests, and the editor also needs a browser [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts), so open it from the machine running Docker. For another host port, start it with `OPENCHATCUT_HOST_PORT=8080 docker compose up -d` and open `http://localhost:8080`. Do not change the mapping to `0.0.0.0` or a LAN address.
-
-**Agent local media import.** In the browser editor, the Agent's local-path tools need an allowlist. To give the Agent a host folder, uncomment the `./media-import:/import:ro` volume and `AGENT_IMPORT_ROOTS: /import` in [`docker-compose.yml`](docker-compose.yml), then run `docker compose up -d`. Uploading through the editor works without this.
-
-**External agents (Claude Code / Codex via MCP).** The MCP endpoint is the same `http://localhost:5199/api/external-mcp/mcp`. To get a stable token, set `OPENCHATCUT_MCP_TOKEN` in `docker-compose.yml` or `.env.local`; otherwise the generated token is kept in the data volume. Built-in Agent backends that drive a locally installed CLI (OpenAI · Codex, Anthropic Claude (Agent SDK), Google · Antigravity, GitHub Copilot) are not installed in the image; use API-key providers in the container, or the desktop app or a source checkout for those backends.
-
-**Notes.**
-
-- The container renders and encodes on the CPU (no VideoToolbox/NVENC); tune `OPENCHATCUT_RENDER_CONCURRENCY` if exports compete with other work.
-- In mainland China, build with an npm mirror: `docker compose build --build-arg NPM_REGISTRY=https://registry.npmmirror.com/`.
-
-### Built-in Agent authentication
-
-- **API keys:** open **Settings → Agent model**, choose a provider, and save its API key and model. Keys remain server-side. In this fork, Claude and Google/Gemini are not API-key providers; they run through the official local runtimes described below.
-- **ChatGPT subscription:** install the official Codex CLI 0.146.0 or newer, then open **Settings → Agent model → OpenAI · Codex**. Sign in through the browser or device-code flow, load the account's models, choose a model-specific reasoning effort (or keep its default), and select Codex from the chat model picker. OpenChatCut uses a dedicated Codex profile; the official CLI owns credential storage, token renewal, and logout, while OAuth tokens are never exposed to the browser.
-- **Claude (Agent SDK):** open **Settings → Agent model → Anthropic Claude (Agent SDK)**. The built-in Agent runs Claude through the official `@anthropic-ai/claude-agent-sdk`. The desktop app ships the SDK's own Claude Code binary; a source checkout uses the same bundled binary or an installed Claude Code 2.1.326 or newer. Sign in with the official `claude` CLI, then load the account's models. Set `OPENCHATCUT_CLAUDE_CODE_PATH` only when the executable is not found automatically (on Windows it must be a `.exe`, not a `.cmd` shim).
-- **Google · Antigravity:** install the official Antigravity CLI and sign in with `agy acp --login`, then open **Settings → Agent model → Google · Antigravity** and choose a discovered model. OpenChatCut starts an unmodified `agy acp --stdio --sandbox` in a temporary working directory for each turn. Set `OPENCHATCUT_AGY_PATH` only when `agy` is not on `PATH`. `GEMINI_API_KEY` is still used, but only for image, video, and voice generation.
-- **Terms-of-service guardrails for both:** OpenChatCut never collects, stores, displays, or proxies Anthropic or Google OAuth tokens or cookies; the official CLI owns sign-in, credential storage, and logout. Both backends are for interactive, single-user, local use. The agent reaches the editor only through OpenChatCut's own loopback MCP tools (`openchatcut-builtin`), under the approval mode you chose. Any other tool the CLI asks permission for, such as running a shell command, is denied, and the chat names the tool that was blocked.
-
-The built-in Agent always runs the model loop on the local server. Chat, drafts, and proposals survive page refreshes and local service restarts. Timeline changes still go through the active editor's validated, undoable commands.
-
-If an API or Codex task stops with an error, send another message to continue the **same run**. The next attempt keeps the original task, draft, structured model history and confirmed tool results, and adds your new instruction—for example, “Continue, and use English subtitles.” A paused task waits for your message after a page refresh or service restart; it does not automatically repeat the failed attempt. Each attempt records its error and continuation identity, so retrying a message after a lost response cannot start the same attempt twice.
-
-Confirmed operations remain in the task history. When a tool's effects are uncertain, the task waits for reconciliation before any continuation can run. The chat offers **Recheck** and **End task**; end the unfinished task before starting a different one. Completed or explicitly ended tasks close normally, and subsequent messages create new runs. Runs interrupted by a service restart while still executing can also recover from their durable checkpoints.
-
-Keep both the server data and the browser's local run records. Recovery and attempt records live in the profile's `run-recovery-v1.sqlite3`, outside project exports. Completing or ending a task clears its replay input; deleting the project or clearing the chat session removes its recovery records. Earlier runs whose checkpoints were already cleared cannot be resumed.
-
-### Agent local-path access (advanced)
-
-Desktop agents can browse any local directory allowed by the operating system by default, including mounted media drives. `browse_local_media` lists folders and supported media, searches by filename or relative path and media type, and returns paginated results without importing. The agent can then use `import_assets` for up to 100 selected paths, `import_asset` for one path, or `import_folder` for a whole folder. Imports reuse media probing and reference registration, preserve source files, and skip duplicate content, including duplicates within one batch. Document files such as TXT, Markdown, DOCX, and PDF should be attached to chat instead. In the desktop app these tools are enabled by default; in a browser session they also work, but only for directories listed in `AGENT_IMPORT_ROOTS` and while the editor is served from the same machine that runs OpenChatCut.
-
-To restrict local access, set a comma-separated value such as `AGENT_IMPORT_ROOTS=/Volumes/Media,D:\Projects` in `.env.local`; leave it empty for default unrestricted directory access in the desktop app (a browser session requires the allowlist and refuses these tools while it is empty). Explicit restrictions apply to both browsing and import. Source checkouts read the repository file at startup. Packaged desktop builds read it from Electron's user-data directory: `~/Library/Application Support/OpenChatCut/` on macOS, `%APPDATA%\OpenChatCut\` on Windows, and `$XDG_CONFIG_HOME/OpenChatCut/` (normally `~/.config/OpenChatCut/`) on Linux. Restart after editing the file.
-
-
-Local H.264 exports automatically prefer VideoToolbox on macOS and NVENC on compatible Windows systems, then fall back to software encoding. H.265 (HEVC) and AV1 exports pick a working AMD AMF, NVIDIA NVENC, Intel QSV, or VideoToolbox (H.265 only) encoder the same way. Tune render concurrency and the heavy-export limit with `OPENCHATCUT_RENDER_CONCURRENCY` and `OPENCHATCUT_MAX_ACTIVE_EXPORTS`, disable hardware encoding with `OPENCHATCUT_DISABLE_HARDWARE_ENCODING`, or override FFmpeg-side encoder selection with `OPENCHATCUT_H264_ENCODER`; see [`.env.example`](.env.example).
-
-On Apple Silicon, more render workers can slow down video-heavy exports even when VideoToolbox encoding is active. See [macOS render tuning](MACOS-RENDER-TUNING.md) for an M4 Max benchmark and a way to test your own workload. These measurements do not establish a default for other Macs or Windows.
-
-### Desktop development
+To start the desktop application from source, run this command:
 
 ```bash
 npm run desktop:dev
 ```
 
-The desktop app uses an Electron shell with the same embedded services. The web development build and desktop build share project, agent, generation, and export logic.
+### Set the API keys
 
-### Building the Windows `.exe` from source
+1. Open **Settings** in the editor.
+2. Select a provider.
+3. Type the API key.
+4. Click **Save**.
 
-Requires Node.js `24.22.1` (matching `.nvmrc`; e.g. `fnm install 24.22.1 && fnm use 24.22.1` on Windows):
+As an alternative, you can put the keys in a file before the first start. Copy `.env.example` to `.env.local` and type the keys in that file.
 
-```powershell
-# 1. Install dependencies (matches desktop.yml CI)
-$env:ONNXRUNTIME_NODE_INSTALL = 'skip'
-npm ci
+### Set the environment variables
 
-# 2. Provision Remotion's Chrome Headless Shell
-node -e "import('@remotion/renderer').then(m => m.ensureBrowser()).then(() => console.log('browser ready'))"
+The file `.env.example` shows the available variables. The method to set a variable is different for each type of start:
 
-# 3. Build web assets, Electron main/workers, Remotion bundle, and NSIS installer
-npm run desktop:dist:win
-```
+| Type of start | Method |
+|---|---|
+| `npm run dev` or `npm run desktop:dev` | Set the variable in the shell before you start the program. |
+| Windows application | Put the variable in `%APPDATA%\OpenChatCut\.env.local`. |
+| Docker | Put the variable in `.env.local` in the root folder of the repository. |
 
-Outputs:
-- **NSIS Installer:** `release/OpenChatCut-<version>-x64.exe`
-- **Unpacked app:** `release/win-unpacked/OpenChatCut.exe`
+After you save a setting in the editor, a development profile does not read `.env.local`. It reads its own `settings.env` file.
 
----
+### Development profiles
 
-## Project Status
+Each checkout has its own data profile. The profiles are in `~/.openchatcut/dev-profiles/`. The commands `npm run dev` and `npm run desktop:dev` use the profile of the current checkout.
 
-This fork tracks [0xsline/OpenChatCut](https://github.com/0xsline/OpenChatCut) (which is under active development). Fork releases live at [barjuandavis/OpenChatCut Releases](https://github.com/barjuandavis/OpenChatCut/releases); upstream installers live at [0xsline/OpenChatCut Releases](https://github.com/0xsline/OpenChatCut/releases). Running or packaging from source remains the primary workflow here.
+Use `npm run dev:shared` only if you must use the shared data folder.
 
-The core timeline, local projects, built-in media, and manual editing do not depend on cloud services. Connected features such as AI models, online media, generation, and transcription are enabled only after you configure the corresponding services.
+## Build the Windows application
 
----
+Do these steps in PowerShell on Windows x64.
 
-## Using OpenChatCut with Codex / Claude Code
+1. Make sure that Node.js 24.22.1 is active.
 
-Install the OpenChatCut external MCP router skill (located in `skills/openchatcut/`):
+   ```powershell
+   node --version
+   ```
+
+2. Install the dependencies.
+
+   ```powershell
+   $env:ONNXRUNTIME_NODE_INSTALL = 'skip'
+   npm ci
+   ```
+
+3. Download the browser that Remotion uses.
+
+   ```powershell
+   node -e "import('@remotion/renderer').then(m => m.ensureBrowser())"
+   ```
+
+4. Build the application.
+
+   ```powershell
+   npm run desktop:dist:win
+   ```
+
+The build makes these files:
+
+| File | Description |
+|---|---|
+| `release/OpenChatCut-<version>-x64.exe` | Installer |
+| `release/win-unpacked/OpenChatCut.exe` | Application that does not need installation |
+
+The build does not sign the installer if you do not supply a certificate. Windows SmartScreen can then show a warning.
+
+`package.json` also has the scripts `desktop:dist` (macOS arm64), `desktop:dist:mac-x64`, and `desktop:dist:linux`.
+
+## Run with Docker
+
+1. Clone the repository.
+2. Build and start the container.
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+3. Open `http://localhost:5199` on the same computer.
+
+| Task | Command |
+|---|---|
+| Show the server log | `docker compose logs -f` |
+| Stop the container and keep the data | `docker compose down` |
+| Use host port 8080 | `OPENCHATCUT_HOST_PORT=8080 docker compose up -d` |
+
+> [!CAUTION]
+> The command `docker compose down -v` deletes the data volume. All projects and media in the volume are then lost.
+
+> [!WARNING]
+> Do not publish the port on `0.0.0.0` or on a network address. The editor trusts all requests that it receives through this port.
+
+To make a backup of the data volume, run this command:
 
 ```bash
-npx skills add barjuandavis/OpenChatCut
+docker run --rm -v openchatcut_openchatcut-data:/data -v "$PWD":/backup busybox tar czf /backup/openchatcut-data.tgz -C /data .
 ```
 
-Then tell the agent `Set up OpenChatCut`. The installed router registers the
-local MCP connection and loads the editor's 26 specialized skills on demand,
-so the agent's skill list stays compact.
+These limits apply to the container:
 
-Custom skills live in a user-visible directory with the same layout as
-`~/.codex/skills` / `~/.claude/skills`:
+- The container renders and encodes on the CPU.
+- The container does not include Claude Code, the Codex CLI, the Antigravity CLI, or the Copilot CLI. Use an API provider.
+- An agent can import host files only from a mounted folder. Set the volume and `AGENT_IMPORT_ROOTS` in [`docker-compose.yml`](docker-compose.yml).
 
-```text
-~/.openchatcut/skills/<slug>/SKILL.md     (Windows: %USERPROFILE%\.openchatcut\skills\...)
-```
+## Connect an AI agent to the editor
 
-Ask the agent to `manage_skill create` (or use the bundled *skill-creator*
-workflow) and it writes the SKILL.md there — editable and shareable by hand.
-Dropping a SKILL.md into that directory makes it available to the agent, and
-selecting a workflow from the chat's `/` command or the creative-mode picker
-activates it for the next message.
+The built-in agent uses a connector or an API provider. A connector uses an official local CLI or SDK and your subscription. An API provider uses an API key.
 
-OpenChatCut exposes a Streamable HTTP MCP endpoint:
+### Connectors
+
+| Connector | Requirement | Sign-in command |
+|---|---|---|
+| Anthropic Claude (Agent SDK) | Included `@anthropic-ai/claude-agent-sdk`, or Claude Code 2.1.326 or later | `claude auth login` |
+| OpenAI · Codex | Codex CLI 0.146.0 or later | Use the sign-in control in **Settings** |
+| Google · Antigravity | Antigravity CLI (`agy`) | `agy acp --login` |
+| GitHub Copilot | Copilot CLI 1.0.0 or later | `copilot login` |
+
+To set up a connector, do these steps:
+
+1. Install the CLI if the connector requires it.
+2. Sign in to the CLI.
+3. Open **Settings → Agent Model → Agent Brain**.
+4. Select the connector.
+5. Load the models.
+6. Select a model.
+7. Click **Save**.
+
+If the editor does not find a CLI, set the applicable environment variable to its full path:
+
+- `OPENCHATCUT_CLAUDE_CODE_PATH`. On Windows, this path must be an `.exe` file.
+- `OPENCHATCUT_CODEX_PATH`. Set this variable in the operating system, not in `.env.local`.
+- `OPENCHATCUT_AGY_PATH`
+- `OPENCHATCUT_COPILOT_PATH`. Set this variable in the operating system, not in `.env.local`.
+
+### Rules for Claude and Google accounts
+
+- The official CLI controls the sign-in and the credentials.
+- OpenChatCut does not collect, store, show, or send Anthropic or Google OAuth tokens or cookies.
+- Claude and Gemini agent models do not accept an API key in this fork.
+- `GEMINI_API_KEY` is only for media generation, speech, and cloud transcription.
+- The Antigravity connector starts `agy acp --stdio --sandbox` in a temporary folder.
+- These two connectors are for local use by one person.
+- The agent edits the project only through the OpenChatCut tools. OpenChatCut rejects permission requests for other tools.
+
+### API providers
+
+You can use an API key for OpenAI, Kimi, Qwen, GLM, DeepSeek, MiniMax, Mistral, xAI Grok, OpenRouter, and other providers. **Settings** shows the full list.
+
+You can also use a local server through Ollama or LM Studio. For a different compatible service, select **OpenAI** and change the API URL.
+
+### Approval modes
+
+| Mode | Result |
+|---|---|
+| Ask | The agent makes a proposal. You apply or reject the timeline changes. |
+| YOLO | The editor applies the timeline changes automatically. |
+
+You can undo the timeline changes in the two modes. Tools that do not change the timeline run immediately in the two modes.
+
+### Local files
+
+The desktop application lets an agent browse and import local media. To limit the access, set `AGENT_IMPORT_ROOTS` to a list of folders with commas between them. In a browser session, the agent cannot use local files until you set this variable.
+
+### Web search
+
+Web search uses Firecrawl, which must have an API key. To search without a key, select **Parallel** or **Keenable** in **Settings → Power Tools → Web Scraping**. The provider receives your search text and page addresses.
+
+## Connect an external agent with MCP
+
+An external agent can edit a project through this Streamable HTTP endpoint:
 
 ```text
 http://localhost:5199/api/external-mcp/mcp
 ```
 
-The repository's root `.mcp.json` already contains the local connection. Before using timeline tools, run OpenChatCut and open the target project. Project listing, creation, and navigation tools do not require the editor to remain open.
+The desktop application can use a different port if port 5199 is not available. The **External agents (MCP)** window shows the correct address.
 
-Codex app/CLI and Claude Code use the same session workflow:
+### Connect with the editor
 
-1. Call `begin_edit_session` and keep the returned `editSessionId`. Set `approvalMode` to `manual` (the default) or `auto`.
-2. Pass that id to every project read/edit tool. Changes are applied only to an isolated draft.
-3. Call `review_edit_session` when the draft is ready.
-4. In `manual` mode, review, preview, select, and approve or reject the proposal inside the open OpenChatCut project. In `auto` mode, `review_edit_session` applies the complete draft immediately. The client can poll `get_edit_session` for `applied`, `rejected`, or `discarded` status.
+1. Start OpenChatCut.
+2. Click **External agents (MCP)** in the top bar.
+3. Click **Connect** for your client.
+4. Start the client again.
 
-Approval in Codex or Claude controls whether the client may call a tool. OpenChatCut project approval is required only for `manual` sessions; `auto` sessions explicitly bypass that review. Either mode commits the applied operations atomically as one undo step.
-If an `auto` session becomes stale, it returns an error instead of falling back to manual approval; discard it and start a new session.
-Only draft-safe project read/edit tools are exposed in these sessions. Generation, export, project deletion, and other immediate side-effect tools stay unavailable because a rejected proposal could not roll them back.
+The **Connect** control is available for Claude Code, Codex, Cursor, Antigravity, and Qoder. For Qwen Work, click **Copy config** and paste the text into the client.
 
-### Codex
+### Connect with a command
 
-Add the following to your Codex configuration:
+The endpoint always requires a bearer token. The **External agents (MCP)** window gives you the token. To set your own token, use the variable `OPENCHATCUT_MCP_TOKEN`.
 
-```toml
-[mcp_servers.openchatcut]
-url = "http://localhost:5199/api/external-mcp/mcp"
-```
-
-### Claude Code
+For Claude Code, run this command:
 
 ```bash
-claude mcp add --transport http openchatcut \
-  http://localhost:5199/api/external-mcp/mcp
+claude mcp add --transport http \
+  -H "Authorization: Bearer <token>" \
+  openchatcut http://localhost:5199/api/external-mcp/mcp
 ```
 
-You can then describe an editing task directly to the agent:
+For Codex, run these commands:
+
+```bash
+export OPENCHATCUT_MCP_TOKEN='<token>'
+codex mcp add openchatcut \
+  --url http://localhost:5199/api/external-mcp/mcp \
+  --bearer-token-env-var OPENCHATCUT_MCP_TOKEN
+```
+
+### Install the router skill
+
+The folder [`skills/openchatcut/`](skills/openchatcut/SKILL.md) contains a skill that tells an external agent how to use the tools.
+
+```bash
+npx skills add barjuandavis/OpenChatCut --skill openchatcut
+```
+
+### Edit sessions
+
+An external agent does these steps for each change:
+
+1. Call `begin_edit_session`.
+2. Send the `editSessionId` with each project tool.
+3. Call `review_edit_session` when the draft is complete.
+4. Call `get_edit_session` to read the status. The status `applied` shows that the change is in the project.
+
+| Condition | Approval mode |
+|---|---|
+| The project is open in the editor | `manual` or `auto`. In `manual` mode, you approve the draft in the editor. |
+| The project is not open (offline) | `auto` only |
+
+Offline sessions can edit the timeline, make graphics, edit captions, and export video. The editor must be open for `load_skill` and `transcribe_track`.
+
+### Custom skills
+
+To add a skill, put its file in this location:
 
 ```text
-Start an OpenChatCut edit session. Read the draft, add a scratch sound effect
-at 8 seconds on the second audio track, and add a glitch transition between
-the adjacent video clips. Submit the draft for review and wait for the user to
-approve it in OpenChatCut before reporting that the edit was applied.
+~/.openchatcut/skills/<name>/SKILL.md
 ```
 
-External agents invoke the same internal editing tools and `EditorCore` commands as the editor itself. There are no separate project formats that can drift apart, and the live timeline is not changed while an external draft is being prepared.
+## Use the occ command line
 
-### Qoder
+The `occ` command reads and changes projects when the application does not operate.
 
-Qoder is one-click too: the guide's **Connect** button writes the endpoint and
-bearer token into Qoder's own settings file, keeping any unrelated settings and
-MCP servers already there.
-
-```text
-~/.qoder/settings.json        (international build)
-~/.qoder-cn/settings.json     (China build — written as well when installed)
-```
-
-```json
-{
-  "mcpServers": {
-    "openchatcut": {
-      "type": "http",
-      "url": "http://localhost:5199/api/external-mcp/mcp",
-      "headers": { "Authorization": "Bearer <token>" }
-    }
-  }
-}
-```
-
-Restart Qoder afterwards to load the server.
-
-### Qwen Work (千问办公)
-
-千问办公 keeps custom MCP servers inside its own connector store rather than a
-config file, so OpenChatCut cannot write this one for you. In the guide, use
-**Copy config** on the 千问办公 card, then in 千问办公 open
-连接器 → 自定义 MCP → 添加, paste the JSON, and save:
-
-```json
-{
-  "mcpServers": {
-    "openchatcut": {
-      "type": "streamable-http",
-      "url": "http://localhost:5199/api/external-mcp/mcp",
-      "headers": { "Authorization": "Bearer <token>" }
-    }
-  }
-}
-```
-
-### Protecting MCP access
-
-When exposing the MCP endpoint yourself, configure:
+To use it from the source folder, put `--` before the arguments:
 
 ```bash
-OPENCHATCUT_MCP_TOKEN=your-token
-OPENCHATCUT_EDITOR_URL=https://your-editor.example.com
+npm run occ -- project list
 ```
 
-Clients must send `Authorization: Bearer <token>`. The current bridge is designed for a single user on one machine, not as a multi-tenant service.
-
----
-
-## Architecture
-
-<p align="center">
-  <img src="assets/readme-pic/openchatcut-runtime.en.svg" alt="OpenChatCut runtime architecture connecting agents, MCP, EditorCore, local storage, preview, rendering, and export" />
-</p>
-
-<p align="center">
-  <sub>One shared set of agent tools and EditorCore commands connects the built-in agent, external MCP clients, the real timeline, local data, and production exports.</sub>
-</p>
-
-| Layer | Technology |
-|---|---|
-| Frontend | React 19, TypeScript 6, Vite 8 |
-| Editing core | Immutable timeline state, command layer, and proposal-based application |
-| Agent | Claude Agent SDK, Antigravity ACP (`agy acp`), Vercel AI SDK 7 (OpenAI, Kimi, Qwen, GLM, DeepSeek, MiniMax, Xiaomi MiMo, Mistral, xAI Grok by API key or SuperGrok/X Premium+ subscription sign-in, OpenRouter, OrcaRouter, OFox, Requesty, Cheaper Inference, Opper, and compatible APIs), Agent Skills, MCP SDK |
-| Preview and visuals | Remotion Player, WebGL / GLSL |
-| Agent | Claude Agent SDK, Antigravity ACP (`agy acp`), Vercel AI SDK 7 (OpenAI, Kimi, Qwen, GLM, DeepSeek, MiniMax, Xiaomi MiMo, Mistral, xAI Grok by API key or SuperGrok/X Premium+ subscription sign-in, OpenRouter, OrcaRouter, OFox, Requesty, API Route, and compatible APIs), Agent Skills, MCP SDK |
-| Agent | Claude Agent SDK, Antigravity ACP (`agy acp`), Vercel AI SDK 7 (OpenAI, Kimi, Qwen, GLM, DeepSeek, MiniMax, Xiaomi MiMo, Mistral, xAI Grok by API key or SuperGrok/X Premium+ subscription sign-in, OpenRouter, OrcaRouter, OFox, Requesty, Cheaper Inference, Runcrate, and compatible APIs), Agent Skills, MCP SDK || Preview and visuals | Remotion Player, WebGL / GLSL || Server | Dual-host Vite / Electron plugins and a server-side keystore |
-| Persistence | Shared local project store under `~/.openchatcut`, IndexedDB cache, configurable local media directory, optional Cloudflare R2 |
-| Desktop | Electron 43 |
-| Export | Remotion, FFmpeg, FCPXML, SRT |
-
-### Directory Overview
-
-| Directory | Responsibility |
-|---|---|
-| `src/editor/` | Timeline state and commands, independent of UI and LLMs |
-| `src/agent/` | Agent assembly, tools, skills, progress, and settings |
-| `src/library/` | Library UI for Motion Graphics, sound effects, transitions, effects, LUTs, and more |
-| `src/transcript/` | Transcription, word-level editing, and transcript UI |
-| `src/captions/` | Caption models, styles, controls, and preview layer |
-| `src/gl/` | WebGL effects, transitions, and shader runtime |
-| `src/generate/` | Clients for image, video, speech, music, and sound-effect generation |
-| `src/persist/` | Project, chat, version, and media persistence |
-| `server/plugins/` | Generation, transcription, media, export, and storage services |
-| `desktop/` | Electron main process and embedded services |
-| `remotion/` | Headless rendering and export pipeline |
-
----
-
-## Data and Privacy
-
-- Projects, chat history, and version data are stored in the shared local store under `~/.openchatcut`; IndexedDB provides a browser-side cache and legacy-data migration.
-- User media is stored in a local media directory that you can back up or migrate.
-- Whether AI requests leave your machine depends on the model, generation, or media services you configure.
-- Unconfigured cloud features do not affect the local timeline or editing of existing media.
-- When exposing MCP externally, configure a Bearer Token and restrict network access to the editor endpoint.
-
----
-
-## Security Model
-
-- API keys are only available to server-side configuration; vendor credentials must never be exposed to the browser through `VITE_`.
-- LLM output, plugin packages, template code, and user input are validated at trust boundaries.
-- Motion Graphics and shader code run in a restricted sandbox, with dedicated checks blocking malicious templates.
-- Agents modify projects only through `EditorCore` commands, making edits traceable and undoable.
-- MCP binds locally by default; public endpoints support Bearer Token authentication.
-- Local media directories and R2 credentials are managed by the server and never written into project JSON.
-
----
-
-### Fal.ai image and video generation
-
-Fal.ai is an optional generation provider with an explicit image/video model catalog.
-Configure it under **Settings → AI Generation → Image or Video → Fal.ai**.
-See [Fal setup, supported models, and extension guide](FAL.md) for supported modes,
-server-only credentials, and checks that do not spend generation credits.
-
-## Development and Verification
+To install the `occ` command, run these commands:
 
 ```bash
-# Fast gate (also enforced by .githooks/pre-commit)
-npm run lint && npx tsc -b
-
-# Type checking and production build
-npm run build
-
-# Core regression checks
-npm test
+npm run build:cli
+npm link
 ```
 
-After changing the agent, timeline, preview, or export paths, run at least:
+| Command | Function |
+|---|---|
+| `occ project list`, `show`, `new` | Lists, shows, or makes projects |
+| `occ timeline show`, `items` | Shows the timeline or its clips |
+| `occ item move`, `trim`, `split`, `rm`, `dup` | Changes one clip |
+| `occ media ls` | Lists the media in a project |
+| `occ render --out <file>` | Renders a project to a file |
+| `occ export jianying` | Makes a JianYing or CapCut draft |
+| `occ tools ls`, `call` | Lists or calls the agent tools |
+| `occ edit --ops '<json>'` | Does two or more tool operations as one change |
+| `occ perf sessions`, `summary`, `window`, `export-trace` | Reads performance data |
+| `occ where` | Shows the data folder that the command uses |
+
+The `item`, `edit`, and `tools call` commands do not save a change unless you add `--apply`. Each saved change makes a version that you can restore in the editor.
+
+Examples:
 
 ```bash
-npx tsc -b --force
-npm test
-npm run build
+occ item split <clip> --at 4s --apply
+occ render --out cut.mp4 --resolution 1080p --codec h265
 ```
 
-### Fork Development Workflow (`davis-dev-skills`)
+Use `--project <id|prefix|name>` to select a project. Without this flag, `occ` uses the project with the most recent change. Run `occ --help` for all flags.
 
-This fork vendors the twelve [`davis-dev-skills`](https://github.com/barjuandavis/davis-dev-skills) agent-agnostic workflow skills so any AI coding harness follows the same operating loop:
+## Export a project
 
-| Path | Role |
+| Output | Formats |
 |---|---|
-| [`AGENTS.md`](AGENTS.md) | Canonical operating charter (single source of truth) |
-| [`CLAUDE.md`](CLAUDE.md) | Thin pointer to `AGENTS.md` (zero charter drift) |
-| [`project-adapter.md`](project-adapter.md) | Platform seam: GitHub Issues tracker, `feature-pr` branch model, role-based model routing, and fast/full gates |
-| [`memory/MEMORY.md`](memory/MEMORY.md) | Durable in-repo technical memory index |
-| `.agents/skills/` & `.claude/skills/` | Vendored `davis-dev-skills` (`setup`, `orient`, `orchestrate`, `commit-gate`, `review`, `release`, `track`, `vcs`, `memory`, `handoff`, `ponytail`, `impeccable`) |
-| [`.githooks/pre-commit`](.githooks/pre-commit) | Portable pre-commit gate running `npm run lint && npx tsc -b` (enable on fresh clones with `git config core.hooksPath .githooks`) |
+| Video | MP4 (H.264, H.265, AV1), VP8, ProRes |
+| Audio | MP3, WAV |
+| Captions | SRT |
+| Timeline | FCPXML, JianYing or CapCut draft |
 
-Start every new coding session by invoking **`orient`**. Note that `skills/openchatcut/` remains OpenChatCut's own external MCP router skill (validated by `npm run verify:agent-skill`) and is separate from the vendored development skills above.
+JianYing 6.0 and later cannot open these drafts. Use JianYing 5.9.0 or earlier, or CapCut.
 
-### Syncing with Upstream
+### Hardware encoders
+
+The editor tests the hardware encoders and uses one that operates correctly. If no hardware encoder operates, it uses a software encoder.
+
+| Hardware | H.264 | H.265 | AV1 |
+|---|:---:|:---:|:---:|
+| AMD AMF | Yes | Yes | Yes |
+| NVIDIA NVENC | Yes | Yes | Yes |
+| Intel QSV | Yes | Yes | Yes |
+| Linux VA-API | Yes | Yes | Yes |
+| Apple VideoToolbox | Yes | Yes | No |
+
+### Render methods
+
+The editor selects the render method automatically:
+
+1. For a simple timeline, FFmpeg renders the video directly.
+2. If moving graphics use a small part of the timeline, Chromium renders only the graphics as PNG frames. FFmpeg then adds them to the video.
+3. For all other timelines, Remotion renders each frame.
+
+If you cancel a save, the editor keeps the rendered file. Click **Save again** to save the file without a new render.
+
+### Export settings
+
+You can control the export with these environment variables. Refer to [Set the environment variables](#set-the-environment-variables).
+
+| Variable | Function |
+|---|---|
+| `OPENCHATCUT_RENDER_CONCURRENCY` | Sets the number of render workers, for example `4` or `75%`. |
+| `OPENCHATCUT_MAX_ACTIVE_EXPORTS` | Sets the number of exports at the same time. The default is 1 and the maximum is 4. |
+| `OPENCHATCUT_DISABLE_HARDWARE_ENCODING` | Set to `1` to use software encoders only. |
+
+More render workers do not always make an export faster. To find the best value, export the same part of the timeline with different values. Compare the times. Refer to the [render worker test](MACOS-RENDER-TUNING.md) for an example.
+
+## Find performance problems
+
+The editor records performance data in each session. It keeps the data in the `profiles` folder of the data folder.
+
+1. Press `Ctrl+Shift+M` immediately after the editor becomes slow. On macOS, press `Cmd+Shift+M`.
+2. Open **Settings → Performance**.
+3. Examine the lag bookmarks and the worst stalls.
+
+You can also read the data with these commands:
 
 ```bash
-git remote add upstream https://github.com/0xsline/OpenChatCut.git  # once on fresh clones
-git fetch upstream
-git checkout -b sync/upstream-main
-git merge upstream/main
+occ perf sessions
+occ perf summary
+occ perf window
 ```
 
-When merging from upstream, preserve `.gitignore` exceptions for `AGENTS.md`, `CLAUDE.md`, `.agents/`, and `.claude/skills/`.
+Without `--session`, `occ perf` uses the most recent session. External agents can call the tool `get_performance_profile`.
 
----
+If the preview is not smooth, set **Preview quality** to **Smooth**. This setting does not change the export quality.
 
-## Technical Foundations
+## Data and security
 
-OpenChatCut is built with the following core projects and specifications:
+- The default data folder is `~/.openchatcut`. You can change it in **Settings → Storage**.
+- Projects, versions, and chats stay on your computer.
+- Cloud functions send data to the provider that you select.
+- Media can also go to Cloudflare R2 if you set all the R2 values.
+- API keys stay on the local server. Do not put an API key in a variable that starts with `VITE_`.
+- The MCP endpoint is for one user on one computer. Do not make it public.
 
-| Project / specification | Role in OpenChatCut |
+## Development
+
+### Source folders
+
+| Folder | Contents |
 |---|---|
-| [ChatCut-Inc/agent-plugin](https://github.com/ChatCut-Inc/agent-plugin) | Agent Skills foundation. OpenChatCut adapts the plugin's skill structure and workflows for its local editor, storage, MCP, and tool architecture. See the [Agent Skills attribution notice](src/agent/skills/NOTICE.md). |
-| [Remotion](https://www.remotion.dev/) | Core foundation for React-based video preview, composition, and server-side rendering. |
-| [Model Context Protocol](https://modelcontextprotocol.io/) | Protocol foundation that enables Codex, Claude Code, and other external agents to access projects and timeline tools. |
-| [Vercel AI SDK](https://ai-sdk.dev/) | Provider-neutral model streaming and tool calling for the built-in Agent. |
-| [tt-a1i/archify](https://github.com/tt-a1i/archify) | Tool used to define, validate, and generate the README's runtime architecture diagram. |
+| `src/` | Editor interface, timeline, agent tools, and captions |
+| `server/` | Local server, connectors, MCP endpoint, media, and storage |
+| `desktop/` | Electron application |
+| `cli/` | `occ` command |
+| `remotion/` | Render program |
+| `shared/` | Code that two or more parts use |
+| `skills/openchatcut/` | Router skill for external agents |
 
-JianYing / CapCut draft export is powered by [capcut-cli](https://github.com/renezander030/capcut-cli).
+Refer to [Repository layout](config/README.md) for more data.
 
-This list covers the project's major technical foundations. It does not replace the licenses bundled with individual dependencies, fonts, or binaries. See `package-lock.json` for JavaScript dependency versions and [`assets/fonts/LICENSES.md`](assets/fonts/LICENSES.md) for font licenses.
+### Test a change
 
----
+1. Set the Git hooks one time for each clone.
 
-## Changelog
+   ```bash
+   git config core.hooksPath .githooks
+   ```
 
-See [`CHANGELOG.md`](CHANGELOG.md) for notable changes, [barjuandavis/OpenChatCut Releases](https://github.com/barjuandavis/OpenChatCut/releases) for fork builds, and [0xsline/OpenChatCut Releases](https://github.com/0xsline/OpenChatCut/releases) for upstream releases.
+2. Run the fast checks before each commit.
 
----
+   ```bash
+   npm run lint && npx tsc -b
+   ```
+
+3. Run the full checks before you open a pull request.
+
+   ```bash
+   npm test && npm run build
+   ```
+
+Add a `*.verify.*` file for new logic. Obey the rules in [`AGENTS.md`](AGENTS.md). Use [GitHub Issues](https://github.com/barjuandavis/OpenChatCut/issues) to report a problem. Refer to [`CHANGELOG.md`](CHANGELOG.md) for the changes in each version.
 
 ## License
 
-OpenChatCut is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE).
-Third-party components and assets remain subject to their respective licenses.
+This program is a modified version of OpenChatCut. Its license is the [GNU Affero General Public License, version 3 or later](LICENSE) (`AGPL-3.0-or-later`).
 
----
+Other licenses apply to these parts:
 
-
-## Web research in the built-in agent
-
-`web_search` and basic `web_browser` page reading use Firecrawl, which needs a
-`FIRECRAWL_API_KEY`. To use a provider that needs no account or API key, set
-`WEB_SEARCH_PROVIDER` in `.env.local` and restart: `parallel` for
-[Parallel Search MCP](https://docs.parallel.ai/integrations/mcp/search-mcp), or
-`keenable` for [Keenable](https://docs.keenable.ai). Keenable search returns
-source URLs, titles and markdown snippets, and its page reading returns the page
-as markdown. Parallel search returns URLs, titles and relevant excerpts, and its
-page reading returns markdown excerpts. Queries and requested URLs are sent to the
-selected provider. Anonymous access has per-IP quotas; provider errors are returned
-without switching providers. An optional `KEENABLE_API_KEY` only lifts Keenable's
-anonymous rate limits; Keenable works without it.
-
-Leaving `WEB_SEARCH_PROVIDER` empty or setting `firecrawl` keeps Firecrawl, and
-`disabled` turns basic search and page reading off. A tool call can pick
-`provider: "firecrawl"`, and `"parallel"`/`"keenable"` only once that provider is
-enabled. Search locale and time filters, screenshots, browser actions, structured
-extraction, full-page formats, mapping, crawling and batch scraping always need
-Firecrawl and its key.
-
-Related search and page-reading calls reuse an opaque conversation ID. Clearing
-the chat starts a new ID; the project ID and chat text are never used as that ID.
-
-## Contributing
-
-1. Create a feature branch from `main` (follow `project-adapter.md` and `AGENTS.md`).
-2. Add an executable `*.verify.*` check for non-trivial logic.
-3. Run `npm run lint && npx tsc -b` (enforced by `.githooks/pre-commit`) before committing, and `npm test && npm run build` before opening a PR.
-4. Open a Pull Request on [barjuandavis/OpenChatCut](https://github.com/barjuandavis/OpenChatCut/pulls) and include screenshots or acceptance evidence for UI or video-behavior changes.
-
-Use [GitHub Issues](https://github.com/barjuandavis/OpenChatCut/issues) to track fork issues and tasks.
+- The built-in agent skills. Refer to the [attribution notice](src/agent/skills/NOTICE.md).
+- The fonts. Refer to the [font licenses](assets/fonts/LICENSES.md).
+- The npm packages, which include Remotion. Refer to the license of each package.

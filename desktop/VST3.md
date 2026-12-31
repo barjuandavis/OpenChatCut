@@ -1,6 +1,28 @@
-# Offline VST3 effects on Windows x64
+# VST3 effects
 
-Install 64-bit Python 3.13 with the Windows Python launcher. Run once in PowerShell.
+The Windows x64 desktop application can apply installed VST3 effects to a clip. The application renders the effect to a new audio file. It does not run the effect during playback.
+
+VST2 effects and VST3 instruments are not supported.
+
+> [!WARNING]
+> Install and scan only effects that you trust. Each effect runs with the permissions of your Windows account.
+
+## Set up the host
+
+1. Install 64-bit Python 3.13. Include the Windows Python launcher.
+2. Put the x64 effects in one of these folders:
+
+   - `%CommonProgramFiles%\VST3`
+   - `%LOCALAPPDATA%\Programs\Common Files\VST3`
+
+3. Start OpenChatCut.
+4. Select an audio clip or a video clip.
+5. Open the Inspector.
+6. Click **Scan installed effects**.
+
+The first scan makes a Python environment and installs Pedalboard 0.9.26. The computer must have an internet connection for this step.
+
+If the first scan cannot make the environment, run these commands in PowerShell:
 
 ```powershell
 $hostDir = Join-Path $env:LOCALAPPDATA 'OpenChatCut\vst3'
@@ -8,19 +30,46 @@ py -3.13 -m venv $hostDir
 & "$hostDir\Scripts\python.exe" -m pip install pedalboard==0.9.26
 ```
 
-The Windows installer includes the helper script. Python, Pedalboard and third-party effects are separate installations. Only scan trusted plug-ins. Each plug-in runs in a separate process under your Windows account with its normal permissions. A scan may trigger vendor licensing windows.
+## Apply an effect
 
-Install x64 effects in either standard folder, then scan again after installation.
+1. Select an effect from the list.
+2. Set the parameters.
+3. Click **Apply effect**.
 
-- `%CommonProgramFiles%\VST3`
-- `%LOCALAPPDATA%\Programs\Common Files\VST3`
+The render starts from the original audio. It replaces the effect that is on the clip. It also removes voice isolation, voice cleanup, and audio normalization from the clip.
 
-Scanning tries up to 256 bundles in sequence. Instruments, linked paths, unsupported multi-effect containers, plug-ins with more than 2048 parameters and failed inspections are skipped. Each inspection has 15 seconds. Only one scan or render runs at a time.
+To remove the effect, click **Remove rendered effect**.
 
-The renderer sends an ID from the last scan and normalized parameter values from 0 to 1. Each render loads a fresh instance. Input must be mono or stereo PCM16 WAV, 8 to 192 kHz, up to 128 MiB. Output keeps the sample rate, channel count and frame count, clips to PCM16 and omits trailing decay. Renders time out after two minutes.
+## Limits
 
-For a local integration check from the repository root with Node 24 and TDR Nova installed, run the following command. This loads installed plug-ins and checks that changing output gain changes the rendered bytes.
+| Item | Limit |
+|---|---|
+| Effects in one scan | 256 |
+| Parameters for each effect | 2048 |
+| Time to examine one effect | 15 seconds |
+| Time to render one clip | 2 minutes |
+| Input audio | Mono or stereo PCM16 WAV |
+| Input sample rate | 8 kHz to 192 kHz |
+| Input size | 128 MiB |
 
-```powershell
-node desktop/vst3.integration.ts "$hostDir\Scripts\python.exe" "TDR Nova"
-```
+- The scan ignores linked paths and effects that it cannot open.
+- An effect can show a license window during a scan.
+- Only one scan or render can run at a time.
+- The output has the same length as the input. The render removes sound that continues after the end of the clip.
+
+## Test the host
+
+This test uses the installed effect TDR Nova.
+
+1. Open PowerShell in the root folder of the repository.
+2. Set the path of the Python environment.
+
+   ```powershell
+   $hostDir = Join-Path $env:LOCALAPPDATA 'OpenChatCut\vst3'
+   ```
+
+3. Run the test.
+
+   ```powershell
+   node desktop/vst3.integration.ts "$hostDir\Scripts\python.exe" "TDR Nova"
+   ```
