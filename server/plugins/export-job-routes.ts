@@ -11,6 +11,7 @@ import {
   exportFailureFrom,
   isExportFailure,
 } from '../../src/export/exportFailure.ts';
+import type { Mp4VideoCodec } from '../../src/export/videoEncoders.ts';
 import type { ExportPlan, ExportRequest } from './export-plan.ts';
 import { acceptExportSubmission, type AcceptedExportSubmission } from './export-submission.ts';
 import {
@@ -208,7 +209,7 @@ export function registerExportRoute(server: ViteDevServer): void {
             finalOutput,
             retimedOutput,
             plan.retimeFps,
-            media.codec as 'h264' | 'vp8',
+            media.codec as Mp4VideoCodec | 'vp8',
             plan.videoBitrate ?? resolveH264TargetBitrate({ ...outputSize, fps: plan.retimeFps }),
             outputSize,
             requestAbort.controller.signal,

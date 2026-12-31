@@ -13,7 +13,14 @@ import {
 } from '../../src/export/mediaSettings.ts';
 import { MAX_VIDEO_BITRATE_BPS, MIN_VIDEO_BITRATE_BPS } from '../../src/export/bitrate.ts';
 import { sanitizeFileName } from '../file-name.ts';
-import { isKnownH264Encoder, type H264Encoder } from '../media-acceleration.ts';
+import {
+  isBrowserVideoCodec,
+  isEncoderForCodec,
+  isMp4VideoCodec,
+  VIDEO_CODEC_LABELS,
+  type ExportVideoCodec,
+  type VideoEncoderId,
+} from '../../src/export/videoEncoders.ts';
 
 export { EXPORT_FPS_OPTIONS, EXPORT_RESOLUTIONS, exportScale } from '../../src/export/mediaSettings.ts';
 export type { ExportResolution } from '../../src/export/mediaSettings.ts';
@@ -24,7 +31,7 @@ export type ExportRequest = {
   timelineId?: unknown;
   operationId?: unknown;
   format?: 'video' | 'audio';
-  codec?: 'h264' | 'vp8' | 'prores' | 'mp3' | 'wav';
+  codec?: ExportVideoCodec | 'mp3' | 'wav';
   name?: string;
   startFrame?: number;
   endFrameExclusive?: number;
@@ -33,7 +40,7 @@ export type ExportRequest = {
   resolution?: ExportResolution;
   fps?: number;
   videoBitrate?: number;
-  encoder?: H264Encoder;
+  encoder?: VideoEncoderId;
 };
 
 export type ExportTimeline = {
@@ -43,6 +50,8 @@ export type ExportTimeline = {
 
 export const EXPORT_MEDIA = {
   h264: { codec: 'h264', ext: 'mp4', mime: 'video/mp4' },
+  h265: { codec: 'h265', ext: 'mp4', mime: 'video/mp4' },
+  av1: { codec: 'av1', ext: 'mp4', mime: 'video/mp4' },
   vp8: { codec: 'vp8', ext: 'webm', mime: 'video/webm' },
   /** Mezzanine master: ProRes 422 HQ (Remotion proResProfile hq). Server-only. */
   prores: { codec: 'prores', ext: 'mov', mime: 'video/quicktime' },
@@ -62,7 +71,7 @@ export interface ExportPlan {
   scale: number;
   retimeFps: number | undefined;
   videoBitrate: number | undefined;
-  encoder?: H264Encoder;
+  encoder?: VideoEncoderId;
 }
 
 class ExportRequestError extends Error {}
@@ -158,7 +167,7 @@ export function planExport(body: ExportRequest | null): ExportPlan {
     throw new ExportRequestError('format must be video or audio');
   }
   if (body?.codec !== undefined && !Object.hasOwn(EXPORT_MEDIA, body.codec)) {
-    throw new ExportRequestError('codec must be h264, vp8, prores, mp3, or wav');
+    throw new ExportRequestError('codec must be h264, h265, av1, vp8, prores, mp3, or wav');
   }
   if (body?.name !== undefined && typeof body.name !== 'string') throw new ExportRequestError('name must be a string');
   if ([body?.startSeconds, body?.endSeconds].some((value) => value !== undefined && (typeof value !== 'number' || !Number.isFinite(value)))) {
@@ -173,11 +182,11 @@ export function planExport(body: ExportRequest | null): ExportPlan {
     throw new ExportRequestError('prores mezzanine export does not accept videoBitrate');
   }
   if (body?.encoder !== undefined) {
-    if (format !== 'video' || codec !== 'h264') {
-      throw new ExportRequestError('encoder applies to H.264 video exports only');
+    if (!isMp4VideoCodec(codec)) {
+      throw new ExportRequestError('encoder applies to H.264, H.265, and AV1 video exports only');
     }
-    if (!isKnownH264Encoder(body.encoder)) {
-      throw new ExportRequestError('encoder must be a supported H.264 encoder');
+    if (!isEncoderForCodec(codec, body.encoder)) {
+      throw new ExportRequestError(`encoder must be a supported ${VIDEO_CODEC_LABELS[codec]} encoder`);
     }
   }
   validateVideoParams(body, format);
@@ -189,7 +198,7 @@ export function planExport(body: ExportRequest | null): ExportPlan {
   const frameRange = normalizeFrameRange(totalFrames, startFrame, endFrame);
   const frames = frameRange ? frameRange[1] - frameRange[0] + 1 : totalFrames;
   const media = EXPORT_MEDIA[codec];
-  // ProRes is mezzanine-only: no fps retime pass (that path is H.264/VP8).
+  // ProRes is mezzanine-only: no fps retime pass (that path is MP4/VP8).
   const retimeFps = format === 'video' && codec !== 'prores'
     && body?.fps !== undefined && body.fps !== fps
     ? body.fps
@@ -200,14 +209,16 @@ export function planExport(body: ExportRequest | null): ExportPlan {
     // product, so this renderer can only hit even multiples of the reduced
     // aspect ratio; the nearest one is a different resolution, not this
     // preset. The browser route (WebCodecs, ceil-based sizing) can still
-    // export it, which is what the client's route planner picks first.
+    // export it, which is what the client's route planner picks first; codecs
+    // the browser cannot write need other advice.
+    const browserRoute = isBrowserVideoCodec(codec);
     throw new ExportFailureError(createExportFailure({
       stage: 'preflight',
       code: 'export_resolution_unsupported',
       retryable: false,
       message: localized({
-        en: `The local renderer cannot scale the ${state.width}x${state.height} canvas exactly to ${String(body?.resolution)}. The nearest supported size is ${size.width}x${size.height}. Export in the browser or change the resolution.`,
-        zh: `本机渲染器无法将 ${state.width}x${state.height} 画布精确缩放到 ${String(body?.resolution)}（最接近的可渲染尺寸为 ${size.width}x${size.height}）；请使用浏览器导出或更改分辨率。`,
+        en: `The local renderer cannot scale the ${state.width}x${state.height} canvas exactly to ${String(body?.resolution)}. The nearest supported size is ${size.width}x${size.height}. ${browserRoute ? 'Export in the browser or change the resolution.' : 'Choose the original resolution or export as H.264.'}`,
+        zh: `本机渲染器无法将 ${state.width}x${state.height} 画布精确缩放到 ${String(body?.resolution)}（最接近的可渲染尺寸为 ${size.width}x${size.height}）；${browserRoute ? '请使用浏览器导出或更改分辨率。' : '请选择原始分辨率，或改用 H.264 导出。'}`,
       }),
     }));
   }
@@ -225,6 +236,6 @@ export function planExport(body: ExportRequest | null): ExportPlan {
     scale: size.scale,
     retimeFps,
     videoBitrate: format === 'video' && codec !== 'prores' ? body?.videoBitrate : undefined,
-    ...(format === 'video' && codec === 'h264' && body?.encoder ? { encoder: body.encoder } : {}),
+    ...(body?.encoder ? { encoder: body.encoder } : {}),
   };
 }

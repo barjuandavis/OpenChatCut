@@ -4,7 +4,8 @@ import { access, copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type ViteDevServer } from 'vite';
-import { hwDecodeArgs, type H264Encoder } from '../media-acceleration.ts';
+import { hwDecodeArgs } from '../media-acceleration.ts';
+import type { VideoEncoderId } from '../../src/export/videoEncoders.ts';
 import { ffmpegBin, ffprobeBin } from '../media-binaries.ts';
 import { encodeTranscodedVideo } from '../media-normalization.ts';
 import { DEFAULT_UPLOAD_MAX_BYTES } from '../r2.ts';
@@ -108,7 +109,7 @@ assert.equal(existingTargetRealpathCalls, 1, 'an existing target uses its own re
     fallbackOutputPath,
     {
       preferred: 'h264_qsv',
-      resolveDecodeArgs: async (encoder: H264Encoder) => hwDecodeArgs(encoder),
+      resolveDecodeArgs: async (encoder: VideoEncoderId) => hwDecodeArgs(encoder),
       runFfmpeg: async (args) => {
         attempts.push(args);
         if (args.includes('qsv')) throw new Error(`ffmpeg exit 1: ${qsvDecodeFailure}`);

@@ -6,7 +6,6 @@ import {
   resolveH264RenderOptions,
   resolveH264TargetBitrate,
   resolveWorkingH264Encoders,
-  type H264Encoder,
   type H264EncoderOutcome,
 } from '../media-acceleration.ts';
 import { ensureRemotionBinaries } from '../../desktop/remotion-binaries.ts';
@@ -20,6 +19,7 @@ import {
   type ExportCleanupStatus,
   type ExportFailureStage,
 } from '../../src/export/exportFailure.ts';
+import { isMp4VideoCodec, type Mp4VideoCodec, type VideoEncoderId } from '../../src/export/videoEncoders.ts';
 import type { ExportPlan } from './export-plan.ts';
 import { planFfmpegFastExport } from './export-ffmpeg-plan.ts';
 import { runFfmpegFastExport } from './export-ffmpeg-runner.ts';
@@ -86,11 +86,11 @@ async function ensureDevWindowsHardwareBinaries(): Promise<void> {
 
 export async function h264RenderOptions(
   codec: string,
-  preferredEncoder?: H264Encoder,
+  preferredEncoder?: VideoEncoderId,
 ): Promise<Partial<Awaited<ReturnType<typeof resolveH264RenderOptions>>>> {
-  if (codec !== 'h264') return {};
+  if (!isMp4VideoCodec(codec)) return {};
   await ensureDevWindowsHardwareBinaries();
-  return resolveH264RenderOptions(ffmpegBin(), remotionHardwareFfmpegPath(), process.platform, preferredEncoder);
+  return resolveH264RenderOptions(ffmpegBin(), remotionHardwareFfmpegPath(), process.platform, preferredEncoder, codec);
 }
 
 /**
@@ -122,7 +122,7 @@ async function renderFastExport(
         plan: fast,
         state: plan.state,
         output: filepath,
-        encoder: h264Profile?.id ?? 'libx264',
+        encoder: h264Profile!.id,
         videoBitrate: plan.videoBitrate,
         onProgress: createRenderProgress(update, plan.totalFrames, 90),
         signal,
@@ -206,7 +206,7 @@ export async function renderExportPlan(
         filepath,
         retimed,
         targetFps,
-        plan.media.codec as 'h264' | 'vp8',
+        plan.media.codec as Mp4VideoCodec | 'vp8',
         plan.videoBitrate ?? resolveH264TargetBitrate({ ...outputSize, fps: targetFps }),
         outputSize,
         signal,
@@ -246,9 +246,14 @@ export async function renderExportPlan(
 export async function exportCapabilities() {
   await ensureDevWindowsHardwareBinaries();
   const rendererFfmpeg = remotionHardwareFfmpegPath();
-  const [{ h264Profile }, h264Encoders] = await Promise.all([
+  const encodersFor = (codec: Mp4VideoCodec) => (
+    resolveWorkingH264Encoders(ffmpegBin(), rendererFfmpeg, process.platform, codec)
+  );
+  const [{ h264Profile }, h264Encoders, h265Encoders, av1Encoders] = await Promise.all([
     resolveH264RenderOptions(ffmpegBin(), rendererFfmpeg),
-    resolveWorkingH264Encoders(ffmpegBin(), rendererFfmpeg),
+    encodersFor('h264'),
+    encodersFor('h265'),
+    encodersFor('av1'),
   ]);
-  return { h264: h264Profile, h264Encoders, renderConcurrency: currentRenderConcurrency() };
+  return { h264: h264Profile, h264Encoders, h265Encoders, av1Encoders, renderConcurrency: currentRenderConcurrency() };
 }

@@ -18,6 +18,7 @@ import { continuousVideoAudioGroups, shareableVisualItem } from '../../src/edito
 import { previewTextEditFields } from '../../src/components/preview/previewTextEdit.ts';
 import type { AspectFit, KeyframeProp, TimelineItem, TimelineState } from '../../src/editor/types.ts';
 import { captionOverlayVisible, captionTrackEntries, isVisualItemKind, timelineTrackIds, trackKind } from '../../src/editor/types.ts';
+import { isMp4VideoCodec } from '../../src/export/videoEncoders.ts';
 import { visibleVisualFrameRect, type VisualFrameRect } from '../../src/editor/visualFrameGeometry.ts';
 import { itemEditOpts, itemWindow, keptSegments } from '../../src/transcript/edit.ts';
 import { isWordDriven } from '../../src/transcript/types.ts';
@@ -445,7 +446,7 @@ export function resolveLocalSource(src: string): string | null {
 
 function planEligible(plan: ExportPlan, resolveSource: ResolveSource): FastExportPlan {
   const { state } = plan;
-  if (plan.format !== 'video' || plan.media.codec !== 'h264') reject('only H.264 video exports');
+  if (plan.format !== 'video' || !isMp4VideoCodec(plan.media.codec)) reject('only H.264, H.265 and AV1 video exports');
   if (!Number.isInteger(state.fps) || state.fps <= 0) reject('fractional timeline frame rate');
   if (state.transitions?.length) reject('timeline has transitions');
   if (captionTrackEntries(state).some(({ captions }) => captions?.enabled)) reject('captions are visible');

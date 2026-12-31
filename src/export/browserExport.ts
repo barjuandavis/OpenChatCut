@@ -1,3 +1,4 @@
+import { isBrowserVideoCodec, type ExportVideoCodec } from './videoEncoders';
 import type { RenderMediaOnWebProgress } from '@remotion/web-renderer';
 import type { ComponentType } from 'react';
 import type { TimelineCompositionProps } from '../editor/TimelineComposition';
@@ -29,8 +30,12 @@ const ENCODER_REFUSED = /encoder configuration .* is not supported|VideoEncoder 
 
 
 export type BrowserVideoCodec = 'h264' | 'vp8';
-/** Server mezzanine codecs are accepted on the route planner, then forced off the browser path. */
-export type PlannedVideoCodec = BrowserVideoCodec | 'prores';
+/** Server-only codecs are accepted on the route planner, then forced off the browser path. */
+export type PlannedVideoCodec = ExportVideoCodec;
+
+export function serverOnlyCodecReason(codec: PlannedVideoCodec): string {
+  return codec === 'prores' ? 'ProRes mezzanine is server-rendered only' : 'H.265 and AV1 are encoded by the local renderer';
+}
 
 type WebRendererModule = Pick<typeof import('@remotion/web-renderer'), 'canRenderMediaOnWeb' | 'renderMediaOnWeb'>;
 
@@ -199,8 +204,8 @@ async function loadBrowserRenderConfig(
   options: BrowserExportOptions,
 ): Promise<BrowserRenderConfig | Extract<BrowserExportAttempt, { status: 'unsupported' }>> {
   const { state, codec, resolution, videoBitrate, signal } = options;
-  if (codec === 'prores') {
-    return { status: 'unsupported', reason: 'ProRes mezzanine is server-rendered only', issues: ['codec=prores'] };
+  if (!isBrowserVideoCodec(codec)) {
+    return { status: 'unsupported', reason: serverOnlyCodecReason(codec), issues: [`codec=${codec}`] };
   }
   const { width, height, scale } = browserScaledExportDimensions(state, resolution);
   const container = codec === 'h264' ? 'mp4' : 'webm';
@@ -244,11 +249,11 @@ async function loadBrowserRenderConfig(
 function staticBrowserBlocker(
   options: BrowserExportOptions,
 ): Extract<BrowserExportAttempt, { status: 'unsupported' }> | null {
-  if (options.codec === 'prores') {
+  if (!isBrowserVideoCodec(options.codec)) {
     return {
       status: 'unsupported',
-      reason: 'ProRes mezzanine is server-rendered only',
-      issues: ['codec=prores'],
+      reason: serverOnlyCodecReason(options.codec),
+      issues: [`codec=${options.codec}`],
     };
   }
   if (options.fps !== options.state.fps) {
@@ -267,7 +272,7 @@ async function isBrowserEncodingPowerEfficient(
   config: BrowserRenderConfig,
 ): Promise<boolean | undefined> {
   const capabilities = globalThis.navigator?.mediaCapabilities;
-  if (!capabilities?.encodingInfo || options.codec === 'prores') return undefined;
+  if (!capabilities?.encodingInfo || !isBrowserVideoCodec(options.codec)) return undefined;
   const { width, height } = config;
   const bitrate = browserEncoderBitrate(options.codec, width, height, config.videoBitrate);
   try {
@@ -308,8 +313,8 @@ async function executeBrowserRender(
   config: BrowserRenderConfig,
 ): Promise<Extract<BrowserExportAttempt, { status: 'rendered' }>> {
   const { state, project, timelineId, codec, signal, onProgress } = options;
-  // Invariant: loadBrowserRenderConfig rejected prores before any render config existed.
-  if (codec === 'prores') throw new Error('prores must be rejected by loadBrowserRenderConfig');
+  // Invariant: loadBrowserRenderConfig rejected server-only codecs before any render config existed.
+  if (!isBrowserVideoCodec(codec)) throw new Error(`${codec} must be rejected by loadBrowserRenderConfig`);
   const props: TimelineCompositionProps = { state, project, timelineId, transparent: false, browserRenderer: true };
   try {
     const { TimelineComposition } = await (options.loadComposition ?? (() => import('../editor/TimelineComposition')))();

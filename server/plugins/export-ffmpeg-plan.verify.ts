@@ -98,6 +98,7 @@ const rejects = (reason: RegExp, state: TimelineState, request?: Record<string, 
   assert.match(decision.reason, reason);
 };
 const one = (extra: Partial<TimelineItem>) => timeline([clip('a', 0, 30, extra)]);
+for (const codec of ['h265', 'av1']) assert.ok(decide(one({}), { codec }).eligible, `${codec} takes the fast path`);
 rejects(/H\.264/, one({}), { codec: 'prores' });
 rejects(/H\.264/, one({}), { format: 'audio' });
 rejects(/transitions/, timeline([clip('a', 0, 30), clip('b', 30, 30)], {

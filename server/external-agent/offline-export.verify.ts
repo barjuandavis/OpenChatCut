@@ -15,6 +15,7 @@ const {
   exportRequestFromDraft,
 } = await import('./offline-export.ts');
 const { projectDoc } = await import('./offline-runtime.verify-fixtures.ts');
+const { planExport } = await import('../plugins/export-plan.ts');
 
 const catalog = offlineExternalToolSchemas();
 const tool = catalog.find((schema) => schema.name === 'export_video');
@@ -79,6 +80,29 @@ assert.equal(completed.path, '/media/uploads/openchatcut-derived-asset-1.mp4');
 assert.equal(completed.filePath, join(uploadDirPath, 'openchatcut-derived-asset-1.mp4'));
 assert.equal(completed.codec, 'h264');
 assert.equal(completed.durationSeconds, 6);
+
+// codec and encoder reach the shared export planner, which accepts matching pairs only.
+const submitCodec = (args: Record<string, unknown>) => {
+  let planned: string | undefined;
+  return executeOfflineExportVideo('export_video', args, { getDoc: () => projectDoc() } as never, {
+    startExportJob: async (body) => {
+      const plan = planExport(body);
+      planned = `${plan.media.codec}/${plan.media.ext}/${plan.encoder ?? 'auto'}`;
+      return 'missing';
+    },
+    getGenerationJobSnapshot: () => null,
+    promoteExportResult: async (result) => result,
+    uploadDir: () => uploadDirPath,
+  }).then((result) => planned ?? (result as Result).error);
+};
+assert.equal(await submitCodec({}), 'h264/mp4/auto');
+assert.equal(await submitCodec({ codec: 'h265', encoder: 'hevc_amf' }), 'h265/mp4/hevc_amf');
+assert.equal(await submitCodec({ codec: 'av1', encoder: 'av1_amf' }), 'av1/mp4/av1_amf');
+assert.match(String(await submitCodec({ codec: 'av1', encoder: 'h264_amf' })), /supported AV1 encoder/);
+assert.match(String(await submitCodec({ codec: 'vp9' })), /codec must be h264, h265, av1/);
+const exportProperties = EXPORT_VIDEO_TOOL_SCHEMA.input_schema.properties as Record<string, { enum?: string[] }>;
+for (const codec of ['h264', 'h265', 'av1']) assert.ok(exportProperties.codec!.enum!.includes(codec));
+for (const encoder of ['av1_amf', 'hevc_amf', 'libaom-av1', 'libx265']) assert.ok(exportProperties.encoder!.enum!.includes(encoder));
 
 // Resume-by-renderId: no new render is started.
 let started = 0;

@@ -9,6 +9,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  codecFfmpegOverride,
   h264FfmpegOverride,
   remotionHardwareAcceleration,
   resolveH264VideoBitrate,
@@ -17,8 +18,7 @@ import {
   resolveOffthreadVideoThreads,
   resolveRenderConcurrency,
   withEncoderProfileFallback,
-  h264HardwareSupportsDimensions,
-  SOFTWARE_H264_PROFILE,
+  hardwareFrameBlocker,
 } from './performance.mjs';
 import { compensateAacEncoderDelay, remotionFfRunner, rendersRemotionAacTrack } from './aac-encoder-delay.mjs';
 import { renderDirectHardware } from './direct-hardware.mjs';
@@ -146,11 +146,11 @@ async function renderMediaWithAlignedAudio(options, abortSignal) {
   return result;
 }
 
-function directHardwareRenderer(directBinaries, abortSignal) {
+function directHardwareRenderer(directBinaries, hardwareOverride, abortSignal) {
   if (!directBinaries) return (attempt) => renderMediaWithAlignedAudio(attempt, abortSignal);
-  // The custom ffmpeg override marks the hardware attempt; the software retry drops it
+  // The hardware override marks the hardware attempt; the software retry drops it
   // but keeps binariesDirectory, which every attempt needs once the app ships as an asar.
-  return (attempt) => attempt.ffmpegOverride
+  return (attempt) => attempt.ffmpegOverride === hardwareOverride
     ? renderDirectHardware({ render: renderMedia, options: attempt, binariesDirectory: directBinaries, signal: abortSignal })
     : renderMediaWithAlignedAudio(attempt, abortSignal);
 }
@@ -164,26 +164,27 @@ async function renderMediaOptimized(options) {
   const outputScale = renderOptions.scale ?? 1;
   const outputWidth = renderOptions.composition?.width * outputScale;
   const outputHeight = renderOptions.composition?.height * outputScale;
-  // Hardware H.264 stops at 4096 per dimension. Discovering that mid-render
-  // costs the whole render and, with hardwareAcceleration 'required', surfaces
+  // Hardware encoders take a limited range of frame sizes (H.264: up to 4096).
+  // Discovering that mid-render costs the whole render and, with hardwareAcceleration 'required', surfaces
   // as an opaque failure rather than degrading — so rule it out up front and
   // render in software instead of not at all.
-  const oversizedForHardware = requestedProfile?.hardware
-    && !h264HardwareSupportsDimensions(outputWidth, outputHeight);
-  const profile = oversizedForHardware ? SOFTWARE_H264_PROFILE : requestedProfile;
-  // Report the size Remotion actually encodes. The server renderer rounds
+  // The reason names the size Remotion actually encodes. The server renderer rounds
   // (mediaSettings.safeRenderPlan picks serverScale so the rounded result is
-  // even), so ceiling here would name an odd frame the encoder never sees.
-  const oversizeFallbackReason = oversizedForHardware
-    ? `${requestedProfile.id}: frame ${Math.round(outputWidth)}x${Math.round(outputHeight)} exceeds the hardware H.264 limit of 4096`
+  // even), so ceiling there would name an odd frame the encoder never sees.
+  const sizeFallbackReason = requestedProfile?.hardware
+    ? hardwareFrameBlocker(requestedProfile.id, renderOptions.codec, outputWidth, outputHeight)
     : null;
-  if (oversizeFallbackReason) {
-    console.warn(`[render] ${oversizeFallbackReason}; encoding with software libx264`);
+  const softwareProfile = normalizeH264Profile(renderOptions.codec);
+  const profile = sizeFallbackReason ? softwareProfile : requestedProfile;
+  if (sizeFallbackReason) {
+    console.warn(`[render] ${sizeFallbackReason}; encoding with ${softwareProfile.label}`);
   }
   const hardwareAcceleration = remotionHardwareAcceleration(renderOptions.codec, { encoder: profile?.id });
   const customOverride = profile?.hardware && hardwareAcceleration === 'disable'
     ? h264FfmpegOverride(profile.id, { vaapiDevice })
     : undefined;
+  const codecOverride = codecFfmpegOverride(renderOptions.codec);
+  const attemptOverride = customOverride ?? codecOverride;
   const directBinaries = customOverride ? hardwareBinariesDirectory() : null;
   const automaticBitrate = profile?.hardware && !renderOptions.videoBitrate
     ? resolveH264VideoBitrate({
@@ -200,20 +201,20 @@ async function renderMediaOptimized(options) {
     offthreadVideoCacheSizeInBytes: offthreadVideoCacheSizeInBytes(),
     mediaCacheSizeInBytes: mediaCacheSizeInBytes(concurrency),
     hardwareAcceleration,
-    ...(customOverride ? { ffmpegOverride: customOverride } : {}),
+    ...(attemptOverride ? { ffmpegOverride: attemptOverride } : {}),
     // The packaged app cannot chmod or spawn the compositor inside app.asar, so every
     // attempt renders from the mirrored directory (CC_REMOTION_BINARIES_DIR); dev keeps null.
     // renderDirectHardware swaps in the hardware mirror for the direct hardware attempt.
     binariesDirectory: binariesDirectory(),
     ...(automaticBitrate ? { videoBitrate: automaticBitrate } : {}),
   };
-  const render = directHardwareRenderer(directBinaries, abortSignal);
+  const render = directHardwareRenderer(directBinaries, customOverride, abortSignal);
   if (!profile) return { result: await render(hardwareOptions), encoder: undefined };
-  if (oversizeFallbackReason) {
+  if (sizeFallbackReason) {
     return {
       result: await render(hardwareOptions),
       encoder: profile,
-      encoderFallbackReason: oversizeFallbackReason,
+      encoderFallbackReason: sizeFallbackReason,
     };
   }
   return withEncoderProfileFallback({
@@ -222,10 +223,11 @@ async function renderMediaOptimized(options) {
     softwareOptions: {
       ...hardwareOptions,
       hardwareAcceleration: 'disable',
-      ffmpegOverride: undefined,
+      ffmpegOverride: codecOverride,
       ...(automaticBitrate ? { videoBitrate: null } : {}),
     },
     hardwareProfile: profile,
+    softwareProfile,
     cleanup: async () => {
       if (renderOptions.outputLocation) {
         await rm(renderOptions.outputLocation, { force: true }).catch(() => {});
@@ -244,7 +246,7 @@ async function renderMediaOptimized(options) {
  * @param {import('../src/editor/types').ProjectDoc} [args.project]
  * @param {string} [args.timelineId]
  * @param {string} args.outputLocation  absolute output path
- * @param {'h264'|'vp8'|'prores'|'mp3'|'wav'} [args.codec]
+ * @param {'h264'|'h265'|'av1'|'vp8'|'prores'|'mp3'|'wav'} [args.codec]
  * @param {[number, number]} [args.frameRange] inclusive Remotion frame range
  * @param {number} [args.videoBitrate] video bitrate in bits per second
  * @param {{id:string,label:string,hardware:boolean,transport:'server'}} [args.h264Profile]

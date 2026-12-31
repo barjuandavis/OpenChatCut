@@ -99,4 +99,27 @@ for (const fps of [24, 30, 60]) {
   assert.equal(plan.durationSeconds, 4, `30 to ${fps} fps must retain the 4s duration`);
 }
 
+// Advice for an unreachable preset has to be something the codec can do: only H.264 and VP8 export in the browser.
+const presetAdvice = (codec: 'h264' | 'h265' | 'av1') => {
+  try { planExport({ state: { ...planState, width: 1366, height: 768 }, codec, resolution: '480p' }); } catch (error) { return exportFailureFrom(error)?.message ?? ''; }
+  return '';
+};
+assert.match(presetAdvice('h264'), /in the browser|浏览器/);
+for (const codec of ['h265', 'av1'] as const) {
+  assert.match(presetAdvice(codec), /original resolution or export as H\.264|原始分辨率，或改用 H\.264/);
+  assert.doesNotMatch(presetAdvice(codec), /browser|浏览器/);
+}
+
+// MP4 delivery codecs: H.264 stays the default, and an encoder has to belong to the codec.
+assert.equal(planExport({ state: planState }).media.codec, 'h264');
+for (const [codec, encoder] of [['h265', 'hevc_amf'], ['av1', 'av1_amf'], ['av1', 'libaom-av1']] as const) {
+  const plan = planExport({ state: planState, codec, encoder, fps: 60, videoBitrate: 8_000_000, name: 'cut.mp4' });
+  assert.deepEqual(plan.media, { codec, ext: 'mp4', mime: 'video/mp4' });
+  assert.deepEqual([plan.encoder, plan.retimeFps, plan.videoBitrate, plan.filename], [encoder, 60, 8_000_000, 'cut.mp4']);
+}
+assert.throws(() => planExport({ state: planState, codec: 'av1', encoder: 'hevc_amf' }), /supported AV1 encoder/);
+assert.throws(() => planExport({ state: planState, encoder: 'av1_amf' }), /supported H\.264 encoder/);
+assert.throws(() => planExport({ state: planState, codec: 'vp8', encoder: 'av1_amf' }), /H\.264, H\.265, and AV1/);
+assert.throws(() => planExport({ state: planState, format: 'audio', codec: 'av1' }), /audio export does not support codec=av1/);
+
 console.log('export params verification passed');

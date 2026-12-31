@@ -1,6 +1,7 @@
-import { inspectBrowserExport, isAbortError, type BrowserExportInspection, type BrowserExportOptions } from './browserExport';
+import { inspectBrowserExport, isAbortError, serverOnlyCodecReason, type BrowserExportInspection, type BrowserExportOptions } from './browserExport';
 import type { ExportEncoderPreference, ExportEngineInfo } from './exportWorkflowTypes';
 import { serverScaledExportDimensions } from './mediaSettings';
+import { isBrowserVideoCodec, isEncoderForCodec, isMp4VideoCodec, type ExportVideoCodec } from './videoEncoders';
 
 const PERFORMANCE_STORAGE_KEY = 'cc.exportPerformance.v1';
 const MIN_SAMPLE_MS = 250;
@@ -28,6 +29,8 @@ export interface ExportRoutePlan {
 export interface ServerCapabilities {
   h264?: ExportEngineInfo;
   h264Encoders?: ExportEngineInfo[];
+  h265Encoders?: ExportEngineInfo[];
+  av1Encoders?: ExportEngineInfo[];
   renderConcurrency?: number;
 }
 
@@ -53,6 +56,14 @@ export async function loadServerCapabilities(signal?: AbortSignal): Promise<Serv
     if (isAbortError(error)) throw error;
     return {};
   }
+}
+
+/** Encoders that work on this machine, the automatic choice first; empty until the server answers. */
+export function serverEncoders(capabilities: ServerCapabilities, codec: ExportVideoCodec): ExportEngineInfo[] {
+  if (!isMp4VideoCodec(codec)) return [];
+  const encoders = capabilities[`${codec}Encoders`];
+  if (Array.isArray(encoders) && encoders.length > 0) return encoders;
+  return codec === 'h264' && capabilities.h264 ? [capabilities.h264] : [];
 }
 
 async function inspectBrowser(options: BrowserExportOptions): Promise<BrowserExportInspection> {
@@ -124,7 +135,9 @@ export async function planVideoExportRoute(
     inspectBrowser(options),
     loadServerCapabilities(options.signal),
   ]);
-  const server = options.codec === 'h264' ? capabilities.h264 ?? unknownServerEngine() : unknownServerEngine();
+  const { codec, encoderPreference } = options;
+  const encoders = serverEncoders(capabilities, codec);
+  const server = (codec === 'h264' ? capabilities.h264 : encoders[0]) ?? unknownServerEngine();
   const browserEngineInfo = browserEngine(browser.status === 'supported' ? browser.powerEfficient : undefined);
   // ProRes mezzanine is Remotion/server-only (not WebCodecs).
   if (options.codec === 'prores') {
@@ -144,15 +157,14 @@ export async function planVideoExportRoute(
     };
   }
   const serverCanRender = serverScaledExportDimensions(options.state, options.resolution).representable;
-  const preferred = options.codec === 'h264' && options.encoderPreference && options.encoderPreference !== 'auto'
-    ? options.encoderPreference
-    : undefined;
-  if (preferred && serverCanRender) {
-    const chosen = capabilities.h264Encoders?.find((candidate) => candidate.id === preferred)
+  const preferred = isMp4VideoCodec(codec) && isEncoderForCodec(codec, encoderPreference) ? encoderPreference : undefined;
+  const serverOnly = !isBrowserVideoCodec(codec);
+  if (preferred && (serverCanRender || serverOnly)) {
+    const chosen = encoders.find((candidate) => candidate.id === preferred)
       ?? (server.id === preferred ? server : {
         id: preferred,
-        label: preferred === 'h264_amf' ? 'AMD AMF' : preferred === 'libx264' ? 'Software (libx264)' : preferred,
-        hardware: preferred !== 'libx264',
+        label: preferred.endsWith('_amf') ? 'AMD AMF' : preferred.startsWith('lib') ? `Software (${preferred})` : preferred,
+        hardware: !preferred.startsWith('lib'),
         transport: 'server' as const,
       });
     return {
@@ -162,6 +174,16 @@ export async function planVideoExportRoute(
       route: 'server',
       engine: chosen,
       reason: `Using selected ${chosen.label} encoder`,
+    };
+  }
+  if (serverOnly) {
+    return {
+      browser,
+      browserEngine: browserEngineInfo,
+      serverEngine: server,
+      route: 'server',
+      engine: server,
+      reason: serverOnlyCodecReason(codec),
     };
   }
   return {

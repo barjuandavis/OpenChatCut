@@ -111,6 +111,23 @@ try {
   assert.ok(rms(0.72, 1.4) < 0.001, 'silence after the tone clip ends');
   assert.deepEqual(await leftovers(), [], 'the work directory is removed');
 
+  // The other MP4 codecs keep every frame through the stream-copy join, and HEVC keeps the tag phones need.
+  await Promise.all(([['libx265', 'hevc', 'hvc1'], ['libaom-av1', 'av1', 'av01']] as const).map(async ([encoder, name, tag]) => {
+    const file = media(`${encoder}.mp4`);
+    const outcome = await runFfmpegFastExport({ plan: fast, state, output: file, encoder });
+    assert.equal(outcome.encoder.id, encoder);
+    const stream = (await probe(file)).streams.find(({ codec_type }) => codec_type === 'video')!;
+    assert.deepEqual([stream.codec_name, stream.codec_tag_string, Number(stream.nb_read_packets), stream.color_space], [name, tag, 90, 'bt709']);
+    const picture = await ffmpeg('-i', file, '-vf', `crop=2:2:${W / 2}:${H / 2}`, '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-');
+    assert.equal(picture.length, 90 * 6, `${encoder} decodes every frame`);
+    // libaom smooths a lone frame at a cut now and then; a picture one frame out of sync would miss on half of them.
+    const misses = Array.from({ length: 90 }, (_, frame) => {
+      const local = Math.floor(frame / 2);
+      return Math.abs(picture[frame * 6]! - (40 + 3 * (local < 20 ? 5 + local : 30 + local - 20)));
+    }).filter((difference) => difference > 1);
+    assert.ok(misses.length <= 5 && misses.every((difference) => difference <= 3), `${encoder} luma misses: ${misses}`);
+  }));
+
   // Cancelling stops the work, reports the abort and leaves nothing behind.
   const controller = new AbortController();
   await assert.rejects(runFfmpegFastExport({

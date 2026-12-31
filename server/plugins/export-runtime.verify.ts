@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { exportScale } from './export-plan.ts';
+import { ALL_VIDEO_ENCODERS, codecOfEncoder } from '../../src/export/videoEncoders.ts';
 import { ffmpegThreadArgs } from '../media-process.ts';
 import { isolateVerifyHome } from '../../shared/verify-home.ts';
 
@@ -47,8 +48,8 @@ assert.deepEqual(
   retimeVideoEncodingArgs('vp8', 'libx264', 12_000_000),
   ['-c:v', 'libvpx', ...ffmpegThreadArgs(), '-b:v', '12000000'],
 );
-for (const encoder of ['h264_videotoolbox', 'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_vaapi', 'libx264'] as const) {
-  const args = retimeVideoEncodingArgs('h264', encoder, 12_000_000);
+for (const encoder of ALL_VIDEO_ENCODERS) {
+  const args = retimeVideoEncodingArgs(codecOfEncoder(encoder), encoder, 12_000_000);
   assert.equal(args[args.indexOf('-b:v') + 1], '12000000', `${encoder} retime keeps the selected bitrate`);
   if (encoder === 'libx264') {
     assert.ok(args.indexOf('-threads') > args.indexOf('-c:v'), 'software encoder threads belong to the output option group');
