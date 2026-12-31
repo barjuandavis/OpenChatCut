@@ -80,5 +80,5 @@ npx skills update openchatcut
 Fallback command:
 
 ```bash
-npx skills add 0xsline/OpenChatCut --skill openchatcut
+npx skills add barjuandavis/OpenChatCut --skill openchatcut
 ```
