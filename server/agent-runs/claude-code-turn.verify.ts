@@ -143,6 +143,35 @@ function sequence(events: readonly ClaudeCodeTurnStreamEvent[]): ServerClaudeCod
   assert.equal(histories.length, 1, 'merged tool history entry is rebuilt for conversation continuity');
 }
 
+// ── Text reaches the chat while a slow tool is still running ─────────────────
+// Short replies used to sit in the 8 192-char buffer until the turn ended, so a
+// turn waiting on a slow tool looked like Claude had never answered.
+{
+  const run = makeRun();
+  const streamed = (type: string): string => run.events
+    .filter((event) => event.type === type)
+    .map((event) => (event.data as { text: string }).text)
+    .join('');
+  await executeServerClaudeCodeTurn(makeInput(run), {
+    runTurn: async (_request, emit) => {
+      emit({ type: 'thinking-delta', delta: 'Need the frames.' });
+      emit({ type: 'text-delta', delta: 'Checking the timeline.' });
+      emit({ type: 'tool-start', callId: 'slow', name: 'mcp__openchatcut__view_timeline_frames', args: {} });
+      const deadline = Date.now() + 5_000;
+      while (!streamed('text-delta') && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(streamed('text-delta'), 'Checking the timeline.', 'text is visible before the tool returns');
+      assert.equal(streamed('thinking-delta'), 'Need the frames.', 'thinking is visible before the tool returns');
+      emit({ type: 'tool-end', callId: 'slow', name: 'mcp__openchatcut__view_timeline_frames', args: {}, result: 'ok', success: true });
+      emit({ type: 'text-delta', delta: 'Done.', startsMessage: true });
+      emit({ type: 'done' });
+    },
+  });
+  await flushRunPersistence(run);
+  assert.equal(streamed('text-delta'), 'Checking the timeline.\n\nDone.', 'early flushes neither drop nor repeat text');
+}
+
 // ── A large MCP result is compacted for display instead of failing the run ──
 {
   // Frame tools and long reads return results well past the 64 KiB event cap.
