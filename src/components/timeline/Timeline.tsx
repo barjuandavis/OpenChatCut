@@ -53,7 +53,7 @@ export function Timeline(props: TimelineProps) {
     frameFromClientX, trackFromClientY, copyCaptionSelections, pasteCaptionClipboard,
     pointer, drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel,
     activeSelectionMovePreview, libDropTarget, setLibDropTarget,
-    applyLibraryToClip, applyLibraryToTrack, seekTo, seekFrame,
+    applyLibraryToClip, applyLibraryToTrack, seekTo, endScrub, snapGuideFrame, seekFrame,
     clearHoverPreview, updateHoverPreview, startSeekGesture, updateSeekGesture, finishSeekGesture,
     markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds,
   } = useTimelineController(props);
@@ -134,7 +134,7 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
             state={state} empty={empty} px={px}
             majorFrames={majorFrames} minorFrames={minorFrames} minorTicksPerMajor={minorTicksPerMajor}
             rulerEndFrame={rulerSpanFrames} visibleWindow={visibleWindow}
-            pickMode={pickMode} startPick={startPick} scrollRef={scrollRef} totalFrames={total} seekTo={seekTo}
+            pickMode={pickMode} startPick={startPick} scrollRef={scrollRef} totalFrames={total} seekTo={seekTo} onScrubEnd={endScrub}
             rulerTimecodeRef={rulerTimecodeRef} playheadFrame={playheadRef.current}
             zoneIn={zoneIn} zoneOut={zoneOut} markers={markers} onEditMarker={setEditMarker}
             pinnedMarkerId={editMarker}
@@ -260,9 +260,9 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
 
           {voiceoverMarker && <VoiceoverTakeBar marker={voiceoverMarker} trackIds={trackIds} rowHeightOf={rowHeightOf} px={px} fps={state.fps} />}
 
-          {/* snap guide — appears while a drag edge is locked onto a target */}
-          {drag && drag.snapAt !== null && (
-            <div className="cc-snap-guide" style={{ position: 'absolute', top: 0, left: HEADER_W + drag.snapAt * px, height: RULER_H + tracksHeight }} />
+          {/* snap guide — appears while a drag edge, the scrubbed playhead or the hover guide is locked onto a target */}
+          {snapGuideFrame !== null && (
+            <div className="cc-snap-guide" style={{ position: 'absolute', top: 0, left: HEADER_W + snapGuideFrame * px, height: RULER_H + tracksHeight }} />
           )}
 
           {hoverPreviewFrame !== null && (

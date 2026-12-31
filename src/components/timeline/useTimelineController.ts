@@ -35,6 +35,8 @@ import {
   seekTimelineFromPointer, timelineGestureHasDragged, timelinePointerShouldSeek,
   timelineSeekFrameAtClientX,
 } from './timelineSeek';
+import { collectTimelineSnapPoints, sortTimelineSnapPoints, type SnapHold } from '../../editor/snap';
+import { snapHoverFrame, snapScrubFrame, trackPointerSpeed, type PointerSpeed } from './timelineHeadSnap';
 import { isTimelineDragOverChat } from './timelineChatDrop';
 import {
   HEADER_W, MAX_ROW, MIN_ROW, RULER_H, TRACK_ROW, buildTimelineIndexes,
@@ -74,9 +76,15 @@ export function useTimelineController({
     startX: number;
     startY: number;
     dragged: boolean;
+    /** Frame the hover guide showed at pointer-down; null when there was none (touch, playback). */
+    hoverFrame: number | null;
   } | null>(null);
   const [hoverPreviewFrame, setHoverPreviewFrame] = useState<number | null>(null);
   const hoverPreviewFrameRef = useRef<number | null>(null);
+  /** Snap target the hover guide or the scrubbed playhead is locked onto. */
+  const [headSnapFrame, setHeadSnapFrame] = useState<number | null>(null);
+  const scrubSnapHold = useRef<SnapHold | null>(null);
+  const pointerSpeed = useRef<PointerSpeed | null>(null);
   const [captionSelectionMovePreview, setCaptionSelectionMovePreview] = useState<TimelineSelectionMovePreview | null>(null);
   const captionClipboardRef = useRef<CaptionTimelineClipboard | null>(null);
   const timelineId = (state as { id?: string }).id;
@@ -344,8 +352,26 @@ export function useTimelineController({
     seekTimelineFromPointer(playerRef.current, clamped, paintPlayhead);
   };
 
-  const seekTo = (clientX: number) => {
-    seekPointerFrame(frameFromClientX(clientX));
+  // Targets past the last frame are out of reach for both heads; the end edge of the
+  // last clip clamps to the last real frame, so guide, head and seek all agree.
+  const headSnapPoints = useMemo(() => sortTimelineSnapPoints(
+    collectTimelineSnapPoints(state, {}).filter((point) => point.frame <= total),
+  ), [state, total]);
+  const clampSnap = (frame: number | null) => frame === null ? null : Math.max(0, Math.min(frame, total - 1));
+
+  const seekTo = (clientX: number, bypassSnap: boolean) => {
+    clearHoverPreview();
+    const frame = frameFromClientX(clientX);
+    const { snapAt, hold } = snapping && !bypassSnap
+      ? snapScrubFrame(frame, headSnapPoints, px, scrubSnapHold.current)
+      : { snapAt: null, hold: null };
+    scrubSnapHold.current = hold;
+    setHeadSnapFrame(clampSnap(snapAt));
+    seekPointerFrame(snapAt ?? frame);
+  };
+  const endScrub = () => {
+    scrubSnapHold.current = null;
+    setHeadSnapFrame(null);
   };
 
   const seekFrame = (f: number, exactTimecode = false) => {
@@ -373,16 +399,26 @@ export function useTimelineController({
   hoverFrames.current ??= createFrameCoalescer<number>(requestAnimationFrame, cancelAnimationFrame);
   const clearHoverPreview = () => {
     hoverFrames.current?.cancel();
+    pointerSpeed.current = null;
     if (hoverPreviewFrameRef.current === null) return;
     hoverPreviewFrameRef.current = null;
     setHoverPreviewFrame(null);
+    setHeadSnapFrame(null);
     setTimecodePreviewFrame(null);
     onHoverPreviewFrameChange?.(null);
   };
   const clearHoverPreviewRef = useRef(clearHoverPreview);
   clearHoverPreviewRef.current = clearHoverPreview;
   const applyHoverPreview = (clientX: number) => {
-    const frame = frameAtClientX(clientX);
+    const rawFrame = frameAtClientX(clientX);
+    // Reference picking records raw frames, so its guide must not promise a snap.
+    const snapAt = rawFrame !== null && snapping && !pickMode
+      ? clampSnap(snapHoverFrame(
+          rawFrame, pointerSpeed.current?.pxPerSecond ?? Infinity, headSnapPoints, px, playheadRef.current,
+        ))
+      : null;
+    setHeadSnapFrame(snapAt);
+    const frame = snapAt ?? rawFrame;
     if (frame === hoverPreviewFrameRef.current) return;
     hoverPreviewFrameRef.current = frame;
     setHoverPreviewFrame(frame);
@@ -396,6 +432,7 @@ export function useTimelineController({
       clearHoverPreview();
       return;
     }
+    pointerSpeed.current = trackPointerSpeed(pointerSpeed.current, event.clientX, event.timeStamp);
     hoverFrames.current?.schedule(event.clientX, applyHoverPreview);
   };
   // A scheduled frame must not fire after unmount.
@@ -409,12 +446,19 @@ export function useTimelineController({
   const startSeekGesture = (event: ReactPointerEvent<HTMLDivElement>) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target?.closest('[data-timeline-track-lane], .cc-caption-track-lane')) return;
+    // Settle a still-pending move, or a scroll/zoom under a resting pointer, so the
+    // frame on screen at pointer-down is the one the click seeks to.
+    if (hoverFrames.current?.pending || hoverPreviewFrameRef.current !== null) {
+      hoverFrames.current?.cancel();
+      applyHoverPreview(event.clientX);
+    }
     seekGestureRef.current = {
       pointerId: event.pointerId,
       button: event.button,
       startX: event.clientX,
       startY: event.clientY,
       dragged: false,
+      hoverFrame: hoverPreviewFrameRef.current,
     };
   };
   const updateSeekGesture = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -432,7 +476,7 @@ export function useTimelineController({
     if (!gesture || gesture.pointerId !== event.pointerId) return;
     seekGestureRef.current = null;
     if (!timelinePointerShouldSeek(gesture.button, pickMode, gesture.dragged)) return;
-    const frame = frameAtClientX(event.clientX);
+    const frame = gesture.hoverFrame ?? frameAtClientX(event.clientX);
     if (frame !== null) seekPointerFrame(frame);
   };
   useEffect(() => () => onHoverPreviewFrameChange?.(null), [onHoverPreviewFrameChange]);
@@ -482,7 +526,7 @@ export function useTimelineController({
     frameFromClientX, trackFromClientY, copyCaptionSelections, pasteCaptionClipboard,
     pointer, drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel,
     activeSelectionMovePreview, libDropTarget, setLibDropTarget,
-    applyLibraryToClip, applyLibraryToTrack, seekTo, seekFrame,
+    applyLibraryToClip, applyLibraryToTrack, seekTo, endScrub, snapGuideFrame: drag ? drag.snapAt : snapping ? headSnapFrame : null, seekFrame,
     clearHoverPreview, updateHoverPreview, startSeekGesture, updateSeekGesture, finishSeekGesture,
     markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds,
   };

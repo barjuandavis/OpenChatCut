@@ -419,7 +419,7 @@ const getMode = (): boolean => selectionModeOn;
 
 /** Reactive selection-mode flag for panels. */
 export function useSelectionRefMode(): boolean {
-  return useSyncExternalStore(subscribeMode, getMode);
+  return useSyncExternalStore(subscribeMode, getMode, getMode);
 }
 
 const PICK_EVENT = 'cc:selection-ref';

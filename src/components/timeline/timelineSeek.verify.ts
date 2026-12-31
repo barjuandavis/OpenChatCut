@@ -59,8 +59,8 @@ class TestRuler extends EventTarget {
   setPointerCapture(pointer: number) { this.captured = pointer; }
   hasPointerCapture(pointer: number) { return this.captured === pointer; }
   releasePointerCapture() { this.captured = null; }
-  send(type: string, clientX: number) {
-    this.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, clientX }));
+  send(type: string, clientX: number, altKey = false) {
+    this.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, clientX, altKey }));
   }
 }
 
@@ -87,11 +87,14 @@ try {
     getBoundingClientRect: () => ({ left: 100 }),
   };
   const observed: { x: number; scroll: number }[] = [];
+  const bypasses: boolean[] = [];
+  let ends = 0;
   const start = () => startTimelineRulerScrub(
-    ruler as unknown as HTMLElement, viewport as unknown as HTMLElement, 1, 350,
+    ruler as unknown as HTMLElement, viewport as unknown as HTMLElement, 1, 350, false,
     () => ({
       headerWidth: 112, pixelsPerFrame: 4, totalFrames: 300,
-      seekTo: (x) => observed.push({ x, scroll: viewport.scrollLeft }),
+      seekTo: (x, bypassSnap) => { observed.push({ x, scroll: viewport.scrollLeft }); bypasses.push(bypassSnap); },
+      onEnd: () => { ends += 1; },
     }),
   );
   start();
@@ -114,6 +117,18 @@ try {
   assert.equal(frames.size, 0);
   assert.equal(ruler.style.cursor, 'pointer');
   assert.equal(ruler.captured, null);
+  assert.equal(ends, 1, 'releasing the ruler ends the scrub exactly once');
+
+  viewport.scrollLeft = 250;
+  const stopAlt = start();
+  assert.equal(bypasses.at(-1), false);
+  const beforeAlt = observed.length;
+  ruler.send('pointermove', 350, true);
+  assert.equal(observed.length, beforeAlt + 1, 'pressing Alt re-seeks even when x did not change');
+  assert.equal(bypasses.at(-1), true);
+  stopAlt();
+  stopAlt();
+  assert.equal(ends, 2, 'an interrupted scrub also ends once');
 
   viewport.scrollLeft = 2;
   const stopLeft = start();

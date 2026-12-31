@@ -2,7 +2,8 @@ interface RulerScrubOptions {
   headerWidth: number;
   pixelsPerFrame: number;
   totalFrames: number;
-  seekTo(clientX: number): void;
+  seekTo(clientX: number, bypassSnap: boolean): void;
+  onEnd?(): void;
 }
 
 const HANDLE_HALF_WIDTH = 6;
@@ -15,12 +16,15 @@ export function startTimelineRulerScrub(
   viewport: HTMLElement,
   pointerId: number,
   startX: number,
+  startAlt: boolean,
   getOptions: () => RulerScrubOptions,
 ): () => void {
   let pointerX = startX;
+  let alt = startAlt;
   let raf = 0;
   let lastTime = 0;
   let previousX = startX;
+  let previousAlt = startAlt;
   let previousScroll = viewport.scrollLeft;
   let stopped = false;
   const cursor = ruler.style.cursor;
@@ -52,10 +56,11 @@ export function startTimelineRulerScrub(
 
     // At the true left boundary, let the drag reach frame zero.
     const seekX = direction < 0 && viewport.scrollLeft === 0 ? viewportLeft + headerWidth : edgeX;
-    if (seekX !== previousX || viewport.scrollLeft !== previousScroll) {
+    if (seekX !== previousX || alt !== previousAlt || viewport.scrollLeft !== previousScroll) {
       previousX = seekX;
+      previousAlt = alt;
       previousScroll = viewport.scrollLeft;
-      seekTo(seekX);
+      seekTo(seekX, alt);
     }
     if (canScroll() && !raf) {
       lastTime = now;
@@ -71,6 +76,7 @@ export function startTimelineRulerScrub(
   function move(event: PointerEvent) {
     if (event.pointerId !== pointerId) return;
     pointerX = event.clientX;
+    alt = event.altKey;
     update(performance.now(), false);
   }
 
@@ -88,6 +94,7 @@ export function startTimelineRulerScrub(
     ruler.removeEventListener('lostpointercapture', finish);
     ruler.style.cursor = cursor;
     if (ruler.hasPointerCapture(pointerId)) ruler.releasePointerCapture(pointerId);
+    getOptions().onEnd?.();
   }
 
   ruler.setPointerCapture(pointerId);
@@ -96,6 +103,6 @@ export function startTimelineRulerScrub(
   ruler.addEventListener('pointerup', finish);
   ruler.addEventListener('pointercancel', finish);
   ruler.addEventListener('lostpointercapture', finish);
-  getOptions().seekTo(startX);
+  getOptions().seekTo(startX, startAlt);
   return stop;
 }
