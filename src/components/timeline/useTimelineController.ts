@@ -35,6 +35,10 @@ import {
   seekTimelineFromPointer, timelineGestureHasDragged, timelinePointerShouldSeek,
   timelineSeekFrameAtClientX,
 } from './timelineSeek';
+import { collectTimelineSnapPoints, sortTimelineSnapPoints, type SnapHold } from '../../editor/snap';
+import {
+  HOVER_SETTLE_MS, snapHoverFrame, snapScrubFrame, trackPointerSpeed, type PointerSpeed,
+} from './timelineHeadSnap';
 import { isTimelineDragOverChat } from './timelineChatDrop';
 import {
   HEADER_W, MAX_ROW, MIN_ROW, RULER_H, TRACK_ROW, buildTimelineIndexes,
@@ -48,6 +52,8 @@ import { getLocale, useT } from '../../i18n/locale';
 import type { TimelineProps } from './timelineTypes';
 import { useTimelineTrackMenus } from './useTimelineTrackMenus';
 import { useTimelineMediaActions } from './useTimelineMediaActions';
+
+type HoverPointer = Pick<ReactPointerEvent, 'clientX' | 'altKey'>;
 
 export function useTimelineController({
   state, commands, snapping, setSnapping, playerRef, projectId, shortcutApiRef,
@@ -74,9 +80,15 @@ export function useTimelineController({
     startX: number;
     startY: number;
     dragged: boolean;
+    /** Frame the hover guide showed at pointer-down; null when there was none (touch, playback). */
+    hoverFrame: number | null;
   } | null>(null);
   const [hoverPreviewFrame, setHoverPreviewFrame] = useState<number | null>(null);
   const hoverPreviewFrameRef = useRef<number | null>(null);
+  /** Snap target the hover guide or the scrubbed playhead is locked onto. */
+  const [headSnapFrame, setHeadSnapFrame] = useState<number | null>(null);
+  const scrubSnapHold = useRef<SnapHold | null>(null);
+  const pointerSpeed = useRef<PointerSpeed | null>(null);
   const [captionSelectionMovePreview, setCaptionSelectionMovePreview] = useState<TimelineSelectionMovePreview | null>(null);
   const captionClipboardRef = useRef<CaptionTimelineClipboard | null>(null);
   const timelineId = (state as { id?: string }).id;
@@ -344,8 +356,29 @@ export function useTimelineController({
     seekTimelineFromPointer(playerRef.current, clamped, paintPlayhead);
   };
 
-  const seekTo = (clientX: number) => {
-    seekPointerFrame(frameFromClientX(clientX));
+  // Only what the timeline draws: item-scoped markers (beats, scenes) have no pin on the ruler.
+  // Targets past the last frame are out of reach for both heads; the end edge of the
+  // last clip clamps to the last real frame, so guide, head and seek all agree.
+  const headSnapPoints = useMemo(() => sortTimelineSnapPoints(
+    collectTimelineSnapPoints(
+      { ...state, markers: state.markers?.filter((marker) => marker.scope === 'project') }, {},
+    ).filter((point) => point.frame <= total),
+  ), [state, total]);
+  const clampSnap = (frame: number | null) => frame === null ? null : Math.max(0, Math.min(frame, total - 1));
+
+  const seekTo = (clientX: number, bypassSnap: boolean) => {
+    clearHoverPreview();
+    const frame = frameFromClientX(clientX);
+    const { snapAt, hold } = snapping && !bypassSnap
+      ? snapScrubFrame(frame, headSnapPoints, px, scrubSnapHold.current)
+      : { snapAt: null, hold: null };
+    scrubSnapHold.current = hold;
+    setHeadSnapFrame(clampSnap(snapAt));
+    seekPointerFrame(snapAt ?? frame);
+  };
+  const endScrub = () => {
+    scrubSnapHold.current = null;
+    setHeadSnapFrame(null);
   };
 
   const seekFrame = (f: number, exactTimecode = false) => {
@@ -369,26 +402,42 @@ export function useTimelineController({
   // report in its own task, so without this the timeline, the timecode and the
   // preview panel all committed once per report — measured at 890 DOM mutations
   // over 60 moves, against 200 once coalesced.
-  const hoverFrames = useRef<FrameCoalescer<number> | null>(null);
-  hoverFrames.current ??= createFrameCoalescer<number>(requestAnimationFrame, cancelAnimationFrame);
-  const clearHoverPreview = () => {
+  const hoverFrames = useRef<FrameCoalescer<HoverPointer> | null>(null);
+  hoverFrames.current ??= createFrameCoalescer<HoverPointer>(requestAnimationFrame, cancelAnimationFrame);
+  const hoverSettleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelHoverUpdate = useCallback(() => {
+    clearTimeout(hoverSettleTimer.current);
     hoverFrames.current?.cancel();
+  }, []);
+  const clearHoverPreview = () => {
+    cancelHoverUpdate();
+    pointerSpeed.current = null;
     if (hoverPreviewFrameRef.current === null) return;
     hoverPreviewFrameRef.current = null;
     setHoverPreviewFrame(null);
+    setHeadSnapFrame(null);
     setTimecodePreviewFrame(null);
     onHoverPreviewFrameChange?.(null);
   };
   const clearHoverPreviewRef = useRef(clearHoverPreview);
   clearHoverPreviewRef.current = clearHoverPreview;
-  const applyHoverPreview = (clientX: number) => {
-    const frame = frameAtClientX(clientX);
+  const applyHoverPreview = ({ clientX, altKey }: HoverPointer) => {
+    const rawFrame = frameAtClientX(clientX);
+    // Reference picking, the blade and the pen act on the raw frame, so their guide must not promise a snap.
+    const canSnap = snapping && !altKey && !pickMode && editMode !== 'blade' && editMode !== 'pen';
+    const snapAt = rawFrame !== null && canSnap
+      ? clampSnap(snapHoverFrame(rawFrame, pointerSpeed.current?.pxPerSecond ?? Infinity, headSnapPoints, px))
+      : null;
+    setHeadSnapFrame(snapAt);
+    const frame = snapAt ?? rawFrame;
     if (frame === hoverPreviewFrameRef.current) return;
     hoverPreviewFrameRef.current = frame;
     setHoverPreviewFrame(frame);
     setTimecodePreviewFrame(frame);
     onHoverPreviewFrameChange?.(frame);
   };
+  const applyHoverPreviewRef = useRef(applyHoverPreview);
+  applyHoverPreviewRef.current = applyHoverPreview;
   const updateHoverPreview = (event: ReactPointerEvent<HTMLDivElement>) => {
     // Clearing stays synchronous: the moment a drag or playback starts, the
     // stale hover marker has to go, and dropping it a frame late is visible.
@@ -396,25 +445,38 @@ export function useTimelineController({
       clearHoverPreview();
       return;
     }
-    hoverFrames.current?.schedule(event.clientX, applyHoverPreview);
+    pointerSpeed.current = trackPointerSpeed(pointerSpeed.current, event.clientX, event.timeStamp);
+    const pointer = { clientX: event.clientX, altKey: event.altKey };
+    hoverFrames.current?.schedule(pointer, applyHoverPreview);
+    // A sweep that stops dead on a cut leaves the last measured speed high: re-evaluate at rest.
+    clearTimeout(hoverSettleTimer.current);
+    hoverSettleTimer.current = setTimeout(() => {
+      if (pointerSpeed.current) pointerSpeed.current = { ...pointerSpeed.current, pxPerSecond: 0 };
+      hoverFrames.current?.schedule(pointer, (latest) => applyHoverPreviewRef.current(latest));
+    }, HOVER_SETTLE_MS);
   };
-  // A scheduled frame must not fire after unmount.
-  useEffect(() => {
-    const coalescer = hoverFrames.current;
-    return () => coalescer?.cancel();
-  }, []);
+  // A scheduled frame or settle timer must not fire after unmount.
+  useEffect(() => cancelHoverUpdate, [cancelHoverUpdate]);
   useEffect(() => {
     if (playing || drag || marquee || pickDrag) clearHoverPreviewRef.current();
   }, [playing, drag, marquee, pickDrag]);
+  // What a click does just changed under a resting pointer: drop the guide until the next move.
+  useEffect(() => clearHoverPreviewRef.current(), [editMode, pickMode, snapping]);
   const startSeekGesture = (event: ReactPointerEvent<HTMLDivElement>) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target?.closest('[data-timeline-track-lane], .cc-caption-track-lane')) return;
+    // Settle a still-pending move, or a scroll/zoom under a resting pointer, so the
+    // frame on screen at pointer-down is the one the click seeks to, and stays put until release.
+    const hovering = hoverFrames.current?.pending || hoverPreviewFrameRef.current !== null;
+    cancelHoverUpdate();
+    if (hovering) applyHoverPreview(event);
     seekGestureRef.current = {
       pointerId: event.pointerId,
       button: event.button,
       startX: event.clientX,
       startY: event.clientY,
       dragged: false,
+      hoverFrame: hoverPreviewFrameRef.current,
     };
   };
   const updateSeekGesture = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -432,7 +494,7 @@ export function useTimelineController({
     if (!gesture || gesture.pointerId !== event.pointerId) return;
     seekGestureRef.current = null;
     if (!timelinePointerShouldSeek(gesture.button, pickMode, gesture.dragged)) return;
-    const frame = frameAtClientX(event.clientX);
+    const frame = gesture.hoverFrame ?? frameAtClientX(event.clientX);
     if (frame !== null) seekPointerFrame(frame);
   };
   useEffect(() => () => onHoverPreviewFrameChange?.(null), [onHoverPreviewFrameChange]);
@@ -482,7 +544,7 @@ export function useTimelineController({
     frameFromClientX, trackFromClientY, copyCaptionSelections, pasteCaptionClipboard,
     pointer, drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel,
     activeSelectionMovePreview, libDropTarget, setLibDropTarget,
-    applyLibraryToClip, applyLibraryToTrack, seekTo, seekFrame,
+    applyLibraryToClip, applyLibraryToTrack, seekTo, endScrub, snapGuideFrame: drag ? drag.snapAt : headSnapFrame, seekFrame,
     clearHoverPreview, updateHoverPreview, startSeekGesture, updateSeekGesture, finishSeekGesture,
     markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds,
   };

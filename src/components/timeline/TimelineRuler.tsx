@@ -25,7 +25,8 @@ interface TimelineRulerProps {
   startPick: (e: React.PointerEvent, origin: TimelinePickDrag['origin']) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   totalFrames: number;
-  seekTo: (clientX: number) => void;
+  seekTo: (clientX: number, bypassSnap: boolean) => void;
+  onScrubEnd: () => void;
   rulerTimecodeRef: RefObject<HTMLSpanElement | null>;
   playheadFrame: number;
   zoneIn: number | null;
@@ -37,14 +38,14 @@ interface TimelineRulerProps {
 
 export function TimelineRuler({
   state, empty, px, majorFrames, minorFrames, minorTicksPerMajor, rulerEndFrame, visibleWindow,
-  pickMode, startPick, scrollRef, totalFrames, seekTo, rulerTimecodeRef, playheadFrame, zoneIn, zoneOut,
+  pickMode, startPick, scrollRef, totalFrames, seekTo, onScrubEnd, rulerTimecodeRef, playheadFrame, zoneIn, zoneOut,
   markers, onEditMarker, pinnedMarkerId,
 }: TimelineRulerProps) {
   const t = useT();
-  const scrubOptions = useRef({ headerWidth: HEADER_W, pixelsPerFrame: px, totalFrames, seekTo });
+  const scrubOptions = useRef({ headerWidth: HEADER_W, pixelsPerFrame: px, totalFrames, seekTo, onEnd: onScrubEnd });
   useLayoutEffect(() => {
-    scrubOptions.current = { headerWidth: HEADER_W, pixelsPerFrame: px, totalFrames, seekTo };
-  }, [px, totalFrames, seekTo]);
+    scrubOptions.current = { headerWidth: HEADER_W, pixelsPerFrame: px, totalFrames, seekTo, onEnd: onScrubEnd };
+  }, [px, totalFrames, seekTo, onScrubEnd]);
   const stopScrub = useRef<(() => void) | null>(null);
   const timelineId = (state as { id?: string }).id;
   useLayoutEffect(() => () => { stopScrub.current?.(); }, [pickMode, timelineId]);
@@ -66,7 +67,7 @@ export function TimelineRuler({
         if (e.button !== 0 || !e.isPrimary || !viewport) return;
         stopScrub.current?.();
         stopScrub.current = startTimelineRulerScrub(
-          e.currentTarget, viewport, e.pointerId, e.clientX, () => scrubOptions.current,
+          e.currentTarget, viewport, e.pointerId, e.clientX, e.altKey, () => scrubOptions.current,
         );
       }}
       style={{ display: 'flex', height: RULER_H, borderBottom: `0.5px solid ${theme.border}`, fontSize: 10, color: theme.textDim, cursor: pickMode ? 'crosshair' : 'pointer', userSelect: 'none' }}
