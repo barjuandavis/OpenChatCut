@@ -9,6 +9,7 @@ This repository, `barjuandavis/OpenChatCut`, is an independent personal fork. It
 
 ## Contents
 
+- [Differences from original OpenChatCut](#differences-from-original-openchatcut)
 - [Functions](#functions)
 - [Requirements](#requirements)
 - [Start the editor from source](#start-the-editor-from-source)
@@ -22,6 +23,23 @@ This repository, `barjuandavis/OpenChatCut`, is an independent personal fork. It
 - [Data and security](#data-and-security)
 - [Development](#development)
 - [License](#license)
+
+## Differences from original OpenChatCut
+
+This fork adds, changes, and removes functions relative to the original OpenChatCut repository.
+
+| Area | Difference in this fork |
+|---|---|
+| Agent providers | Removes Anthropic and Gemini API-key inputs from **Agent Model**. Uses the official local Claude SDK and `agy acp --stdio --sandbox` with local sign-in. |
+| Gemini API key | Keeps `GEMINI_API_KEY` only for media generation, voice generation, and Gemini cloud transcription. |
+| CLI connectors | Supports Codex CLI 0.180 and later, Antigravity `agy` prompt routing with fail-closed tool guards, and 2-second stream flushes on all CLI connectors. |
+| Video export | Adds direct FFmpeg hardware export for H.264, H.265 (HEVC), and AV1, overlay-only graphic rendering, and save-dialog cancel recovery. |
+| Motion graphics | Adds a declarative HTML, CSS, and Anime.js graphic engine with Inspector controls and revision-checked MCP tools (`create_graphic`, `inspect_graphic`, `edit_graphic`). |
+| Cloud transcription | Adds Google Gemini cloud transcription with word timing and speaker labels for recordings up to 15 minutes. |
+| Timeline snapping | Adds ruler playhead snapping with hysteresis and velocity-gated pointer-guide snapping. |
+| Audio normalization | Keeps **Normalize audio** enabled when you trim, extend, move, or retime a clip, and renders the updated audio in the background. |
+| Large projects and performance | Adds an always-on session profiler (`occ perf`, `Ctrl+Shift+M`), fast JSON-text project-store IPC, and multi-part server-run drafts for projects over 8 MiB. |
+| Fork policy and docs | Removes upstream update checks, upstream links, sponsor spots, and `README_ZH.md`. Uses English-first documentation in ASD-STE100. |
 
 ## Functions
 
