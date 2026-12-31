@@ -112,6 +112,22 @@ try {
   assert.equal(cutReport.truncated, true);
   assert.match(cutReport.markdown, /- #59 /, 'the latest marks stay');
 
+  // Exports with their load; the latest stay when the reply is cut.
+  const exporting = '20260105-000000-1';
+  await save(exporting, [
+    ...Array.from({ length: 20 }, (_, i): PerfEvent => ({
+      ...span(i * 1_000, 900, 'export.job'), cat: 'export', meta: { renderId: `r${i}`, route: 'ffmpeg-fastpath', note: 'z'.repeat(150) },
+    } as PerfEvent)),
+    { type: 'sample', t: T0 + 500, layer: 'server', activeExports: 1, hostCpuPct: 77, hostFreeMemMB: 4_000 },
+    ...Array.from({ length: 200 }, (_, i) => mark(60_000 + i, `note ${i} ${'y'.repeat(200)}`)),
+  ]);
+  const exportSummary = await call();
+  assert.equal(exportSummary.truncated, true);
+  assert.deepEqual([exportSummary.exports.at(-1).meta.renderId, exportSummary.resources.hostCpuPct.peak], ['r19', 77]);
+  assert.match((await call({ action: 'markdown' })).markdown, /## Exports[\s\S]*ffmpeg-fastpath/);
+  const exportWindow = await call({ action: 'window', aroundTs: T0 + 500, windowSec: 1 });
+  assert.ok(exportWindow.events.some((event: PerfEvent) => event.type === 'sample' && event.hostCpuPct === 77));
+
   // A running recorder wins over the files.
   const recorder = startPerfRecorder()!;
   assert.equal((await call()).sessionId, recorder.sessionId);

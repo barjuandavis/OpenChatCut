@@ -63,6 +63,13 @@ export interface PerfSampleEvent {
   activeVideos?: number;
   activeFfmpeg?: number;
   queueDepth?: number;
+  /** Taken only while the server is exporting, so their summary is the load of the exports. */
+  activeExports?: number;
+  nodeHeapMB?: number;
+  hostCpuPct?: number;
+  /** In units of 1e6 bytes, like `totalMemMB`. */
+  hostFreeMemMB?: number;
+  hostUsedMemMB?: number;
   processes?: Array<{ type: string; cpuPct: number; memMB: number }>;
 }
 
@@ -82,10 +89,13 @@ export interface PerfHotspot {
   avgWaitMs?: number;
 }
 
-/** `min` is the interesting end for fps, `peak` for everything else. */
+/** `min` is the interesting end for fps and free memory, `peak` for everything else. */
 export interface PerfResourceStat { avg: number; min: number; peak: number }
 
-const RESOURCE_KEYS = ['fps', 'jsHeapMB', 'rssMB', 'eventLoopP99Ms', 'activeFfmpeg', 'queueDepth'] as const;
+const RESOURCE_KEYS = [
+  'fps', 'jsHeapMB', 'rssMB', 'eventLoopP99Ms', 'activeFfmpeg', 'queueDepth',
+  'activeExports', 'nodeHeapMB', 'hostCpuPct', 'hostFreeMemMB', 'hostUsedMemMB',
+] as const;
 export type PerfResourceKey = typeof RESOURCE_KEYS[number];
 
 export interface PerfSessionSummary {
@@ -98,6 +108,8 @@ export interface PerfSessionSummary {
   projectIds: string[];
   milestones: Array<{ t: number; milestone: string; durMs?: number }>;
   hotspots: PerfHotspot[];
+  /** The latest exports, oldest first. `meta` holds renderId, route, encoder, outputBytes and so on. */
+  exports: Array<Pick<PerfSpanEvent, 't' | 'layer' | 'durMs' | 'waitMs' | 'ok' | 'meta'>>;
   stalls: { total: number; byKind: Partial<Record<PerfStallKind, number>>; worst: PerfStallEvent[] };
   marks: Array<{ index: number; t: number; note?: string; meta?: PerfMetaRecord }>;
   resources: Partial<Record<PerfResourceKey, PerfResourceStat>>;
@@ -106,6 +118,7 @@ export interface PerfSessionSummary {
 
 const MAX_HOTSPOTS = 30;
 const MAX_WORST_STALLS = 20;
+const MAX_EXPORTS = 20;
 const MAX_WINDOW_EVENTS = 400;
 const MAX_TEXT = 160;
 const MAX_META_KEYS = 32;
@@ -222,6 +235,8 @@ function buildHighlights(
   if (waits.length) lines.push(`Playback waited ${waits.length} time(s)${bursts ? `, including ${bursts} burst(s) of ${BURST_MIN} or more` : ''}`);
   if (errorCount) lines.push(`${errorCount} operation(s) failed or were cancelled`);
   if (resources.fps && resources.fps.min < 24) lines.push(`Lowest frame rate: ${resources.fps.min} fps (average ${resources.fps.avg})`);
+  const { hostCpuPct, hostFreeMemMB } = resources;
+  if (hostCpuPct) lines.push(`Load while exporting: host CPU ${hostCpuPct.avg}% on average, ${hostCpuPct.peak}% at its peak${hostFreeMemMB ? `; at least ${hostFreeMemMB.min} MB of RAM free` : ''}`);
   if (resources.rssMB) lines.push(`Peak RAM of one process: ${resources.rssMB.peak} MB`);
   return lines;
 }
@@ -256,6 +271,8 @@ export function summarizePerfEvents(sessionId: string, events: readonly PerfEven
       ? [{ t: event.t, milestone: event.milestone, ...(event.durMs === undefined ? {} : { durMs: event.durMs }) }]
       : []),
     hotspots,
+    exports: spans.filter((span) => span.cat === 'export' && span.op === 'export.job').slice(-MAX_EXPORTS)
+      .map(({ t, layer, durMs, waitMs, ok, meta }) => ({ t, layer, durMs, waitMs, ok, meta })),
     stalls: { total: stalls.length, byKind, worst },
     marks: allStalls.filter((stall) => stall.kind === 'user_mark')
       .map(({ t, note, meta }, index) => ({ index, t, note, meta })),
@@ -355,6 +372,13 @@ export function formatPerfSummaryMarkdown(summary: PerfSessionSummary): string {
       ['Operation', 'Count', 'Errors', 'Total ms', 'p50', 'p95', 'Max', 'Avg wait'],
       summary.hotspots.slice(0, 15).map((spot) => [
         `${spot.layer}/${spot.cat} ${spot.op}`, spot.count, spot.errorCount, spot.totalMs, spot.p50Ms, spot.p95Ms, spot.maxMs, spot.avgWaitMs,
+      ]),
+    ) : ''],
+    ['Exports', summary.exports.length ? table(
+      ['At', 'Result', 'ms', 'Queued ms', 'Route', 'Codec', 'Encoder', 'Frames', 'fps', 'Bytes', 'Render id'],
+      summary.exports.map(({ t, ok, durMs, waitMs, meta = {} }) => [
+        at(t), ok ? 'ok' : meta.failure ?? 'failed', durMs, waitMs, meta.route, meta.codec, meta.encoder, meta.frames, meta.fps,
+        meta.outputBytes, meta.renderId,
       ]),
     ) : ''],
     ['Worst stalls', summary.stalls.worst.length ? table(

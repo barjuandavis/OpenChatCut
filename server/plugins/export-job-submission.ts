@@ -20,6 +20,7 @@ import {
   trackExportJobController,
 } from './export-runtime.ts';
 import { createGenerationJob } from './generation-jobs.ts';
+import { profileExport } from './export-perf.ts';
 import { cleanupExportOutputs, renderExportPlan } from './export-rendering.ts';
 
 // Shared enqueue step for the asynchronous export job: POST /export/job serves
@@ -67,14 +68,20 @@ export async function startExportJob(
       frameRange: plan.frameRange ?? null,
       totalFrames: plan.totalFrames,
     };
+    const queuedAt = performance.now();
     const { jobId } = await createGenerationJob(
       jobParams,
-      async (_jobId, update) => {
+      async (renderId, update) => {
         try {
-          const encoding = await renderExportPlan(plan, filepath, update, signal);
-          const { size } = await stat(filepath);
-          assertNonEmptyExportBytes(size);
-          signal.throwIfAborted();
+          const { encoding, size } = await profileExport(plan, renderId, async (meta) => {
+            const encoding = await renderExportPlan(plan, filepath, update, signal, meta);
+            if (encoding) meta.encoder = encoding.encoder.id;
+            const { size } = await stat(filepath);
+            assertNonEmptyExportBytes(size);
+            meta.outputBytes = size;
+            signal.throwIfAborted();
+            return { encoding, size };
+          }, performance.now() - queuedAt);
           const sourceFps = plan.state.fps;
           const outputSize = plan.format === 'video' ? exportOutputSize(plan.state, plan.scale) : undefined;
           return {

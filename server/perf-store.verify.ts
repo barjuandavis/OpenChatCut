@@ -6,6 +6,7 @@ import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mock } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ViteDevServer } from 'vite';
 import type { PerfEvent } from '../shared/perf-profiler.ts';
@@ -17,6 +18,8 @@ delete process.env.OPENCHATCUT_PROFILER;
 delete process.env.OPENCHATCUT_EDITOR_URL;
 const store = await import('./perf-store.ts');
 const { perfProfilerPlugin } = await import('./plugins/perf-profiler.ts');
+const { profileExport } = await import('./plugins/export-perf.ts');
+const { planExport } = await import('./plugins/export-plan.ts');
 const { serverPlugins } = await import('./plugins/index.ts');
 const { createMiniConnect } = await import('../desktop/mini-connect.ts');
 
@@ -38,6 +41,11 @@ try {
   assert.equal(await store.timePerfSpan({ cat: 'c', op: 'op' }, async () => 7), 7);
   delete process.env.OPENCHATCUT_PROFILER;
   store.recordPerfSpan(span(500));
+  const exportPlan = planExport({
+    state: { fps: 30, width: 64, height: 36, items: [], tracks: {}, trackOrder: [], selectedId: null }, fps: 60,
+  });
+  mock.timers.enable({ apis: ['setInterval'] });
+  assert.equal(await profileExport(exportPlan, 'r0', async () => 7), 7, 'an export works without a recorder');
   assert.equal(existsSync(dir), false, 'a disabled or unstarted profiler never touches the disk');
 
   // Buffered: in memory first, on disk after the timer.
@@ -60,6 +68,39 @@ try {
   await store.timePerfSpan(refined, async () => { refined.op = 'after'; });
   const timed = (await store.readPerfSessionEvents(recorder.sessionId)).flatMap((event) => event.type === 'span' && event.cat === 't' ? [[event.op, event.ok]] : []);
   assert.deepEqual(timed, [['fails', false], ['after', true]]);
+
+  // Exports: start, outcome and load; one shared timer that only lives while something is exporting.
+  const exportEvents = async (from: number) => (await store.readPerfSessionEvents(recorder.sessionId)).slice(from);
+  let seen = (await exportEvents(0)).length;
+  mock.timers.tick(60_000);
+  assert.equal((await exportEvents(seen)).length, 0, 'nothing is sampled while no export runs');
+  await profileExport(exportPlan, 'r1', async (meta) => {
+    meta.route = 'remotion';
+    await assert.rejects(profileExport(exportPlan, 'r2', async () => {
+      mock.timers.tick(5_000);
+      throw new Error('C:\\private\\path');
+    }), /private/);
+    mock.timers.tick(5_000);
+    meta.outputBytes = 42;
+  }, 3);
+  mock.timers.tick(60_000);
+  const exported = await exportEvents(seen);
+  assert.deepEqual(exported.map((event) => event.type === 'meta' ? event.milestone : event.type === 'sample' ? event.activeExports : event.type === 'span' && event.op),
+    ['export_start', 'export_start', 2, 'export.job', 2, 1, 'export.job', 1], 'no sample after the last export ended');
+  const [failedJob, finishedJob] = exported.flatMap((event) => event.type === 'span' ? [event] : []);
+  const planned = { codec: 'h264', encoder: null, frames: 30, fps: 60, mediaSec: 1 };
+  assert.deepEqual([failedJob!.ok, failedJob!.meta], [false, { renderId: 'r2', ...planned, failure: 'Error' }], 'a failure is a code, never a message');
+  assert.deepEqual([finishedJob!.ok, finishedJob!.waitMs, finishedJob!.meta], [true, 3, { renderId: 'r1', ...planned, route: 'remotion', outputBytes: 42 }]);
+  for (const event of exported) {
+    if (event.type !== 'sample') continue;
+    assert.ok(event.rssMB! > 0 && event.nodeHeapMB! > 0 && event.hostFreeMemMB! > 0 && event.hostUsedMemMB! > 0);
+    assert.ok(event.hostCpuPct === undefined || (event.hostCpuPct >= 0 && event.hostCpuPct <= 100), `host CPU ${event.hostCpuPct}`);
+  }
+  seen += exported.length;
+  await profileExport(exportPlan, 'r3', async () => { mock.timers.tick(5_000); });
+  assert.equal((await exportEvents(seen)).filter((event) => event.type === 'sample').length, 2, 'sampling restarts for the next export');
+  assert.equal((await store.getPerfSessionSummary(recorder.sessionId))!.exports.length, 3);
+  mock.timers.reset();
 
   // Untrusted events: rebuilt from known fields, clamped into the session, bad ones refused.
   const before = (await store.readPerfSessionEvents(recorder.sessionId)).length;

@@ -12,6 +12,7 @@ import {
 import { ensureRemotionBinaries } from '../../desktop/remotion-binaries.ts';
 import { ffmpegBin } from '../media-binaries.ts';
 import { timePerfSpan } from '../perf-store.ts';
+import type { PerfMetaRecord } from '../../shared/perf-profiler.ts';
 import {
   createExportFailure,
   exportFailureFrom,
@@ -103,6 +104,7 @@ async function renderFastExport(
   update: UpdateGenerationJob,
   meta: Record<string, string | number | null>,
   signal?: AbortSignal,
+  jobMeta: PerfMetaRecord = {},
 ): Promise<H264EncoderOutcome | null> {
   if (process.env.OPENCHATCUT_DISABLE_FFMPEG_FAST_EXPORT === '1') return null;
   const fast = planFfmpegFastExport(plan);
@@ -110,6 +112,7 @@ async function renderFastExport(
     console.info(`[export] fast FFmpeg export not used: ${fast.reason}`);
     return null;
   }
+  jobMeta.route = 'ffmpeg-fastpath';
   const fastMeta: Record<string, string | number | null> = { ...meta, engine: 'ffmpeg-fast', segments: fast.segments.length, overlayFrames: fast.overlayFrames.length };
   try {
     return await timePerfSpan({ cat: 'export', op: 'export.render', minMs: 0, meta: fastMeta }, async () => {
@@ -138,6 +141,8 @@ export async function renderExportPlan(
   filepath: string,
   update: UpdateGenerationJob,
   signal?: AbortSignal,
+  /** Profiler details of the whole export; receives the route that was taken. */
+  jobMeta: PerfMetaRecord = {},
 ): Promise<H264EncoderOutcome | undefined> {
   signal?.throwIfAborted();
   const retimed = plan.retimeFps ? `${filepath}.retimed.${plan.media.ext}` : null;
@@ -159,12 +164,13 @@ export async function renderExportPlan(
       retimeFps: plan.retimeFps ?? null,
       freeMemMB: Math.round(freemem() / 1e6),
     };
-    const fastOutcome = await renderFastExport(plan, filepath, update, renderMeta, signal);
+    const fastOutcome = await renderFastExport(plan, filepath, update, renderMeta, signal, jobMeta);
     signal?.throwIfAborted();
     if (fastOutcome) {
       update({ phase: 'finalizing', progress: 99, processedFrames: plan.totalFrames });
       return fastOutcome;
     }
+    jobMeta.route = 'remotion';
     const rendered = await timePerfSpan({ ...perfSpan('export.render'), meta: renderMeta }, async () => {
       const h264Options = await h264RenderOptions(plan.media.codec, plan.encoder);
       // Refined as it becomes known: the attempted encoder, then the one that finished.

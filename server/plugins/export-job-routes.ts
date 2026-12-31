@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { rename, unlink } from 'node:fs/promises';
+import { rename, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ViteDevServer } from 'vite';
-import { resolveH264TargetBitrate } from '../media-acceleration.ts';
+import { resolveH264TargetBitrate, type H264EncoderOutcome } from '../media-acceleration.ts';
 import { uploadDir } from '../media-dir.ts';
 import {
   createExportFailure,
@@ -21,6 +21,7 @@ import {
   withExportPermit,
 } from './export-runtime.ts';
 import { startExportJob } from './export-job-submission.ts';
+import { profileExport } from './export-perf.ts';
 import {
   deleteGenerationJob,
   getGenerationJobSnapshot,
@@ -173,10 +174,13 @@ export function registerExportRoute(server: ViteDevServer): void {
         return;
       }
       const { state, format, media, frameRange, filename, scale } = plan;
-      const finalOutput = join(tmpdir(), `openchatcut-export-${randomUUID()}.${media.ext}`);
+      const renderId = randomUUID();
+      const finalOutput = join(tmpdir(), `openchatcut-export-${renderId}.${media.ext}`);
       outputLocation = finalOutput;
-      await withExportPermit(async () => {
-        await renderTimeline({
+      const queuedAt = performance.now();
+      await withExportPermit(() => profileExport(plan, renderId, async (meta) => {
+        meta.route = 'remotion';
+        const result = await renderTimeline({
           state,
           project: plan.project,
           timelineId: plan.timelineId,
@@ -187,7 +191,8 @@ export function registerExportRoute(server: ViteDevServer): void {
           videoBitrate: plan.videoBitrate,
           ...await h264RenderOptions(media.codec, plan.encoder),
           signal: requestAbort.controller.signal,
-        });
+        }) as Partial<H264EncoderOutcome>;
+        if (result.encoder) meta.encoder = result.encoder.id;
         requestAbort.controller.signal.throwIfAborted();
         if (format === 'video' && plan.retimeFps !== undefined) {
           retimedOutput = `${finalOutput}.retimed.${media.ext}`;
@@ -209,7 +214,8 @@ export function registerExportRoute(server: ViteDevServer): void {
           requestAbort.controller.signal.throwIfAborted();
           retimedOutput = null;
         }
-      }, requestAbort.controller.signal);
+        meta.outputBytes = (await stat(finalOutput)).size;
+      }, performance.now() - queuedAt), requestAbort.controller.signal);
       requestAbort.controller.signal.throwIfAborted();
 
       rendered = true;

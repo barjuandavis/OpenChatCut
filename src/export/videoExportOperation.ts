@@ -1,6 +1,7 @@
 import { timelineDuration } from '../editor/types';
 import { resolveTimelineRenderPlan, sequenceGraphError } from '../editor/sequenceGraph';
 import { recordExport } from '../persist/exportHistoryStore';
+import { startRendererSpan } from '../perf/renderer-profiler';
 import {
   browserFallbackReason,
   browserScaledExportDimensions,
@@ -226,8 +227,20 @@ async function runBrowserRoute(
   engine: ExportEngineInfo,
 ): Promise<BrowserExportAttempt> {
   const render = context.renderInBrowser ?? renderTimelineInBrowser;
-  const attempt = await render(browserOptions(context, controller.signal));
+  const { codec, fps, state } = context.options;
+  const endSpan = startRendererSpan('export', 'export.job', {
+    route: 'browser', codec, encoder: engine.id, frames: exportDuration(context.options), fps, mediaSec: exportDuration(context.options) / state.fps,
+  });
+  let attempt: BrowserExportAttempt;
+  try {
+    attempt = await render(browserOptions(context, controller.signal));
+  } catch (error) {
+    endSpan(false, { failure: isAbortError(error) ? 'export_cancelled' : 'export_render_failed' });
+    throw error;
+  }
+  // An unsupported timeline was never exported here, so its span stays open and unrecorded.
   if (attempt.status === 'rendered') {
+    endSpan(true, { outputBytes: attempt.blob.size });
     context.setRenderEngine('browser');
     context.setEngineInfo(engine);
   }

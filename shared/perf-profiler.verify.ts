@@ -77,6 +77,24 @@ assert.match(summary.highlights.join('\n'), /proxy\.build[\s\S]*event_loop for 7
 const empty = summarizePerfEvents('empty', []);
 assert.deepEqual([empty.durationMs, empty.hotspots, empty.highlights], [0, [], []]);
 
+// Exports: listed one by one with their details, next to the machine load sampled while they ran.
+const exportSpan = (t: number, extra: Partial<PerfSpanEvent> = {}) => span(t, 4_000, { cat: 'export', op: 'export.job', ...extra });
+const exporting = summarizePerfEvents('s', [
+  { type: 'meta', t: T0, sessionId: 's', event: 'milestone', milestone: 'export_start', detail: { renderId: 'r1' } },
+  exportSpan(0, { waitMs: 7, meta: { renderId: 'r1', route: 'ffmpeg-fastpath', codec: 'h264', encoder: 'h264_nvenc', frames: 90, fps: 30, outputBytes: 1234 } }),
+  exportSpan(5_000, { ok: false, meta: { renderId: 'r2', route: 'remotion', failure: 'export_cancelled' } }),
+  span(0, 3_900, { cat: 'export', op: 'export.render' }),
+  { type: 'sample', t: T0 + 100, layer: 'server', activeExports: 1, hostCpuPct: 40, hostFreeMemMB: 9_000, hostUsedMemMB: 7_000, nodeHeapMB: 80 },
+  { type: 'sample', t: T0 + 200, layer: 'server', activeExports: 2, hostCpuPct: 90, hostFreeMemMB: 5_000, hostUsedMemMB: 11_000, nodeHeapMB: 120 },
+]);
+assert.deepEqual(exporting.exports.map(({ ok, durMs, waitMs, meta }) => [ok, durMs, waitMs, meta?.renderId]), [[true, 4_000, 7, 'r1'], [false, 4_000, undefined, 'r2']]);
+assert.deepEqual(exporting.resources.hostCpuPct, { avg: 65, min: 40, peak: 90 });
+assert.deepEqual([exporting.resources.activeExports?.peak, exporting.resources.hostFreeMemMB?.min, exporting.resources.nodeHeapMB?.peak], [2, 5_000, 120]);
+assert.match(exporting.highlights.join('\n'), /Load while exporting: host CPU 65% on average, 90% at its peak; at least 5000 MB of RAM free/);
+assert.match(formatPerfSummaryMarkdown(exporting), /## Exports[\s\S]*\| ok \| 4000 \| 7 \| ffmpeg-fastpath \| h264 \| h264_nvenc \| 90 \| 30 \| 1234 \| r1 \|[\s\S]*\| export_cancelled \|/);
+assert.equal(summarizePerfEvents('s', Array.from({ length: 25 }, (_, i) => exportSpan(i))).exports.length, 20);
+assert.deepEqual([summary.exports, summary.resources.hostCpuPct], [[], undefined]);
+
 const many = Array.from({ length: 50 }, (_, i) => span(i, i + 1, { op: `op${i}` }));
 assert.equal(summarizePerfEvents('s', many).hotspots.length, 30);
 

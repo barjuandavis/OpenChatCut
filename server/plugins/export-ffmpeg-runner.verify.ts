@@ -6,6 +6,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import type { PerfMetaRecord } from '../../shared/perf-profiler.ts';
 import type { TimelineItem, TimelineState } from '../../src/editor/types.ts';
 import { seedKeystore } from '../keystore.ts';
 import { ffmpegBin, ffprobeBin } from '../media-binaries.ts';
@@ -125,12 +126,15 @@ try {
   console.warn = (...args: unknown[]) => { warnings.push(args.join(' ')); };
   try {
     const fallback = media('fallback.mp4');
-    await renderExportPlan(planExport({ state: timeline([item('wide', 'anamorphic.mp4', 0, 6)]) }), fallback, () => undefined);
+    const jobMeta: PerfMetaRecord = {};
+    await renderExportPlan(planExport({ state: timeline([item('wide', 'anamorphic.mp4', 0, 6)]) }), fallback, () => undefined, undefined, jobMeta);
+    assert.equal(jobMeta.route, 'remotion', 'the profiler names the route that finished');
     assert.ok(warnings.some((line) => /rendering with Remotion instead: non-square pixels/.test(line)), warnings.join('\n'));
     assert.ok((await probe(fallback)).streams.some((stream) => stream.codec_type === 'video'));
     warnings.length = 0;
     const direct = media('direct.mp4');
-    await renderExportPlan(planExport({ state: timeline([item('full', 'ramp.mp4', 0, 30)]), fps: 60 }), direct, () => undefined);
+    await renderExportPlan(planExport({ state: timeline([item('full', 'ramp.mp4', 0, 30)]), fps: 60 }), direct, () => undefined, undefined, jobMeta);
+    assert.equal(jobMeta.route, 'ffmpeg-fastpath');
     assert.deepEqual(warnings.filter((line) => /fast FFmpeg/.test(line)), []);
     const directVideo = (await probe(direct)).streams.find((stream) => stream.codec_type === 'video')!;
     assert.deepEqual([directVideo.r_frame_rate, Number(directVideo.nb_read_packets)], ['60/1', 60], 'already at the target rate, no retime pass');
