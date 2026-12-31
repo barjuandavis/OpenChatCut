@@ -4,7 +4,9 @@
 // the local engine's own error. Run: npx tsx src/export/videoExportFallback.verify.ts
 import assert from 'node:assert/strict';
 import type { SetStateAction } from 'react';
+import type { PerfEvent } from '../../shared/perf-profiler';
 import type { TimelineState } from '../editor/types';
+import { startRendererProfiler } from '../perf/renderer-profiler';
 import {
   BROWSER_ENCODER_UNSUPPORTED_REASON,
   BROWSER_RENDER_INCOMPLETE_REASON,
@@ -141,6 +143,20 @@ function harness(options: {
   };
 }
 
+// Just enough of a hidden page for the profiler to record; pagehide hands over what it queued.
+const recorded: PerfEvent[] = [];
+let flushProfiler = () => {};
+for (const [name, value] of Object.entries({
+  document: { visibilityState: 'hidden', addEventListener: () => {}, querySelectorAll: () => [] },
+  window: { addEventListener: (_type: string, handler: () => void) => { flushProfiler = handler; } },
+  navigator: { sendBeacon: (_url: string, body: string) => { recorded.push(...JSON.parse(body).events); return true; } },
+  cancelAnimationFrame: () => {},
+})) Object.defineProperty(globalThis, name, { configurable: true, value });
+const realSetInterval = globalThis.setInterval;
+globalThis.setInterval = (() => 0) as unknown as typeof setInterval;
+startRendererProfiler();
+globalThis.setInterval = realSetInterval;
+
 const warnings: unknown[][] = [];
 const originalWarn = console.warn;
 console.warn = (...args: unknown[]) => { warnings.push(args); };
@@ -234,6 +250,19 @@ try {
     await createVideoExporter(run.context)();
     assert.equal(run.writes(), 1);
     assert.equal(run.renderEngine(), 'browser');
+  }
+
+  // ── The profiler saw every browser attempt start and end, under one id
+  {
+    flushProfiler();
+    const starts = recorded.flatMap((event) => event.type === 'meta' && event.milestone === 'export_start' ? [event.detail] : []);
+    const jobs = recorded.flatMap((event) => event.type === 'span' && event.op === 'export.job' ? [event] : []);
+    assert.deepEqual(jobs.map((job) => job.meta?.renderId), starts.map((start) => start?.renderId));
+    assert.equal(new Set(starts.map((start) => start?.renderId)).size, starts.length);
+    assert.deepEqual(jobs.map((job) => job.meta?.failure), [
+      'export_render_failed', 'export_render_failed', 'export_render_failed', 'browser_unsupported', 'export_cancelled', undefined,
+    ]);
+    assert.deepEqual([jobs.at(-1)!.ok, jobs.at(-1)!.meta?.route, jobs.at(-1)!.meta?.outputBytes], [true, 'browser', 3]);
   }
 } finally {
   console.warn = originalWarn;

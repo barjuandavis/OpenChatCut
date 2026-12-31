@@ -67,6 +67,20 @@ try {
   assert.match(perfWindow, /\+0\.000s .* longtask .* 700[\s\S]*\+0\.100s .* ffmpeg encode .* 900/);
   assert.doesNotMatch(perfWindow, /laggy/);
   assert.match(occOk(['perf', 'window', '--mark', '0']), /rssMB=512[\s\S]*note=laggy/);
+  // Exports and the machine load while they ran, in the report and around the moment.
+  const exportSession = '20260103-000000-1';
+  recorded(exportSession, [
+    { type: 'meta', t: perfStart, sessionId: exportSession, event: 'milestone', milestone: 'export_start', detail: { renderId: 'r1' } },
+    { type: 'sample', t: perfStart + 5_000, layer: 'server', activeExports: 1, hostCpuPct: 88.5, hostFreeMemMB: 4_000 },
+    { ...perfSpan(0, 'export.job', 6_000), cat: 'export', meta: { renderId: 'r1', route: 'remotion', encoder: 'libx264', outputBytes: 99 } },
+  ]);
+  const exportReport = occOk(['perf', 'summary']);
+  assert.match(exportReport, /host CPU 88\.5%[\s\S]*## Exports[\s\S]*\| ok \| 6000 \|.* remotion .* libx264 .* 99 \| r1 \|[\s\S]*\| hostCpuPct \| 88\.5 /);
+  assert.equal(occJson<{ exports: { meta: { renderId: string } }[] }>(['perf', 'summary', '--json']).exports[0]?.meta.renderId, 'r1');
+  assert.match(occOk(['perf', 'window', '--around', String(perfStart + 5_000)]),
+    /export_start .*renderId=r1[\s\S]*export export\.job .* 6000 .*route=remotion[\s\S]*hostCpuPct=88\.5/);
+  rmSync(join(profiles, `session-${exportSession}.ndjson`));
+
   const tracePath = join(HOME, 'trace.json');
   occOk(['perf', 'export-trace', '--out', tracePath]);
   assert.deepEqual(JSON.parse(readFileSync(tracePath, 'utf8')), occJson(['perf', 'export-trace']));

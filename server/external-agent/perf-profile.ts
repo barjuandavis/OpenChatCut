@@ -14,7 +14,7 @@ const MAX_REPLY_CHARS = TOOL_ARTIFACT_THRESHOLD - 500;
 
 export const PERFORMANCE_PROFILE_TOOL: Tool = {
   name: 'get_performance_profile',
-  description: 'Diagnose why OpenChatCut is slow, laggy or stuttering, from its always-on session profiler. Read-only; works with no project bound and no editor open. action=summary (default): time hotspots, stalls, user lag marks and resource peaks. action=window: chronological events around aroundTs or a mark. action=markdown: the summary as a report. action=list_sessions: recorded sessions, newest first. truncated=true means the least significant entries were dropped to fit; for a window, retry with a smaller windowSec.',
+  description: 'Diagnose why OpenChatCut is slow, laggy or stuttering, from its always-on session profiler. Read-only; works with no project bound and no editor open. action=summary (default): time hotspots, stalls, user lag marks, video exports (route, encoder, duration, size) and resource peaks, including host CPU and RAM during server exports (not sampled for browser exports). action=window: chronological events around aroundTs or a mark. action=markdown: the summary as a report. action=list_sessions: recorded sessions, newest first. truncated=true means the least significant entries were dropped to fit; for a window, retry with a smaller windowSec.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -77,12 +77,13 @@ export async function getPerformanceProfile(args: Record<string, unknown>): Prom
   }
   const summary = await getPerfSessionSummary(sessionId);
   if (!summary) throw rejected('Performance session not found. Call action=list_sessions for session ids.');
-  const { hotspots, stalls, marks, milestones, projectIds } = summary;
-  const longest = Math.max(...[hotspots, stalls.worst, marks, milestones, projectIds].map((list) => list.length));
+  const { hotspots, exports, stalls, marks, milestones, projectIds } = summary;
+  const longest = Math.max(...[hotspots, exports, stalls.worst, marks, milestones, projectIds].map((list) => list.length));
   const trimmed = (max: number) => ({
     ...summary,
     hotspots: hotspots.slice(0, max),
     stalls: { ...stalls, worst: stalls.worst.slice(0, max) },
+    exports: exports.slice(Math.max(0, exports.length - max)),
     marks: marks.slice(Math.max(0, marks.length - max)),
     milestones: milestones.slice(0, max),
     projectIds: projectIds.slice(0, max),

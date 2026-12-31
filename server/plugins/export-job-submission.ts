@@ -20,6 +20,7 @@ import {
   trackExportJobController,
 } from './export-runtime.ts';
 import { createGenerationJob } from './generation-jobs.ts';
+import { profileExport, recordQueuedExportFailure } from './export-perf.ts';
 import { cleanupExportOutputs, renderExportPlan } from './export-rendering.ts';
 
 // Shared enqueue step for the asynchronous export job: POST /export/job serves
@@ -51,7 +52,7 @@ export async function startExportJob(
   const cleanupRenderMedia = acceptedSubmission.cleanup;
   let queued = false;
   try {
-    const operationId = exportOperationId(body);
+    const renderId = exportOperationId(body) ?? randomUUID();
     const uuid = randomUUID();
     const outDir = uploadDir();
     const filename = exportJobFilename(uuid, plan.media.ext);
@@ -67,14 +68,22 @@ export async function startExportJob(
       frameRange: plan.frameRange ?? null,
       totalFrames: plan.totalFrames,
     };
+    const queuedAt = performance.now();
     const { jobId } = await createGenerationJob(
       jobParams,
       async (_jobId, update) => {
         try {
-          const encoding = await renderExportPlan(plan, filepath, update, signal);
-          const { size } = await stat(filepath);
-          assertNonEmptyExportBytes(size);
-          signal.throwIfAborted();
+          const { encoding, size } = await profileExport(plan, renderId, {
+            waitMs: performance.now() - queuedAt, signal, failureCode: 'export_output_unreadable',
+          }, async (meta) => {
+            const encoding = await renderExportPlan(plan, filepath, update, signal, meta);
+            if (encoding) meta.encoder = encoding.encoder.id;
+            const { size } = await stat(filepath);
+            assertNonEmptyExportBytes(size);
+            meta.outputBytes = size;
+            signal.throwIfAborted();
+            return { encoding, size };
+          });
           const sourceFps = plan.state.fps;
           const outputSize = plan.format === 'video' ? exportOutputSize(plan.state, plan.scale) : undefined;
           return {
@@ -113,7 +122,7 @@ export async function startExportJob(
         }
       },
       {
-        ...(operationId ? { operationId } : {}),
+        operationId: renderId,
         acquire: async () => {
           try {
             return await acquireExportPermit(signal);
@@ -127,6 +136,7 @@ export async function startExportJob(
               targetPath: filepath,
               message: error instanceof Error ? error.message : String(error),
             });
+            recordQueuedExportFailure(plan, renderId, performance.now() - queuedAt, failure.code);
             jobParams.exportFailure = failure;
             throw new ExportFailureError(failure);
           }

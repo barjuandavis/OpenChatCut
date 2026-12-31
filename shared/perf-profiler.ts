@@ -63,6 +63,13 @@ export interface PerfSampleEvent {
   activeVideos?: number;
   activeFfmpeg?: number;
   queueDepth?: number;
+  /** Taken only during server exports (never browser ones), so their summary is the load of those. */
+  activeExports?: number;
+  nodeHeapMB?: number;
+  hostCpuPct?: number;
+  /** In units of 1e6 bytes, like `totalMemMB`. */
+  hostFreeMemMB?: number;
+  hostUsedMemMB?: number;
   processes?: Array<{ type: string; cpuPct: number; memMB: number }>;
 }
 
@@ -82,11 +89,20 @@ export interface PerfHotspot {
   avgWaitMs?: number;
 }
 
-/** `min` is the interesting end for fps, `peak` for everything else. */
+/** `min` is the interesting end for fps and free memory, `peak` for everything else. */
 export interface PerfResourceStat { avg: number; min: number; peak: number }
 
-const RESOURCE_KEYS = ['fps', 'jsHeapMB', 'rssMB', 'eventLoopP99Ms', 'activeFfmpeg', 'queueDepth'] as const;
+const RESOURCE_KEYS = [
+  'fps', 'jsHeapMB', 'rssMB', 'eventLoopP99Ms', 'activeFfmpeg', 'queueDepth',
+  'activeExports', 'nodeHeapMB', 'hostCpuPct', 'hostFreeMemMB', 'hostUsedMemMB',
+] as const;
 export type PerfResourceKey = typeof RESOURCE_KEYS[number];
+
+/** `meta` holds renderId, route, encoder, outputBytes, failure and so on. */
+export interface PerfExport extends Pick<PerfSpanEvent, 't' | 'layer' | 'waitMs' | 'ok' | 'meta'> {
+  /** Absent when the export started but its end was never recorded. */
+  durMs?: number;
+}
 
 export interface PerfSessionSummary {
   sessionId: string;
@@ -98,6 +114,10 @@ export interface PerfSessionSummary {
   projectIds: string[];
   milestones: Array<{ t: number; milestone: string; durMs?: number }>;
   hotspots: PerfHotspot[];
+  /** Failed or cancelled operations; the stages of a failed export count with it as one. */
+  errorCount: number;
+  /** The latest exports, oldest first. */
+  exports: PerfExport[];
   stalls: { total: number; byKind: Partial<Record<PerfStallKind, number>>; worst: PerfStallEvent[] };
   marks: Array<{ index: number; t: number; note?: string; meta?: PerfMetaRecord }>;
   resources: Partial<Record<PerfResourceKey, PerfResourceStat>>;
@@ -106,6 +126,7 @@ export interface PerfSessionSummary {
 
 const MAX_HOTSPOTS = 30;
 const MAX_WORST_STALLS = 20;
+const MAX_EXPORTS = 20;
 const MAX_WINDOW_EVENTS = 400;
 const MAX_TEXT = 160;
 const MAX_META_KEYS = 32;
@@ -195,6 +216,31 @@ function summarizeResources(samples: readonly PerfSampleEvent[]): PerfSessionSum
   return resources;
 }
 
+const EXPORT_START = 'export_start';
+const isExportJob = (span: PerfSpanEvent): boolean => span.cat === 'export' && span.op === 'export.job';
+
+function summarizeExports(metas: readonly PerfMetaEvent[], spans: readonly PerfSpanEvent[]): PerfExport[] {
+  const jobs = spans.filter(isExportJob);
+  const finished = new Set(jobs.map((job) => job.meta?.renderId));
+  // Without an end event the session is either still running or died, and its file cannot tell which.
+  const failure = metas.some((event) => event.event === 'end') ? 'interrupted' : 'interrupted_or_running';
+  const unfinished = metas
+    .filter((event) => event.milestone === EXPORT_START && !finished.has(event.detail?.renderId))
+    .map(({ t, detail }): PerfExport => ({
+      t, layer: detail?.route === 'browser' ? 'renderer' : 'server', ok: false, meta: { ...detail, failure },
+    }));
+  return [...jobs.map(({ t, layer, durMs, waitMs, ok, meta }) => ({ t, layer, durMs, waitMs, ok, meta })), ...unfinished]
+    .sort((a, b) => a.t - b.t).slice(-MAX_EXPORTS);
+}
+
+function countErrors(spans: readonly PerfSpanEvent[]): number {
+  const failed = spans.filter((span) => !span.ok);
+  const failedJobs = new Set(failed.filter(isExportJob).map((span) => span.meta?.renderId));
+  const isStageOfFailedJob = (span: PerfSpanEvent) =>
+    span.cat === 'export' && !isExportJob(span) && !!span.meta?.renderId && failedJobs.has(span.meta.renderId);
+  return failed.filter((span) => !isStageOfFailedJob(span)).length;
+}
+
 /** Runs of at least BURST_MIN playback waits, each within BURST_GAP_MS of the previous one. */
 function countPlaybackBursts(waits: readonly PerfStallEvent[]): number {
   let bursts = 0;
@@ -222,6 +268,8 @@ function buildHighlights(
   if (waits.length) lines.push(`Playback waited ${waits.length} time(s)${bursts ? `, including ${bursts} burst(s) of ${BURST_MIN} or more` : ''}`);
   if (errorCount) lines.push(`${errorCount} operation(s) failed or were cancelled`);
   if (resources.fps && resources.fps.min < 24) lines.push(`Lowest frame rate: ${resources.fps.min} fps (average ${resources.fps.avg})`);
+  const { hostCpuPct, hostFreeMemMB } = resources;
+  if (hostCpuPct) lines.push(`Load during server exports: host CPU ${hostCpuPct.avg}% on average, ${hostCpuPct.peak}% at its peak${hostFreeMemMB ? `; at least ${hostFreeMemMB.min} MB of RAM free` : ''}`);
   if (resources.rssMB) lines.push(`Peak RAM of one process: ${resources.rssMB.peak} MB`);
   return lines;
 }
@@ -243,6 +291,7 @@ export function summarizePerfEvents(sessionId: string, events: readonly PerfEven
   const worst = [...stalls].sort((a, b) => (b.durMs ?? 0) - (a.durMs ?? 0)).slice(0, MAX_WORST_STALLS);
 
   const hotspots = summarizeHotspots(spans);
+  const errorCount = countErrors(spans);
   const resources = summarizeResources(ordered.filter((event) => event.type === 'sample'));
   return {
     sessionId,
@@ -252,15 +301,17 @@ export function summarizePerfEvents(sessionId: string, events: readonly PerfEven
     appVersion: start?.appVersion,
     platform: start?.platform,
     projectIds: [...new Set(metas.flatMap((event) => event.projectId ?? []))],
-    milestones: metas.flatMap((event) => event.event === 'milestone' && event.milestone
+    milestones: metas.flatMap((event) => event.event === 'milestone' && event.milestone && event.milestone !== EXPORT_START
       ? [{ t: event.t, milestone: event.milestone, ...(event.durMs === undefined ? {} : { durMs: event.durMs }) }]
       : []),
     hotspots,
+    errorCount,
+    exports: summarizeExports(metas, spans),
     stalls: { total: stalls.length, byKind, worst },
     marks: allStalls.filter((stall) => stall.kind === 'user_mark')
       .map(({ t, note, meta }, index) => ({ index, t, note, meta })),
     resources,
-    highlights: buildHighlights(hotspots, stalls, worst[0], resources, spans.filter((span) => !span.ok).length),
+    highlights: buildHighlights(hotspots, stalls, worst[0], resources, errorCount),
   };
 }
 
@@ -357,6 +408,13 @@ export function formatPerfSummaryMarkdown(summary: PerfSessionSummary): string {
         `${spot.layer}/${spot.cat} ${spot.op}`, spot.count, spot.errorCount, spot.totalMs, spot.p50Ms, spot.p95Ms, spot.maxMs, spot.avgWaitMs,
       ]),
     ) : ''],
+    ['Exports', summary.exports.length ? table(
+      ['At', 'Result', 'ms', 'Queued ms', 'Route', 'Codec', 'Encoder', 'Frames', 'fps', 'Bytes', 'Render id'],
+      summary.exports.map(({ t, ok, durMs, waitMs, meta = {} }) => [
+        at(t), ok ? 'ok' : meta.failure ?? 'failed', durMs, waitMs, meta.route, meta.codec, meta.encoder, meta.frames, meta.fps,
+        meta.outputBytes, meta.renderId,
+      ]),
+    ) : ''],
     ['Worst stalls', summary.stalls.worst.length ? table(
       ['At', 'Layer', 'Kind', 'ms', 'Note'],
       summary.stalls.worst.slice(0, 10).map((stall) => [at(stall.t), stall.layer, stall.kind, stall.durMs, stall.note]),
@@ -364,7 +422,8 @@ export function formatPerfSummaryMarkdown(summary: PerfSessionSummary): string {
     ['Resources', Object.keys(summary.resources).length ? table(
       ['Metric', 'Average', 'Min', 'Peak'],
       Object.entries(summary.resources).map(([name, stat]) => [name, stat.avg, stat.min, stat.peak]),
-    ) : ''],
+    ) + (summary.resources.activeExports
+      ? '\n\nactiveExports, nodeHeapMB and host* are sampled only during server exports, not browser exports.' : '') : ''],
     ['Milestones', summary.milestones.map((item) => `- ${cell(item.milestone)}${item.durMs === undefined ? '' : `: ${item.durMs} ms`}`).join('\n')],
   ];
   return [

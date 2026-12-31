@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { rename, unlink } from 'node:fs/promises';
+import { rename, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ViteDevServer } from 'vite';
-import { resolveH264TargetBitrate } from '../media-acceleration.ts';
+import type { PerfMetaRecord } from '../../shared/perf-profiler.ts';
+import { resolveH264TargetBitrate, type H264EncoderOutcome } from '../media-acceleration.ts';
 import { uploadDir } from '../media-dir.ts';
 import {
   createExportFailure,
@@ -16,11 +17,13 @@ import {
   cancelActiveExportJob,
   cleanupRetainedExportOutputs,
   exportOutputSize,
+  finalH264EncoderOutcome,
   promoteExportResult,
   retimeFps,
   withExportPermit,
 } from './export-runtime.ts';
 import { startExportJob } from './export-job-submission.ts';
+import { profileExport, recordQueuedExportFailure } from './export-perf.ts';
 import {
   deleteGenerationJob,
   getGenerationJobSnapshot,
@@ -173,10 +176,18 @@ export function registerExportRoute(server: ViteDevServer): void {
         return;
       }
       const { state, format, media, frameRange, filename, scale } = plan;
-      const finalOutput = join(tmpdir(), `openchatcut-export-${randomUUID()}.${media.ext}`);
+      const renderId = randomUUID();
+      const finalOutput = join(tmpdir(), `openchatcut-export-${renderId}.${media.ext}`);
       outputLocation = finalOutput;
-      await withExportPermit(async () => {
-        await renderTimeline({
+      const queuedAt = performance.now();
+      const { signal } = requestAbort.controller;
+      let queued = true;
+      const render = async (meta: PerfMetaRecord) => {
+        meta.route = 'remotion';
+        const h264Options = await h264RenderOptions(media.codec, plan.encoder);
+        // The attempted encoder, until the one that finished is known.
+        if (h264Options.h264Profile) meta.encoder = h264Options.h264Profile.id;
+        const { encoder, encoderFallbackReason } = await renderTimeline({
           state,
           project: plan.project,
           timelineId: plan.timelineId,
@@ -185,14 +196,15 @@ export function registerExportRoute(server: ViteDevServer): void {
           frameRange,
           scale,
           videoBitrate: plan.videoBitrate,
-          ...await h264RenderOptions(media.codec, plan.encoder),
+          ...h264Options,
           signal: requestAbort.controller.signal,
-        });
+        }) as Partial<H264EncoderOutcome>;
+        let outcome: H264EncoderOutcome | undefined = encoder && { encoder, encoderFallbackReason };
         requestAbort.controller.signal.throwIfAborted();
         if (format === 'video' && plan.retimeFps !== undefined) {
           retimedOutput = `${finalOutput}.retimed.${media.ext}`;
           const outputSize = exportOutputSize(state, scale);
-          await retimeFps(
+          outcome = finalH264EncoderOutcome(outcome, await retimeFps(
             finalOutput,
             retimedOutput,
             plan.retimeFps,
@@ -201,7 +213,7 @@ export function registerExportRoute(server: ViteDevServer): void {
             outputSize,
             requestAbort.controller.signal,
             plan.encoder,
-          );
+          ));
           requestAbort.controller.signal.throwIfAborted();
           await unlink(finalOutput).catch(() => {});
           requestAbort.controller.signal.throwIfAborted();
@@ -209,7 +221,16 @@ export function registerExportRoute(server: ViteDevServer): void {
           requestAbort.controller.signal.throwIfAborted();
           retimedOutput = null;
         }
-      }, requestAbort.controller.signal);
+        if (outcome) meta.encoder = outcome.encoder.id;
+        meta.outputBytes = (await stat(finalOutput)).size;
+      };
+      await withExportPermit(() => {
+        queued = false;
+        return profileExport(plan, renderId, { waitMs: performance.now() - queuedAt, signal, failureCode: 'export_render_failed' }, render);
+      }, signal).catch((error: unknown) => {
+        if (queued) recordQueuedExportFailure(plan, renderId, performance.now() - queuedAt, signal.aborted ? 'export_cancelled' : 'export_queue_failed');
+        throw error;
+      });
       requestAbort.controller.signal.throwIfAborted();
 
       rendered = true;

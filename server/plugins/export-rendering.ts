@@ -12,6 +12,7 @@ import {
 import { ensureRemotionBinaries } from '../../desktop/remotion-binaries.ts';
 import { ffmpegBin } from '../media-binaries.ts';
 import { timePerfSpan } from '../perf-store.ts';
+import type { PerfMetaRecord } from '../../shared/perf-profiler.ts';
 import {
   createExportFailure,
   exportFailureFrom,
@@ -101,8 +102,9 @@ async function renderFastExport(
   plan: ExportPlan,
   filepath: string,
   update: UpdateGenerationJob,
-  meta: Record<string, string | number | null>,
+  meta: PerfMetaRecord,
   signal?: AbortSignal,
+  jobMeta: PerfMetaRecord = {},
 ): Promise<H264EncoderOutcome | null> {
   if (process.env.OPENCHATCUT_DISABLE_FFMPEG_FAST_EXPORT === '1') return null;
   const fast = planFfmpegFastExport(plan);
@@ -110,10 +112,12 @@ async function renderFastExport(
     console.info(`[export] fast FFmpeg export not used: ${fast.reason}`);
     return null;
   }
-  const fastMeta: Record<string, string | number | null> = { ...meta, engine: 'ffmpeg-fast', segments: fast.segments.length, overlayFrames: fast.overlayFrames.length };
+  jobMeta.route = 'ffmpeg-fastpath';
+  const fastMeta: PerfMetaRecord = { ...meta, engine: 'ffmpeg-fast', segments: fast.segments.length, overlayFrames: fast.overlayFrames.length };
   try {
     return await timePerfSpan({ cat: 'export', op: 'export.render', minMs: 0, meta: fastMeta }, async () => {
       const { h264Profile } = await h264RenderOptions(plan.media.codec, plan.encoder);
+      jobMeta.encoder = fastMeta.encoder = h264Profile?.id ?? 'libx264';
       const outcome = await runFfmpegFastExport({
         plan: fast,
         state: plan.state,
@@ -138,12 +142,16 @@ export async function renderExportPlan(
   filepath: string,
   update: UpdateGenerationJob,
   signal?: AbortSignal,
+  /** Profiler details of the whole export; receives the route and encoder as they are chosen. */
+  jobMeta: PerfMetaRecord = {},
 ): Promise<H264EncoderOutcome | undefined> {
   signal?.throwIfAborted();
   const retimed = plan.retimeFps ? `${filepath}.retimed.${plan.media.ext}` : null;
   let failureStage: ExportFailureStage = 'render';
   const perfSpan = (op: string) => ({
-    cat: 'export', op, minMs: 0, meta: { codec: plan.media.codec, frames: plan.totalFrames, scale: plan.scale ?? null },
+    cat: 'export', op, minMs: 0, meta: {
+      renderId: jobMeta.renderId ?? null, codec: plan.media.codec, frames: plan.totalFrames, scale: plan.scale ?? null,
+    },
   });
   try {
     update({ phase: 'preparing', progress: 4, processedFrames: 0, totalFrames: plan.totalFrames });
@@ -151,7 +159,7 @@ export async function renderExportPlan(
     signal?.throwIfAborted();
     update({ phase: 'rendering', progress: 8 });
     const concurrency = currentRenderConcurrency();
-    const renderMeta: Record<string, string | number | null> = {
+    const renderMeta: PerfMetaRecord = {
       ...perfSpan('export.render').meta,
       concurrency,
       encoder: plan.encoder ?? null,
@@ -159,16 +167,17 @@ export async function renderExportPlan(
       retimeFps: plan.retimeFps ?? null,
       freeMemMB: Math.round(freemem() / 1e6),
     };
-    const fastOutcome = await renderFastExport(plan, filepath, update, renderMeta, signal);
+    const fastOutcome = await renderFastExport(plan, filepath, update, renderMeta, signal, jobMeta);
     signal?.throwIfAborted();
     if (fastOutcome) {
       update({ phase: 'finalizing', progress: 99, processedFrames: plan.totalFrames });
       return fastOutcome;
     }
+    jobMeta.route = 'remotion';
     const rendered = await timePerfSpan({ ...perfSpan('export.render'), meta: renderMeta }, async () => {
       const h264Options = await h264RenderOptions(plan.media.codec, plan.encoder);
       // Refined as it becomes known: the attempted encoder, then the one that finished.
-      if (h264Options.h264Profile) renderMeta.encoder = h264Options.h264Profile.id;
+      if (h264Options.h264Profile) jobMeta.encoder = renderMeta.encoder = h264Options.h264Profile.id;
       const result = await renderTimeline({
         state: plan.state,
         project: plan.project,

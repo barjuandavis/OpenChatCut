@@ -1,6 +1,7 @@
 import { timelineDuration } from '../editor/types';
 import { resolveTimelineRenderPlan, sequenceGraphError } from '../editor/sequenceGraph';
 import { recordExport } from '../persist/exportHistoryStore';
+import { recordRendererMilestone, startRendererSpan } from '../perf/renderer-profiler';
 import {
   browserFallbackReason,
   browserScaledExportDimensions,
@@ -226,8 +227,24 @@ async function runBrowserRoute(
   engine: ExportEngineInfo,
 ): Promise<BrowserExportAttempt> {
   const render = context.renderInBrowser ?? renderTimelineInBrowser;
-  const attempt = await render(browserOptions(context, controller.signal));
-  if (attempt.status === 'rendered') {
+  const { codec, fps, state } = context.options;
+  const frames = exportDuration(context.options);
+  const meta = {
+    renderId: globalThis.crypto?.randomUUID?.() ?? `browser-${Date.now()}`,
+    route: 'browser', codec, encoder: engine.id, frames, fps, mediaSec: frames / state.fps,
+  };
+  recordRendererMilestone('export_start', meta);
+  const endSpan = startRendererSpan('export', 'export.job', meta);
+  let attempt: BrowserExportAttempt;
+  try {
+    attempt = await render(browserOptions(context, controller.signal));
+  } catch (error) {
+    endSpan(false, { failure: isAbortError(error) ? 'export_cancelled' : 'export_render_failed' });
+    throw error;
+  }
+  if (attempt.status === 'unsupported') endSpan(false, { failure: 'browser_unsupported' });
+  else {
+    endSpan(true, { outputBytes: attempt.blob.size });
     context.setRenderEngine('browser');
     context.setEngineInfo(engine);
   }

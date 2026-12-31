@@ -20,7 +20,7 @@ const MIN_SPAN_MS = 10;
 const MIN_SEEK_MS = 25;
 const RECENT_STALL_MS = 60_000;
 /** Recorded however fast they were: their count matters as much as their duration. */
-const KEY_OPS: ReadonlySet<string> = new Set(['project.open']);
+const KEY_OPS: ReadonlySet<string> = new Set(['project.open', 'export.export.job']);
 const VIDEO_EVENTS = ['waiting', 'stalled', 'seeking', 'seeked', 'emptied'] as const;
 
 export interface LivePerfSnapshot {
@@ -236,6 +236,10 @@ export function recordRendererProject(id: string | null): void {
   projectId = id;
   // The server fills in the session id.
   record({ type: 'meta', t: Date.now(), sessionId: '', event: 'project', projectId: id });
+}
+
+export function recordRendererMilestone(milestone: string, detail?: PerfMetaRecord): void {
+  record({ type: 'meta', t: Date.now(), sessionId: '', event: 'milestone', milestone, detail });
 }
 
 /** Times an operation until the returned function is called; later calls do nothing. */
