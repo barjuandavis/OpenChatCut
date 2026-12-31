@@ -21,7 +21,7 @@ review_channels:                     # any subset, in priority order
 human_reviewer: barjuandavis
 openai_subagents: { model: gpt-6.3-astra, reasoningEffort: low }  # All OpenAI child roles, including reviews. Never inherit lead effort.
 roles:                               # single source of truth for model routing (never put IDs in AGENTS.md)
-  lead: antigravity/gemini-4-neon    #   PM / orchestrator / synthesis
+  lead: any                          #   PM / orchestrator / synthesis (any model)
   recon:                             #   YAML list: recon / exploration (Claude Opus 5.6 high)
     - claudeAgent/claude-opus-5-6 (effort: high)
   builder:                           #   YAML list: executors / implementation (Claude Opus 5.6 high)
