@@ -3,10 +3,12 @@
 import { findClosestSnapPoint, snapDraggedEdges, type SnapHold, type SnapPoint } from '../../editor/snap';
 import { SNAP_PX } from './timelineUtil';
 
-/** Tighter than the drag radius. The registry's 1.5x weight still applies to the playhead and frame 0. */
+/** Tighter than the drag radius. The registry's 1.5x weight still applies to frame 0. */
 export const HOVER_SNAP_PX = 4;
 /** At or above this smoothed speed the pointer is travelling, not aiming. */
 export const HOVER_CALM_PX_PER_S = 300;
+/** No pointer report for this long means the pointer is at rest; a browser sends nothing to say so. */
+export const HOVER_SETTLE_MS = 100;
 const SPEED_SMOOTHING_MS = 50;
 
 export interface PointerSpeed { x: number; time: number; pxPerSecond: number }
@@ -22,16 +24,18 @@ export function trackPointerSpeed(previous: PointerSpeed | null, x: number, time
   return { x, time, pxPerSecond: previous.pxPerSecond * keep + current * (1 - keep) };
 }
 
-/** Frame the hover guide locks onto, or null. Stateless on purpose: leaving the radius always releases. */
+/**
+ * Frame the hover guide locks onto, or null. Stateless on purpose: leaving the radius always
+ * releases. The playhead is no target either: that would fight nudging it by clicking beside it.
+ */
 export function snapHoverFrame(
   frame: number,
   pxPerSecond: number,
   points: SnapPoint[],
   pixelsPerFrame: number,
-  playheadFrame: number,
 ): number | null {
   if (!(pxPerSecond < HOVER_CALM_PX_PER_S)) return null;
-  return findClosestSnapPoint(points, frame, HOVER_SNAP_PX / pixelsPerFrame, playheadFrame)?.frame ?? null;
+  return findClosestSnapPoint(points, frame, HOVER_SNAP_PX / pixelsPerFrame)?.frame ?? null;
 }
 
 /** The scrubbed playhead is a dragged zero-length edge, so it gets the clip drag's radius and sticky release. */
