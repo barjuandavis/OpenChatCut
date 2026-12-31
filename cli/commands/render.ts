@@ -127,7 +127,7 @@ export async function runRenderCommand(commandLine: CommandLine, json: boolean):
           plan.retimeFps,
           plan.media.codec as Mp4VideoCodec | 'vp8',
           plan.videoBitrate ?? resolveH264TargetBitrate({ ...outputSize, fps: plan.retimeFps }),
-          undefined,
+          outputSize,
         );
         await unlink(partial).catch(() => {});
         await rename(retimed, partial);

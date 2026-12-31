@@ -99,6 +99,17 @@ for (const fps of [24, 30, 60]) {
   assert.equal(plan.durationSeconds, 4, `30 to ${fps} fps must retain the 4s duration`);
 }
 
+// Advice for an unreachable preset has to be something the codec can do: only H.264 and VP8 export in the browser.
+const presetAdvice = (codec: 'h264' | 'h265' | 'av1') => {
+  try { planExport({ state: { ...planState, width: 1366, height: 768 }, codec, resolution: '480p' }); } catch (error) { return exportFailureFrom(error)?.message ?? ''; }
+  return '';
+};
+assert.match(presetAdvice('h264'), /in the browser|浏览器/);
+for (const codec of ['h265', 'av1'] as const) {
+  assert.match(presetAdvice(codec), /original resolution or export as H\.264|原始分辨率，或改用 H\.264/);
+  assert.doesNotMatch(presetAdvice(codec), /browser|浏览器/);
+}
+
 // MP4 delivery codecs: H.264 stays the default, and an encoder has to belong to the codec.
 assert.equal(planExport({ state: planState }).media.codec, 'h264');
 for (const [codec, encoder] of [['h265', 'hevc_amf'], ['av1', 'av1_amf'], ['av1', 'libaom-av1']] as const) {

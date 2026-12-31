@@ -1,7 +1,7 @@
-import { inspectBrowserExport, isAbortError, isBrowserVideoCodec, serverOnlyCodecReason, type BrowserExportInspection, type BrowserExportOptions } from './browserExport';
+import { inspectBrowserExport, isAbortError, serverOnlyCodecReason, type BrowserExportInspection, type BrowserExportOptions } from './browserExport';
 import type { ExportEncoderPreference, ExportEngineInfo } from './exportWorkflowTypes';
 import { serverScaledExportDimensions } from './mediaSettings';
-import { isEncoderForCodec, isMp4VideoCodec, type ExportVideoCodec } from './videoEncoders';
+import { isBrowserVideoCodec, isEncoderForCodec, isMp4VideoCodec, type ExportVideoCodec } from './videoEncoders';
 
 const PERFORMANCE_STORAGE_KEY = 'cc.exportPerformance.v1';
 const MIN_SAMPLE_MS = 250;

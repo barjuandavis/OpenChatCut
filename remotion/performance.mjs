@@ -176,6 +176,18 @@ export function h264HardwareSupportsDimensions(width, height, {
   return w >= minWidth && h >= minHeight && w <= max && h <= max;
 }
 
+/** Why a hardware encoder cannot take this frame, or null when it can. Mirrors src/export/videoEncoders.ts. */
+export function hardwareFrameBlocker(encoder, codec, width, height) {
+  const limits = HARDWARE_FRAME_LIMITS[codec];
+  const frame = `${encoder}: frame ${Math.round(width)}x${Math.round(height)}`;
+  if (!h264HardwareSupportsDimensions(width, height, limits)) {
+    return `${frame} is outside the hardware range of ${limits.minWidth}x${limits.minHeight} to ${limits.max}`;
+  }
+  // It rounds the coded width up and leaves the extra columns visible as a black strip. An unknown width passes.
+  if (encoder === 'av1_amf' && Math.round(width) % 8 > 0) return `${frame} needs a width divisible by 8`;
+  return null;
+}
+
 /** Runtime device/driver failure that an encoder-list probe cannot detect. */
 export function isHardwareEncoderFailure(error) {
   const message = error instanceof Error
@@ -230,6 +242,7 @@ function overrideH264Args(args, encoder, vaapiDevice) {
   const codecIndex = next.findIndex((arg, index) => arg === '-c:v' && index + 1 < next.length);
   if (codecIndex < 0 || next[codecIndex + 1] === 'copy') return next;
   next[codecIndex + 1] = encoder;
+  if (encoder.startsWith('hevc_')) next.splice(codecIndex + 2, 0, ...CODEC_ARGS.h265());
   const pixelFormat = encoder.endsWith('_vaapi')
     ? 'vaapi'
     : encoder.endsWith('_qsv') || encoder.endsWith('_amf') ? 'nv12' : 'yuv420p';

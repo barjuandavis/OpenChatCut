@@ -167,6 +167,15 @@ assert.equal(hardwareFrameBlocker('h264_amf', 5808, 2160), 'h264_amf: frame 5808
 assert.equal(hardwareFrameBlocker('av1_amf', 5808, 2160), undefined);
 assert.match(hardwareFrameBlocker('hevc_amf', 256, 256) ?? '', /below the hardware H\.265 minimum of 384x128/);
 // @ts-expect-error — plain .mjs has no .d.ts
-const { HARDWARE_FRAME_LIMITS: remotionLimits } = await import('../remotion/performance.mjs');
+const { HARDWARE_FRAME_LIMITS: remotionLimits, hardwareFrameBlocker: remotionBlocker } = await import('../remotion/performance.mjs');
 assert.deepEqual(remotionLimits, HARDWARE_FRAME_LIMITS, 'both export paths apply the same limits');
+// av1_amf leaves a black strip unless the width divides by 8 (RX 9060 XT); heights and hevc_amf are fine.
+assert.equal(hardwareFrameBlocker('av1_amf', 486, 864), 'av1_amf: frame 486x864 needs a width divisible by 8');
+for (const [width, height] of [[486, 864], [854, 480], [1366, 768], [864, 486], [1920, 1080], [256, 256], [5808, 2160], [9000, 2160]] as const) {
+  for (const encoder of ['h264_amf', 'hevc_amf', 'av1_amf', 'av1_nvenc'] as const) {
+    assert.equal(!!remotionBlocker(encoder, codecOfEncoder(encoder), width, height), !!hardwareFrameBlocker(encoder, width, height), `${encoder} ${width}x${height}`);
+    if (width % 8 && encoder !== 'av1_amf') assert.equal(hardwareFrameBlocker(encoder, width, height), undefined);
+  }
+}
+assert.equal(remotionBlocker('av1_amf', 'av1', NaN, NaN), null, 'an unknown size keeps hardware');
 console.log('media acceleration verification passed');

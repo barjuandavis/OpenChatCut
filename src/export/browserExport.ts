@@ -1,4 +1,4 @@
-import type { ExportVideoCodec } from './videoEncoders';
+import { isBrowserVideoCodec, type ExportVideoCodec } from './videoEncoders';
 import type { RenderMediaOnWebProgress } from '@remotion/web-renderer';
 import type { ComponentType } from 'react';
 import type { TimelineCompositionProps } from '../editor/TimelineComposition';
@@ -32,10 +32,6 @@ const ENCODER_REFUSED = /encoder configuration .* is not supported|VideoEncoder 
 export type BrowserVideoCodec = 'h264' | 'vp8';
 /** Server-only codecs are accepted on the route planner, then forced off the browser path. */
 export type PlannedVideoCodec = ExportVideoCodec;
-
-export function isBrowserVideoCodec(codec: PlannedVideoCodec): codec is BrowserVideoCodec {
-  return codec === 'h264' || codec === 'vp8';
-}
 
 export function serverOnlyCodecReason(codec: PlannedVideoCodec): string {
   return codec === 'prores' ? 'ProRes mezzanine is server-rendered only' : 'H.265 and AV1 are encoded by the local renderer';

@@ -775,7 +775,7 @@ export const RU: Record<string, string> = {
   'ProRes 422 HQ mezzanine (.mov)': 'Мастер ProRes 422 HQ (.mov)',
   'ProRes mezzanine files are large and server-rendered only. Use them for grading or Resolve handoff; use H.264 for web delivery.': 'Мастер ProRes большой и рендерится только локально; подходит для цветокоррекции или продолжения монтажа в DaVinci. Для публикации используйте H.264.',
   'ProRes mezzanine is server-rendered only': 'Мастер ProRes поддерживает только локальный рендер',
-  'No {codec} hardware encoder works on this computer, so this export will be slow.': 'На этом компьютере нет рабочего аппаратного кодировщика {codec}, экспорт будет медленным.',
+  'No {codec} hardware encoder is available, so this export will be slow.': 'Аппаратный кодировщик {codec} недоступен, экспорт будет медленным.',
   'Better quality than H.264 at the same bitrate. Some older devices cannot play it.': 'Качество выше, чем у H.264, при том же битрейте. Некоторые старые устройства не воспроизводят этот формат.',
   'H.265 and AV1 are encoded by the local renderer': 'H.265 и AV1 кодируются локальным рендерером',
   'High-quality preview first; export defaults to high bitrate and never optimizes imports for size.': 'Превью в приоритете качества; экспорт с высоким битрейтом, импортированные материалы не сжимаются.',

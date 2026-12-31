@@ -103,7 +103,7 @@ function VideoSettings({ state, video, busy, qualityMode, setQualityMode }: Vide
       {(video.codec === 'h265' || video.codec === 'av1') && (
         <p className="cc-export-footnote" role="status">
           {video.defaultEncoder?.hardware === false
-            ? t('No {codec} hardware encoder works on this computer, so this export will be slow.', { codec: VIDEO_CODEC_LABELS[video.codec] })
+            ? t('No {codec} hardware encoder is available, so this export will be slow.', { codec: VIDEO_CODEC_LABELS[video.codec] })
             : t('Better quality than H.264 at the same bitrate. Some older devices cannot play it.')}
         </p>
       )}

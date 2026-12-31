@@ -18,8 +18,7 @@ import {
   resolveOffthreadVideoThreads,
   resolveRenderConcurrency,
   withEncoderProfileFallback,
-  h264HardwareSupportsDimensions,
-  HARDWARE_FRAME_LIMITS,
+  hardwareFrameBlocker,
 } from './performance.mjs';
 import { compensateAacEncoderDelay, remotionFfRunner, rendersRemotionAacTrack } from './aac-encoder-delay.mjs';
 import { renderDirectHardware } from './direct-hardware.mjs';
@@ -169,17 +168,14 @@ async function renderMediaOptimized(options) {
   // Discovering that mid-render costs the whole render and, with hardwareAcceleration 'required', surfaces
   // as an opaque failure rather than degrading — so rule it out up front and
   // render in software instead of not at all.
-  const frameLimits = HARDWARE_FRAME_LIMITS[renderOptions.codec];
-  const unfitForHardware = requestedProfile?.hardware
-    && !h264HardwareSupportsDimensions(outputWidth, outputHeight, frameLimits);
-  const softwareProfile = normalizeH264Profile(renderOptions.codec);
-  const profile = unfitForHardware ? softwareProfile : requestedProfile;
-  // Report the size Remotion actually encodes. The server renderer rounds
+  // The reason names the size Remotion actually encodes. The server renderer rounds
   // (mediaSettings.safeRenderPlan picks serverScale so the rounded result is
-  // even), so ceiling here would name an odd frame the encoder never sees.
-  const sizeFallbackReason = unfitForHardware
-    ? `${requestedProfile.id}: frame ${Math.round(outputWidth)}x${Math.round(outputHeight)} is outside the hardware range of ${frameLimits.minWidth}x${frameLimits.minHeight} to ${frameLimits.max}`
+  // even), so ceiling there would name an odd frame the encoder never sees.
+  const sizeFallbackReason = requestedProfile?.hardware
+    ? hardwareFrameBlocker(requestedProfile.id, renderOptions.codec, outputWidth, outputHeight)
     : null;
+  const softwareProfile = normalizeH264Profile(renderOptions.codec);
+  const profile = sizeFallbackReason ? softwareProfile : requestedProfile;
   if (sizeFallbackReason) {
     console.warn(`[render] ${sizeFallbackReason}; encoding with ${softwareProfile.label}`);
   }

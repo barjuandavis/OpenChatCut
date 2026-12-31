@@ -23,6 +23,7 @@ import {
   EXPORT_FPS_OPTIONS,
   EXPORT_RESOLUTIONS,
   nearestExportFps,
+  serverScaledExportDimensions,
   type ExportResolution,
 } from './mediaSettings';
 import {
@@ -36,7 +37,7 @@ import {
 import type { ExportDestination } from './exportDestination';
 import { exportMediaExtension } from './exportMediaExtension';
 import { loadServerCapabilities, serverEncoders, type ServerCapabilities } from './exportRoutePlanner';
-import { isEncoderForCodec, isMp4VideoCodec, VIDEO_CODEC_LABELS, VIDEO_ENCODERS, type ExportVideoCodec, type Mp4VideoCodec } from './videoEncoders';
+import { isBrowserVideoCodec, isEncoderForCodec, isMp4VideoCodec, VIDEO_CODEC_LABELS, VIDEO_ENCODERS, type ExportVideoCodec, type Mp4VideoCodec } from './videoEncoders';
 import type { ExportEncoderPreference, ExportEngineInfo, ExportEngineReason } from './exportWorkflowTypes';
 import {
   effectiveIncludeMg,
@@ -206,7 +207,10 @@ function useVideoSettings(state: TimelineState, qualityMode: QualityMode): Expor
     // Master quality keeps ProRes available but does not force it (file size).
     setCodec((current) => (qualityMode !== 'master' && current === 'prores' ? 'h264' : current));
   }, [qualityMode, state.width, state.height]);
-  const dimensions = browserScaledExportDimensions(state, resolution);
+  // The two renderers reach a preset through different sizes; show the one this codec gets.
+  const dimensions = isBrowserVideoCodec(codec)
+    ? browserScaledExportDimensions(state, resolution)
+    : serverScaledExportDimensions(state, resolution);
   const bitrateInput = { mode: bitrateMode, ...dimensions, fps, customMbps: customBitrateMbps };
   const resolvedBitrate = resolveVideoBitrateBps(bitrateInput);
   // ProRes is mezzanine: remotion ignores bitrate; do not send a false target.

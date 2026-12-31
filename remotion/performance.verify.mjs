@@ -117,6 +117,7 @@ for (const encoder of ['hevc_amf', 'av1_amf']) {
   assert.equal(args[args.indexOf('-pix_fmt') + 1], 'nv12');
   assert.equal(args[args.indexOf('-quality') + 1], 'balanced');
   assert.equal(args.includes('-crf'), false);
+  assert.equal(args[args.indexOf('-tag:v') + 1] === 'hvc1', encoder === 'hevc_amf');
 }
 assert.throws(() => h264FfmpegOverride('libaom-av1'), /unsupported direct hardware encoder/);
 assert.equal(codecFfmpegOverride('h264'), undefined);

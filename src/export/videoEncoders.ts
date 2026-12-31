@@ -31,7 +31,14 @@ export function hardwareFrameBlocker(encoder: VideoEncoderId, width: number, hei
   const { minWidth, minHeight, max } = HARDWARE_FRAME_LIMITS[codec];
   if (width > max || height > max) return `${encoder}: frame ${width}x${height} exceeds the hardware ${VIDEO_CODEC_LABELS[codec]} limit of ${max}`;
   if (width < minWidth || height < minHeight) return `${encoder}: frame ${width}x${height} is below the hardware ${VIDEO_CODEC_LABELS[codec]} minimum of ${minWidth}x${minHeight}`;
+  // It rounds the coded width up and leaves the extra columns visible as a black strip. Heights are cropped correctly.
+  if (encoder === 'av1_amf' && width % 8 !== 0) return `${encoder}: frame ${width}x${height} needs a width divisible by 8`;
   return undefined;
+}
+
+/** Codecs WebCodecs can write here; the rest are encoded by the local renderer only. */
+export function isBrowserVideoCodec(codec: string): codec is 'h264' | 'vp8' {
+  return codec === 'h264' || codec === 'vp8';
 }
 
 export function isMp4VideoCodec(value: unknown): value is Mp4VideoCodec {

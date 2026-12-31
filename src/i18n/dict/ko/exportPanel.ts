@@ -51,7 +51,7 @@ export default {
   'ProRes 422 HQ mezzanine (.mov)': 'ProRes 422 HQ 중간 마스터(.mov)',
   'ProRes mezzanine files are large and server-rendered only. Use them for grading or Resolve handoff; use H.264 for web delivery.': 'ProRes 중간 마스터 파일은 용량이 크며 로컬 렌더링만 지원합니다. 색 보정이나 DaVinci Resolve로 넘길 때 사용하고, 웹 배포용으로는 H.264를 사용하세요.',
   'ProRes mezzanine is server-rendered only': 'ProRes 중간 마스터는 로컬 렌더링만 지원합니다',
-  'No {codec} hardware encoder works on this computer, so this export will be slow.': '이 컴퓨터에서 작동하는 {codec} 하드웨어 인코더가 없어 내보내기가 느립니다.',
+  'No {codec} hardware encoder is available, so this export will be slow.': '사용할 수 있는 {codec} 하드웨어 인코더가 없어 내보내기가 느립니다.',
   'Better quality than H.264 at the same bitrate. Some older devices cannot play it.': '같은 비트레이트에서 H.264보다 화질이 좋습니다. 일부 구형 기기에서는 재생되지 않습니다.',
   'H.265 and AV1 are encoded by the local renderer': 'H.265와 AV1은 로컬 렌더러로 인코딩합니다',
   'High-quality preview first; export defaults to high bitrate and never optimizes imports for size.': '고화질 미리보기 우선. 내보내기는 기본적으로 높은 비트레이트를 사용하며 가져온 미디어를 용량 기준으로 압축하지 않습니다.',

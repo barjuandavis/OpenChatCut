@@ -14,6 +14,7 @@ import {
 import { MAX_VIDEO_BITRATE_BPS, MIN_VIDEO_BITRATE_BPS } from '../../src/export/bitrate.ts';
 import { sanitizeFileName } from '../file-name.ts';
 import {
+  isBrowserVideoCodec,
   isEncoderForCodec,
   isMp4VideoCodec,
   VIDEO_CODEC_LABELS,
@@ -208,14 +209,16 @@ export function planExport(body: ExportRequest | null): ExportPlan {
     // product, so this renderer can only hit even multiples of the reduced
     // aspect ratio; the nearest one is a different resolution, not this
     // preset. The browser route (WebCodecs, ceil-based sizing) can still
-    // export it, which is what the client's route planner picks first.
+    // export it, which is what the client's route planner picks first; codecs
+    // the browser cannot write need other advice.
+    const browserRoute = isBrowserVideoCodec(codec);
     throw new ExportFailureError(createExportFailure({
       stage: 'preflight',
       code: 'export_resolution_unsupported',
       retryable: false,
       message: localized({
-        en: `The local renderer cannot scale the ${state.width}x${state.height} canvas exactly to ${String(body?.resolution)}. The nearest supported size is ${size.width}x${size.height}. Export in the browser or change the resolution.`,
-        zh: `本机渲染器无法将 ${state.width}x${state.height} 画布精确缩放到 ${String(body?.resolution)}（最接近的可渲染尺寸为 ${size.width}x${size.height}）；请使用浏览器导出或更改分辨率。`,
+        en: `The local renderer cannot scale the ${state.width}x${state.height} canvas exactly to ${String(body?.resolution)}. The nearest supported size is ${size.width}x${size.height}. ${browserRoute ? 'Export in the browser or change the resolution.' : 'Choose the original resolution or export as H.264.'}`,
+        zh: `本机渲染器无法将 ${state.width}x${state.height} 画布精确缩放到 ${String(body?.resolution)}（最接近的可渲染尺寸为 ${size.width}x${size.height}）；${browserRoute ? '请使用浏览器导出或更改分辨率。' : '请选择原始分辨率，或改用 H.264 导出。'}`,
       }),
     }));
   }
