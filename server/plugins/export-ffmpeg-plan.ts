@@ -110,7 +110,7 @@ const KNOWN_ITEM_FIELDS = new Set([
   'id', 'track', 'startFrame', 'durationInFrames', 'name', 'kind', 'src', 'width', 'height', 'props',
   'sourceFilename', 'originalFilePath', 'sourceAssetId', 'sourceRevision', 'sourceContentHash',
   'multicamGroupId', 'multicamAngleId', 'anchor', 'speedSpan', 'backgroundFillStrength',
-  'volume', 'processedAudioSrc', 'voiceCleanup', 'normalizedAudioSrc', 'normalizedAudioStartFrame',
+  'volume', 'processedAudioSrc', 'voiceCleanup', 'normalizedAudioSrc', 'normalizedAudioStartFrame', 'normalizeAudioPending',
   'denoisedSrc', 'denoiseStrength', 'srcInFrame', 'fadeInFrames', 'fadeOutFrames', 'playbackRate',
   'transform', 'keyframes', 'continuousAudio', 'transcript', 'transcriptGenerationId', 'transcriptStale',
   'transcriptRef', 'transcriptPlayOrder', 'deletedWordIdx', 'variants', 'silenceFrames', 'cutPadFrames', 'gapCapsMs',

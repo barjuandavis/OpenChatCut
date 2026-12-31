@@ -1,6 +1,8 @@
 import type { TimelineItem, TimelineState } from '../editor/types';
 import {
   commitAudioRenderOrRollback,
+  evaluateAudioRenderCommit,
+  isNormalizeAudioOn,
   normalizationStale,
   normalizeClipAudio,
   rollbackAudioRenderReceipt,
@@ -53,7 +55,7 @@ export function summarizeNormalizeAudioSelection(
   const normalized: TimelineItem[] = [];
   const unnormalized: TimelineItem[] = [];
   for (const item of eligible) {
-    if (item.normalizedAudioSrc) normalized.push(item);
+    if (isNormalizeAudioOn(item)) normalized.push(item);
     else unnormalized.push(item);
   }
   const total = eligible.length;
@@ -83,7 +85,7 @@ export function clearNormalizedAudioSelection(options: {
   let locked = 0;
   for (const item of options.liveState.items) {
     if (!wanted.has(item.id)) continue;
-    if ((item.kind !== 'audio' && item.kind !== 'video') || !item.normalizedAudioSrc) continue;
+    if ((item.kind !== 'audio' && item.kind !== 'video') || !isNormalizeAudioOn(item)) continue;
     total += 1;
     if (options.liveState.tracks?.[item.track]?.locked) {
       locked += 1;
@@ -99,6 +101,26 @@ export interface NormalizeAudioQueueEntry {
   id: string;
   /** When true, re-normalize even if the clip already carries `normalizedAudioSrc` (e.g. after splitting). */
   force?: boolean;
+}
+
+/** Clips whose setting is on but whose render an edit outdated. A locked track cannot take the result yet. */
+export function pendingNormalizeItems(state: Pick<TimelineState, 'items' | 'tracks'>): TimelineItem[] {
+  return state.items.filter((item) => item.normalizeAudioPending
+    && isNormalizeAudioEligible(item) && !state.tracks?.[item.track]?.locked);
+}
+
+const sameAudioSource = (a: TimelineItem, b: TimelineItem): boolean =>
+  a.src === b.src && a.processedAudioSrc === b.processedAudioSrc
+  && a.denoisedSrc === b.denoisedSrc && a.denoiseStrength === b.denoiseStrength;
+
+/** The clip was edited while it rendered: is the result still wanted, and does it need another pass? */
+function supersededRender(before: TimelineItem, liveState: TimelineState, receipt: AudioRenderReceipt): 'skip' | 'retry' | null {
+  const live = liveState.items.find((candidate) => candidate.id === before.id);
+  // Deleted, or the setting was turned off (undo, voice isolation) meanwhile.
+  if (!live || (isNormalizeAudioOn(before) && !isNormalizeAudioOn(live))) return 'skip';
+  if (evaluateAudioRenderCommit('setNormalizedAudio', before, liveState, receipt).reason !== 'stale') return null;
+  if (live.normalizedAudioSrc) return 'skip'; // undo brought back a render that fits the clip
+  return live.normalizeAudioPending || sameAudioSource(before, live) ? 'retry' : null;
 }
 
 /**
@@ -258,6 +280,16 @@ export async function runNormalizeAudioQueue(options: {
         emit(null, null);
         continue;
       }
+    }
+
+    const superseded = supersededRender(before, getLiveState(), receipt);
+    if (superseded) {
+      await rollbackAudioRenderReceipt(receipt, rollbackMedia, onRollbackError);
+      if (superseded === 'retry') queue.push({ id });
+      else skipped += 1;
+      drainPending(index);
+      emit(null, null);
+      continue;
     }
 
     try {

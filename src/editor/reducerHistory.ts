@@ -1,5 +1,5 @@
 import type { ProjectDoc } from './types';
-import type { AnyAction, HistoryControlAction } from './reducerActions';
+import type { AnyAction, AtomicAction, HistoryControlAction } from './reducerActions';
 import { MUTATING } from './reducerActions';
 import { projectReduce } from './reducerProject';
 
@@ -21,19 +21,24 @@ export interface History {
 const HISTORY_LIMIT = 100;
 const pushHistory = (past: ProjectDoc[], doc: ProjectDoc) => [...past, doc].slice(-HISTORY_LIMIT);
 
+// A background re-render must not add an undo step or clear redo: undoing it would only
+// bring back the outdated clip and render again.
+const isHistoryStep = (action: AtomicAction): boolean =>
+  MUTATING.has(action.type) && !(action.type === 'setNormalizedAudio' && action.refresh);
+
 function reduceHistoryAction(present: ProjectDoc, action: AnyAction): {
   next: ProjectDoc;
   mutating: boolean;
 } {
   if (action.type !== 'batch') {
     const next = projectReduce(present, action);
-    return { next, mutating: next !== present && MUTATING.has(action.type) };
+    return { next, mutating: next !== present && isHistoryStep(action) };
   }
   let next = present;
   let mutating = false;
   for (const entry of action.actions) {
     const reduced = projectReduce(next, entry);
-    if (reduced !== next && MUTATING.has(entry.type)) mutating = true;
+    if (reduced !== next && isHistoryStep(entry)) mutating = true;
     next = reduced;
   }
   return { next, mutating };

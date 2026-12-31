@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { isNormalizeAudioOn } from '../../audio/normalizeAudio';
 import {
   reconcileVst3Scan,
   renderVst3,
@@ -74,7 +75,7 @@ export function Vst3Control({ item, onChange }: {
         onClick={() => void runApply(async () => { await onChange(item, undefined); })}>
         {t('Remove rendered effect')}
       </button>
-      {item.normalizedAudioSrc && (
+      {isNormalizeAudioOn(item) && (
         <p className="cc-insp-muted" role="note">{t('Removing the rendered effect also clears audio normalization.')}</p>
       )}
     </>}

@@ -21,7 +21,9 @@ export function NormalizeAudioControl({ items, control }: {
         : t('Processing audio…')
     : summary.mixed
       ? t('{done} of {total} clips normalized', { done: summary.normalizedCount, total: summary.total })
-      : t('Compress and set peak to −1 dBFS before volume');
+      : items.some((item) => item.normalizeAudioPending)
+        ? t('Not applied to the latest edit yet. Turn it off and on to retry.')
+        : t('Compress and set peak to −1 dBFS before volume');
   return (
     <>
       <div className="cc-bg-fill-head">

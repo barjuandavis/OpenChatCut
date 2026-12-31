@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   clearNormalizedAudioSelection,
   detectNormalizedSplitIds,
+  pendingNormalizeItems,
   runNormalizeAudioQueue,
   summarizeNormalizeAudioSelection,
 } from './normalizeAudioQueue';
@@ -80,7 +81,7 @@ function makeMultiClipState(): TimelineState {
   assert.ok(progressLog.some((p) => p.currentItemId === 'clip_2' && p.completed === 1));
 }
 
-// 3. Mid-queue mutation: stale clip rolls back its owned upload, failed clip does not abort remaining clips.
+// 3. Clip extended mid-render: the outdated upload is rolled back and the clip renders again after the others.
 {
   let state = makeMultiClipState();
   const rolledBack: Array<{ src: string; rollbackToken: string }> = [];
@@ -105,11 +106,9 @@ function makeMultiClipState(): TimelineState {
     },
   });
 
-  assert.equal(result.completed, 1);
-  assert.equal(result.failed, 1);
-  assert.equal(result.lastError, 'err:stale');
+  assert.deepEqual(result, { total: 2, completed: 2, failed: 0, skipped: 0, cancelled: false, lastError: null });
   assert.deepEqual(rolledBack, [{ src: '/media/uploads/clip_1-norm.wav', rollbackToken: 'tok-clip_1' }]);
-  assert.equal(state.items[0]!.normalizedAudioSrc, undefined);
+  assert.equal(state.items[0]!.normalizedAudioSrc, '/media/uploads/clip_1-norm.wav');
   assert.equal(state.items[1]!.normalizedAudioSrc, '/media/uploads/clip_2-norm.wav');
 }
 
@@ -318,4 +317,60 @@ function makeMultiClipState(): TimelineState {
   assert.equal(state.items.find((it) => it.id === 'clip_3_tail')?.normalizedAudioSrc, '/media/uploads/clip_3_tail-fresh.wav');
 }
 
-console.log('normalizeAudioQueue.verify: selection summary, serial queue, rollback, mid-render lock, cancel, timeline scope, batch clear, and split re-normalize ok');
+// 11. An edited clip stays on, renders again, and what happens to it meanwhile decides whether the result is kept.
+{
+  const src = '/media/uploads/c-norm.wav';
+  const base = makeMultiClipState();
+  const normalized = { ...base, items: base.items.filter((item) => item.id === 'clip_3') }; // room to grow
+  const extended = reduce(normalized, { type: 'retime', id: 'clip_3', durationInFrames: 90 });
+  const find = (state: TimelineState) => state.items.find((item) => item.id === 'clip_3');
+  assert.deepEqual(pendingNormalizeItems(extended).map((item) => item.id), ['clip_3']);
+  assert.equal(summarizeNormalizeAudioSelection([find(extended)!]).allNormalized, true, 'checkbox stays on');
+  const track = find(extended)!.track;
+  assert.deepEqual(pendingNormalizeItems({ ...extended, tracks: { ...extended.tracks, [track]: { ...extended.tracks?.[track], locked: true } } }), []);
+
+  const renderWhile = async (start: TimelineState, meanwhile: (state: TimelineState) => TimelineState, force = false) => {
+    let state = start;
+    let renders = 0;
+    const rolledBack: string[] = [];
+    const result = await runNormalizeAudioQueue({
+      targetIds: [{ id: 'clip_3', force }],
+      getLiveState: () => state,
+      commitItem: (id, next, startFrame) => { state = reduce(state, { type: 'setNormalizedAudio', id, src: next, startFrame }); },
+      errorMessage: (reason) => `err:${reason}`,
+      isCancelled: () => false,
+      rollbackMedia: async (created) => { rolledBack.push(created.src); },
+      normalizeClip: async () => {
+        renders += 1;
+        if (renders === 1) state = meanwhile(state);
+        return { src: `/media/uploads/fresh-${renders}.wav`, rollbackToken: 'tok', created: true };
+      },
+    });
+    assert.equal(result.failed, 0);
+    assert.equal(rolledBack.length, renders - result.completed, 'every unused render is deleted');
+    return { renders, item: find(state) };
+  };
+
+  const moved = await renderWhile(extended, (state) => reduce(state, { type: 'move', id: 'clip_3', startFrame: 600 }));
+  assert.equal(moved.renders, 1, 'a move during the render does not waste it');
+  assert.equal(moved.item?.normalizedAudioSrc, '/media/uploads/fresh-1.wav');
+  assert.equal(moved.item?.normalizeAudioPending, undefined);
+
+  const extendMore = (state: TimelineState) => reduce(state, { type: 'retime', id: 'clip_3', durationInFrames: 120 });
+  for (const run of [await renderWhile(extended, extendMore), await renderWhile(normalized, extendMore, true)]) {
+    assert.equal(run.renders, 2);
+    assert.equal(run.item?.normalizedAudioSrc, '/media/uploads/fresh-2.wav');
+  }
+
+  const undone = await renderWhile(extended, () => normalized);
+  assert.equal(undone.item?.normalizedAudioSrc, src, 'undo restores the render that fits');
+  const isolated = await renderWhile(extended, (state) => reduce(state, { type: 'setItemDenoise', id: 'clip_3', denoisedSrc: '/media/uploads/v.wav' }));
+  assert.equal(isolated.item?.normalizedAudioSrc, undefined, 'voice isolation still turns normalization off');
+  assert.equal(isolated.item?.normalizeAudioPending, undefined);
+  assert.equal((await renderWhile(extended, (state) => reduce(state, { type: 'remove', id: 'clip_3' }))).item, undefined);
+
+  const off = clearNormalizedAudioSelection({ targetIds: ['clip_3'], liveState: extended, commitBatch: () => undefined });
+  assert.equal(off.cleared, 1, 'a clip waiting for its render can be switched off');
+}
+
+console.log('normalizeAudioQueue.verify: selection summary, serial queue, rollback, mid-render lock, cancel, timeline scope, batch clear, split re-normalize, and re-render after edits ok');

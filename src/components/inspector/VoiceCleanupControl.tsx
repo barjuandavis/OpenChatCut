@@ -1,3 +1,4 @@
+import { isNormalizeAudioOn } from '../../audio/normalizeAudio';
 import { voiceCleanupOf } from '../../audio/voiceCleanup';
 import type { TimelineItem, VoiceCleanup } from '../../editor/types';
 import { useT } from '../../i18n/locale';
@@ -21,7 +22,7 @@ export function VoiceCleanupControl({ items, control }: {
     !uploaded && t('Upload to the media pool first (/media/uploads)'),
     pending && !pendingHere && t('Another clip is being processed. Wait for it to finish.'),
     items.some((item) => item.processedAudioSrc && !item.voiceCleanup) && t('Turning on voice cleanup removes the rendered VST3 effect.'),
-    items.some((item) => item.normalizedAudioSrc) && t('Changing voice cleanup removes audio normalization.'),
+    items.some(isNormalizeAudioOn) && t('Changing voice cleanup removes audio normalization.'),
   ].filter((note): note is string => !!note);
   return (
     <>

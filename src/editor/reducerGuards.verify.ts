@@ -4,6 +4,7 @@
 // records a phantom undo step and clears redo). npx tsx src/editor/reducerGuards.verify.ts
 import assert from 'node:assert/strict';
 import { directionalSelection } from './multiSelect';
+import { planOverwrite } from './overwrite';
 import { projectReduce, reduce } from './reduce';
 import type { ProjectDoc, TimelineItem, TimelineState } from './types';
 import type { TransitionItem } from './transitionTypes';
@@ -67,12 +68,42 @@ const seamState = (): TimelineState => ({
     items: [clip({}), clip({ id: 'b', startFrame: 90 }), clip({ id: 'c', track: 'V2' })] };
   assert.notEqual(reduce(stuck, { type: 'setVolume', id: 'c', volume: 0.5 }), stuck);
   assert.equal(reduce(stuck, { type: 'toggleTrack', track: 'V1', flag: 'magnetise' }).tracks?.V1?.magnetise, false);
-  // Normalization survives a shrink of the clip's window and is dropped when the window grows.
+  // A shrink or a move keeps the normalized render; a grown window drops it but keeps the setting on.
   const normalized: TimelineState = { ...seamState(), transitions: [],
     items: [clip({ srcInFrame: 30, normalizedAudioSrc: '/media/uploads/n.wav' })] };
   const shrunk = reduce(normalized, { type: 'split', id: 'a', atFrame: 30, newId: 'tail' });
   assert.deepEqual(shrunk.items.map((item) => item.normalizedAudioSrc), ['/media/uploads/n.wav', '/media/uploads/n.wav']);
-  assert.equal(reduce(normalized, { type: 'setSpeed', id: 'a', rate: 2 }).items[0].normalizedAudioSrc, undefined);
+  const audioOf = (state: TimelineState) => {
+    const item = state.items.find(({ id }) => id === 'a')!;
+    return item.normalizedAudioSrc ? 'rendered' : item.normalizeAudioPending ? 'pending' : 'off';
+  };
+  const short = reduce(normalized, { type: 'retime', id: 'a', durationInFrames: 30 });
+  assert.equal(audioOf(short), 'rendered');
+  assert.equal(audioOf(reduce(normalized, { type: 'move', id: 'a', startFrame: 500, track: 'V2' })), 'rendered');
+  for (const [label, edited] of Object.entries({
+    speed: reduce(normalized, { type: 'setSpeed', id: 'a', rate: 2 }),
+    extendRight: reduce(normalized, { type: 'retime', id: 'a', durationInFrames: 90 }),
+    extendLeft: reduce(normalized, { type: 'retime', id: 'a', srcInFrame: 10, durationInFrames: 80 }),
+    shrinkThenExtend: reduce(short, { type: 'retime', id: 'a', durationInFrames: 50 }),
+    slip: reduce({ ...normalized, assets: [{ id: 'm', name: 'm', kind: 'video', src: '/m.mp4', durationInFrames: 900 }] },
+      { type: 'slip', id: 'a', deltaInFrames: 5 }),
+    relink: reduce(normalized, { type: 'relinkTimelineItem', id: 'a', src: '/new.mp4', durationInFrames: 900 }),
+  })) assert.equal(audioOf(edited), 'pending', `${label} must not turn Normalize audio off`);
+  const pending = reduce(normalized, { type: 'retime', id: 'a', durationInFrames: 90 });
+  assert.equal(audioOf(reduce(pending, { type: 'setNormalizedAudio', id: 'a', src: undefined })), 'off');
+  assert.equal(audioOf(reduce(pending, { type: 'setItemDenoise', id: 'a', denoisedSrc: '/media/uploads/v.wav' })), 'off');
+  assert.equal(audioOf(reduce(pending, { type: 'setProcessedAudio', id: 'a', src: '/media/uploads/fx.wav' })), 'off');
+  // Finishing an import relinks the clips already placed from it.
+  const importing = { activeTimelineId: 'tl', timelines: [{ ...normalized, id: 'tl', name: 'Main', order: 0 }],
+    assets: [{ id: 'm', name: 'm', kind: 'video', src: '/m.mp4', durationInFrames: 900 }] } as unknown as ProjectDoc;
+  assert.equal(audioOf(projectReduce(importing, { type: 'pool.relinkAsset', id: 'm', src: '/ready.mp4' }).timelines[0]), 'pending');
+  // Moving a clip over the head of a sped-up neighbour only shortens it, whatever the rounding.
+  for (let cut = 1; cut < 100; cut += 1) {
+    const fast: TimelineState = { ...normalized, items: [clip({ startFrame: 100, durationInFrames: 100, srcInFrame: 50,
+      playbackRate: 1.1, normalizedAudioSrc: '/media/uploads/n.wav' })] };
+    const plan = planOverwrite(fast, clip({ id: 'moved', durationInFrames: cut + 10 }), 90, () => crypto.randomUUID())!;
+    assert.equal(audioOf(plan.actions.reduce(reduce, fast)), 'rendered', `overwrite by ${cut} frames`);
+  }
 }
 
 for (const mode of ['linked', 'sync-lock'] as const) {

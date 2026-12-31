@@ -44,7 +44,8 @@ export type Action =
   | { type: 'move'; id: string; track?: TrackId; startFrame?: number }
   | { type: 'retime'; id: string; startFrame?: number; durationInFrames?: number; srcInFrame?: number; ripple?: boolean }
   | { type: 'slip'; id: string; deltaInFrames: number }
-  | { type: 'setProcessedAudio' | 'setNormalizedAudio'; id: string; src: string | undefined; startFrame?: number; voiceCleanup?: VoiceCleanup }
+  /** `refresh`: re-render of a setting that is already on; belongs to the edit that caused it, so no undo step. */
+  | { type: 'setProcessedAudio' | 'setNormalizedAudio'; id: string; src: string | undefined; startFrame?: number; voiceCleanup?: VoiceCleanup; refresh?: boolean }
   | { type: 'setVolume'; id: string; volume: number }
   | { type: 'setFade'; id: string; fadeInFrames?: number; fadeOutFrames?: number }
   | { type: 'setMotion'; id: string; entrance?: ClipMotionPreset | null; exit?: ClipMotionPreset | null }
