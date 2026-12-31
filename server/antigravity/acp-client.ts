@@ -61,7 +61,7 @@ export function isOpenChatCutToolCall(toolCall: ToolCallUpdate): boolean {
     return false;
   }
 
-  // agy (1.5.x) reports every MCP call as `call_mcp_tool` with kind `execute`
+  // agy (1.5.x and 1.6.x) reports every MCP call as `call_mcp_tool` with kind `execute`
   // and routes it by `rawInput.ServerName`, so it must be matched before the
   // host-kind check. A call routed to our server only reaches our own MCP
   // endpoint, which enforces its own approval mode.
@@ -297,7 +297,7 @@ export interface AntigravityAcpSessionHandle {
 
 export interface AntigravityAcpSessionOptions {
   readonly onSessionUpdate?: (notification: SessionNotification) => void;
-  /** Called when a permission request is denied; agy then cancels the whole turn. */
+  /** Called when a permission request is denied; agy then ends the current prompt. */
   readonly onPermissionDenied?: (toolCall: ToolCallUpdate) => void;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
