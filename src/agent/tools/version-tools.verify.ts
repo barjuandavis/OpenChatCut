@@ -125,14 +125,14 @@ assert.equal((await listVersions(projectId)).length, 1);
 const stored = new Map<string, unknown>();
 const snapshotReads: string[] = [];
 (globalThis as { window?: unknown }).window = { openChatCutDesktop: {
-  projectStore: async (request: { operation: string; key: string; value?: unknown }) => {
+  projectStore: async (request: { operation: string; key: string; valueJson?: string }) => {
     switch (request.operation) {
       case 'entry':
         if (/^versions?:/.test(request.key)) snapshotReads.push(request.key);
         return { found: stored.has(request.key), value: stored.get(request.key) };
       case 'keys': return { keys: [...stored.keys()] };
       case 'merge': return { version: 1, entries: {} };
-      case 'set': stored.set(request.key, request.value); return { ok: true };
+      case 'set': stored.set(request.key, JSON.parse(request.valueJson!)); return { ok: true };
       case 'delete': stored.delete(request.key); return { ok: true };
       case 'version-summaries': return { versionSummaries: [...stored]
         .filter(([key]) => key.startsWith('version:'))

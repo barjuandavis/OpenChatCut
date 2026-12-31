@@ -5,7 +5,6 @@
 // before that kept every snapshot in one `versions:<projectId>` array; it stays
 // readable, and the first save or delete splits it into rows.
 import { migrateProjectDoc } from './projectStore';
-import { compactProjectDocForStorage } from '../../shared/project-storage-codec';
 import {
   expiredVersionRows, nextVersionTime, versionRowKey, versionRows, type VersionRow,
 } from '../../shared/project-version-keys';
@@ -129,13 +128,23 @@ const newId = () =>
     ? crypto.randomUUID()
     : `v_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`;
 
-function sameDocument(left: ProjectDoc, right: ProjectDoc): boolean {
-  const normalizedLeft = migrateProjectDoc(left);
-  const normalizedRight = migrateProjectDoc(right);
-  return normalizedLeft !== null
-    && normalizedRight !== null
-    && JSON.stringify(compactProjectDocForStorage(normalizedLeft))
-      === JSON.stringify(compactProjectDocForStorage(normalizedRight));
+/** Equal as JSON. Stops at the first difference and skips shared branches, so comparing an edited
+ * document with its last snapshot costs next to nothing; as text it froze the editor. */
+function sameJson(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
+  const a = left as Record<string, unknown>;
+  const b = right as Record<string, unknown>;
+  for (const key in a) if (!sameJson(a[key], b[key])) return false;
+  for (const key in b) if (b[key] !== undefined && a[key] === undefined) return false;
+  return true;
+}
+
+/** `saved` has been through migrateProjectDoc already. */
+function sameDocument(saved: ProjectDoc, doc: ProjectDoc): boolean {
+  const normalized = migrateProjectDoc(doc);
+  return normalized !== null && sameJson(saved, normalized);
 }
 function serializeMutation<T>(projectId: string, operation: () => Promise<T>): Promise<T> {
   const previous = mutationQueues.get(projectId) ?? Promise.resolve();

@@ -44,15 +44,6 @@ function mutationResponse(
   };
 }
 
-async function restoreEntry(
-  store: LockedProjectStore,
-  key: string,
-  original: StoredEntryValue,
-): Promise<void> {
-  if (original.found) await store.writeEntryExact(key, original.value);
-  else await store.removeEntry(key);
-}
-
 async function createProjectDocument(
   store: LockedProjectStore,
   request: ProjectDocumentWriteRequest,
@@ -62,14 +53,14 @@ async function createProjectDocument(
   const projectId = request.key.slice('project:'.length);
   const ownership = await store.readEntry(projectEditOwnershipKey(projectId));
   if (ownership.found) return mutationResponse({ found: false }, false);
-  await store.writeEntryExact(request.key, project);
+  await store.writeProject(request.key, project, revision);
   return mutationResponse({ found: true, value: project }, true, revision);
 }
 
 async function updateProjectDocument(
   store: LockedProjectStore,
   request: ProjectDocumentUpdateRequest,
-  current: StoredEntryValue,
+  current: StoredEntryValue | undefined,
   project: ProjectDoc,
   nextRevision: string,
   projectId: string,
@@ -84,19 +75,11 @@ async function updateProjectDocument(
     baseRevision: request.expectedRevision,
   };
   if (!projectEditOwnershipMatches(ownership.value, claim)) {
-    return mutationResponse(current, false, request.expectedRevision);
+    return mutationResponse(current ?? await store.readEntry(request.key), false, request.expectedRevision);
   }
-  try {
-    await store.writeEntryExact(request.key, project);
-    await store.writeEntryExact(
-      ownershipKey,
-      renewedProjectEditOwnership(claim, nextRevision),
-    );
-  } catch (error) {
-    await restoreEntry(store, request.key, current);
-    await restoreEntry(store, ownershipKey, ownership);
-    throw error;
-  }
+  await store.writeProject(request.key, project, nextRevision, {
+    [ownershipKey]: renewedProjectEditOwnership(claim, nextRevision),
+  });
   return mutationResponse(
     { found: true, value: project },
     true,
@@ -119,13 +102,18 @@ export function createProjectDocumentStoreOperation(withStoreLock: WithStoreLock
       // depend on it still run in one turn, after the last yield.
       const revision = await revisionOfInSlices(project, nextTick);
       await nextTick();
-      const current = await store.readEntry(request.key);
-      if (current.found && !normalizedProject(current.value)) {
-        throw new Error('stored project document is corrupt or unsupported');
+      // Never overwrite a document this build cannot read. One with a known revision was readable.
+      let current: StoredEntryValue | undefined;
+      if (store.knownProjectRevision(request.key) === undefined) {
+        current = await store.readEntry(request.key);
+        await nextTick();
+        if (current.found && !normalizedProject(current.value)) {
+          throw new Error('stored project document is corrupt or unsupported');
+        }
+        await nextTick();
       }
-      await nextTick();
       const projectId = request.key.slice('project:'.length);
-      return current.found
+      return current?.found !== false
         ? updateProjectDocument(store, request as ProjectDocumentUpdateRequest, current, project, revision, projectId)
         : createProjectDocument(store, request, project, revision);
     })

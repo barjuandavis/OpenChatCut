@@ -11,10 +11,11 @@ import { isolateVerifyHome } from '../shared/verify-home.ts';
 const root = mkdtempSync(join(tmpdir(), 'occ-store-bulk-'));
 const restoreHome = isolateVerifyHome(root);
 // Runtime profile is cached at module load; import only after HOME isolation.
-const { executeProjectStoreRequest } = await import('./project-store-transport.ts');
+const { executeProjectStoreIpcRequest, executeProjectStoreRequest } = await import('./project-store-transport.ts');
 const { routeProjectStoreRequest } = await import('./project-store-http-routes.ts');
 const { COMPACT_WORKER_BYTES, VERSION_SPLIT_WORKER_BYTES } = await import('./project-store-bulk.ts');
 const { revisionOf } = await import('../src/agent/external-edit-session.ts');
+const { claimBrowserProjectOwnership, renewProjectEditOwnership } = await import('./external-agent/project-edit-ownership.ts');
 const { runProjectMigrations } = await import('../src/persist/migrations/index.ts');
 const { getStoredEntry, listStoredKeys, mergeStoredEntries } = await import('./plugins/project-store.ts');
 const { DELETED_PROJECTS_KV_KEY } = await import('./storage/sqlite-migration.ts');
@@ -170,6 +171,66 @@ try {
   for (let i = 0; i < canonical.length; i += 1) hash = Math.imul(hash ^ canonical.charCodeAt(i), 0x01000193);
   assert.equal(saved.currentRevision, `v${normalized.version}-${(hash >>> 0).toString(16).padStart(8, '0')}`);
   assert.equal(revisionOf(runProjectMigrations((await getStoredEntry('project:talk')).value)!.doc), saved.currentRevision);
+
+  // Clips that each hold their own transcript hash to the same revision, still in slices.
+  const ownWords = talk(3);
+  ownWords.timelines[0]!.items = ownWords.timelines[0]!.items.map((item, i) => (
+    { ...item, transcript: words.map((word) => ({ ...word, id: `${word.id}-${i}` })) }));
+  const sliced = await executeProjectStoreRequest({
+    operation: 'project-document-write', key: 'project:own-words', expectedRevision: null, value: ownWords,
+  }) as { currentRevision: string };
+  assert.equal(sliced.currentRevision, revisionOf(runProjectMigrations(structuredClone(ownWords))!.doc));
+
+  // An editor over desktop IPC: documents travel as text and an accepted save is not echoed.
+  const { currentRevision: openedRevision } = saved;
+  const claimed = await claimBrowserProjectOwnership('talk', 'tab', openedRevision);
+  assert.ok(claimed.status === 'claimed');
+  const ipcSave = (value: unknown) => executeProjectStoreIpcRequest({
+    operation: 'project-document-write', key: 'project:talk', expectedRevision: openedRevision,
+    ownerId: 'tab', ownershipEpoch: claimed.claim.epoch, valueJson: JSON.stringify(value),
+  });
+  const acknowledged = await ipcSave(talk(2)) as { accepted: boolean; currentRevision: string };
+  assert.equal(acknowledged.accepted, true);
+  assert.ok(!('value' in acknowledged));
+  assert.equal(acknowledged.currentRevision, revisionOf(runProjectMigrations(talk(2))!.doc));
+  assert.deepEqual(await executeProjectStoreIpcRequest({ operation: 'entry', key: 'project:talk' }),
+    { found: true, valueJson: rows()['project:talk'] });
+  const snapshotJson = JSON.stringify({ id: 'v', name: 'n', createdAt: 1, doc: doc(1) });
+  await executeProjectStoreIpcRequest({ operation: 'set', key: 'version:talk:1-m-v', valueJson: snapshotJson });
+  assert.equal(rows()['version:talk:1-m-v'], snapshotJson);
+  await assert.rejects(executeProjectStoreIpcRequest({ operation: 'set', key: 'version:talk:1-m-v', valueJson: '{torn' }));
+  await assert.rejects(executeProjectStoreIpcRequest({ operation: 'set', key: 'project:talk', valueJson: '{}' }), /ownership CAS/);
+  assert.equal(rows()['version:talk:1-m-v'], snapshotJson, 'text that is not JSON is never stored');
+
+  // An idle editor renews its lease every few seconds: that must not parse the project again.
+  const largeParses = async (work: () => Promise<unknown>): Promise<number> => {
+    const { parse } = JSON;
+    let count = 0;
+    JSON.parse = (text, reviver) => { if (text.length > 50_000) count += 1; return parse(text, reviver) as unknown; };
+    try { await work(); } finally { JSON.parse = parse; }
+    return count;
+  };
+  const renew = () => renewProjectEditOwnership(claimed.claim);
+  await renew(); // Indexing the new text committed on another connection, so this one may look.
+  assert.equal(await largeParses(async () => assert.equal((await renew()).status, 'renewed')), 0);
+  assert.equal(await largeParses(() => ipcSave(talk(4))), 1, 'a save parses what it was sent, not what is stored');
+
+  // The document and its ownership commit together or not at all.
+  const beforeFailure = rows();
+  raw.exec(`CREATE TRIGGER fail_ownership BEFORE UPDATE ON kv WHEN new.k = 'project-edit-ownership:talk'
+    BEGIN SELECT RAISE(ABORT, 'simulated'); END`);
+  await assert.rejects(ipcSave(talk(5)), /simulated/);
+  raw.exec('DROP TRIGGER fail_ownership');
+  assert.deepEqual(rows(), beforeFailure);
+  assert.equal((await renew()).status, 'renewed', 'a rolled back save leaves the lease on the stored revision');
+
+  // A change from another connection is noticed by the very next renewal and save.
+  const replaceTalk = (value: unknown) => raw.prepare('UPDATE kv SET v = ? WHERE k = ?').run(JSON.stringify(value), 'project:talk');
+  replaceTalk(talk(6));
+  assert.equal((await renew()).status, 'stale');
+  replaceTalk({ ...talk(6), version: 99 });
+  await assert.rejects(ipcSave(talk(7)), /corrupt or unsupported/);
+  assert.equal((JSON.parse(rows()['project:talk']!) as { version: number }).version, 99);
 
   // Opening a project filters the export-recovery rows of every project. Rows stored before they
   // had a compact form are shrunk by the worker first, so the filter never parses one here.

@@ -1,8 +1,12 @@
+import { setImmediate as nextTick } from 'node:timers/promises';
 import {
   isProjectStoreKey,
   projectIdFromProjectStoreKey,
 } from '../../shared/project-store-validation.ts';
-import { sqliteDeleteEntry, sqliteReadEntry } from '../storage/sqlite-store.ts';
+import { indexStoreKey } from '../storage/fulltext-search.ts';
+import {
+  sqliteDeleteEntry, sqliteProjectRowsStamp, sqliteReadEntry, sqliteWriteAll,
+} from '../storage/sqlite-store.ts';
 import { mergeAgentSidecar } from './project-store-entries.ts';
 
 export interface StoredEntryValue {
@@ -14,8 +18,25 @@ export interface LockedProjectStore {
   readEntry: (key: string) => Promise<StoredEntryValue>;
   writeEntry: (key: string, value: unknown) => Promise<void>;
   writeAgentRuntimeExact: (key: string, value: unknown) => Promise<void>;
-  writeEntryExact: (key: string, value: unknown) => Promise<void>;
+  /** Revision of the stored, readable project document when no write can have changed it since. */
+  knownProjectRevision: (key: string) => string | undefined;
+  /** Commit a project document, with the ownership rows that go with it, in one transaction. */
+  writeProject: (
+    key: string, doc: unknown, revision: string, ownership?: Record<string, unknown>,
+  ) => Promise<void>;
   removeEntry: (key: string) => Promise<void>;
+}
+
+const projectRevisions = new Map<string, { stamp: string; revision: string }>();
+
+/** `stamp` is sqliteProjectRowsStamp() from before the row was read. */
+export function rememberProjectRevision(key: string, stamp: string, revision: string): void {
+  projectRevisions.set(key, { stamp, revision });
+}
+
+function knownProjectRevision(key: string): string | undefined {
+  const known = projectRevisions.get(key);
+  return known?.stamp === sqliteProjectRowsStamp() ? known.revision : undefined;
 }
 
 interface ProjectStoreEntryAdapterOptions {
@@ -78,17 +99,23 @@ export function createProjectStoreEntryAdapter(
     await options.writeStoredEntry(key, value);
   }
 
-  async function writeEntryExactLocked(
+  async function writeProjectLocked(
     key: string,
-    value: unknown,
+    doc: unknown,
+    revision: string,
+    ownership: Record<string, unknown>,
     deletedIds: ReadonlySet<string>,
   ): Promise<void> {
-    const projectId = validateLockedEntryKey(key);
-    if (!key.startsWith('project:') && !key.startsWith('project-edit-ownership:')) {
-      throw new Error('exact write is limited to project document CAS');
+    for (const name of [key, ...Object.keys(ownership)]) {
+      const projectId = validateLockedEntryKey(name);
+      if (!name.startsWith(name === key ? 'project:' : 'project-edit-ownership:')) {
+        throw new Error('project write is limited to a document and its ownership');
+      }
+      assertProjectNotDeleted(projectId, deletedIds);
     }
-    assertProjectNotDeleted(projectId, deletedIds);
-    await options.writeStoredEntry(key, value);
+    rememberProjectRevision(key, await sqliteWriteAll({ [key]: doc, ...ownership }), revision);
+    await nextTick();
+    indexStoreKey(key, doc);
   }
 
   function createLockedProjectStore(deletedIds: ReadonlySet<string>): LockedProjectStore {
@@ -96,7 +123,10 @@ export function createProjectStoreEntryAdapter(
       readEntry: (key) => readLockedEntry(key, deletedIds),
       writeEntry: (key, value) => writeLockedEntry(key, value, deletedIds),
       writeAgentRuntimeExact: (key, value) => writeAgentRuntimeExactLocked(key, value, deletedIds),
-      writeEntryExact: (key, value) => writeEntryExactLocked(key, value, deletedIds),
+      knownProjectRevision,
+      writeProject: (key, doc, revision, ownership = {}) => (
+        writeProjectLocked(key, doc, revision, ownership, deletedIds)
+      ),
       removeEntry: async (key) => {
         validateLockedEntryKey(key);
         await sqliteDeleteEntry(key);

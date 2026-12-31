@@ -5,8 +5,8 @@ import {
 } from './local-media-bridge.ts';
 import {
   PROJECT_STORE_CHANNEL,
-  type ProjectStoreRequest,
-  type ProjectStoreResponse,
+  type ProjectStoreIpcRequest,
+  type ProjectStoreIpcResponse,
 } from '../shared/project-store-transport.ts';
 import {
   EDITOR_CREDENTIALS_CHANNEL,
@@ -125,7 +125,7 @@ export interface OpenChatCutDesktopApi {
   subscribeTranscriptWindow(listener: (payload: TranscriptWindowPayload) => void): () => void;
   requestTranscriptWindowPayload(): Promise<TranscriptWindowPayload | null>;
   revealExport(destinationId: string, filename: string): Promise<void>;
-  projectStore(request: ProjectStoreRequest): Promise<ProjectStoreResponse>;
+  projectStore(request: ProjectStoreIpcRequest): Promise<ProjectStoreIpcResponse>;
   editorCredentials(): Promise<EditorBootstrapInfo>;
   updates: DesktopUpdateApi;
   inference: DesktopInferenceApi;
@@ -227,7 +227,7 @@ const api: OpenChatCutDesktopApi = {
   revealExport: (destinationId, filename) =>
     ipcRenderer.invoke('openchatcut:reveal-export', destinationId, filename) as Promise<void>,
   projectStore: (request) =>
-    ipcRenderer.invoke(PROJECT_STORE_CHANNEL, request) as Promise<ProjectStoreResponse>,
+    ipcRenderer.invoke(PROJECT_STORE_CHANNEL, request) as Promise<ProjectStoreIpcResponse>,
   editorCredentials: () =>
     ipcRenderer.invoke(EDITOR_CREDENTIALS_CHANNEL) as Promise<EditorBootstrapInfo>,
   inference: {

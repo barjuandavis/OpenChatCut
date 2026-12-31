@@ -1,8 +1,12 @@
-import type {
-  ProjectStoreRequest,
-  ProjectStoreResponse,
+import { setImmediate as nextTick } from 'node:timers/promises';
+import { decodeStoredKvValue } from '../shared/project-storage-codec.ts';
+import {
+  isProjectDocumentRow,
+  type ProjectStoreIpcResponse,
+  type ProjectStoreRequest,
+  type ProjectStoreResponse,
 } from '../shared/project-store-transport.ts';
-import { isProjectStoreRequest } from '../shared/project-store-validation.ts';
+import { isProjectStoreRecord, isProjectStoreRequest } from '../shared/project-store-validation.ts';
 import { timePerfSpan } from './perf-store.ts';
 import {
   mergeProjectStore, readProjectSnapshot, readUploadRefs, readVersionSummaries, splitLegacyVersions,
@@ -19,6 +23,7 @@ import {
   writeProjectDocument,
   deleteStoredEntry,
   getStoredEntry,
+  getStoredEntryJson,
   listStoredKeys,
   rotateAgentSession,
   setStoredEntry,
@@ -28,9 +33,30 @@ import {
 
 export async function executeProjectStoreRequest(
   value: unknown,
+  valueJson?: string,
 ): Promise<ProjectStoreResponse> {
   if (!isProjectStoreRequest(value)) throw new Error('invalid project store request');
-  return timePerfSpan(projectStorePerfSpan(value), () => dispatchProjectStoreRequest(value));
+  return timePerfSpan(projectStorePerfSpan(value), () => dispatchProjectStoreRequest(value, valueJson));
+}
+
+/** executeProjectStoreRequest() for the desktop bridge, where document rows travel as JSON text. */
+export async function executeProjectStoreIpcRequest(input: unknown): Promise<ProjectStoreIpcResponse> {
+  if (!isProjectStoreRecord(input) || typeof input.key !== 'string' || !isProjectDocumentRow(input.key)) {
+    return executeProjectStoreRequest(input);
+  }
+  const { key } = input;
+  if (input.operation === 'entry' && isProjectStoreRequest(input)) {
+    return timePerfSpan(projectStorePerfSpan(input), () => getStoredEntryJson(key));
+  }
+  const { valueJson, ...request } = input;
+  if (typeof valueJson !== 'string') return executeProjectStoreRequest(input);
+  const value = decodeStoredKvValue(key, valueJson);
+  await nextTick();
+  const response = await executeProjectStoreRequest({ ...request, value }, valueJson);
+  if (!('accepted' in response) || !response.accepted) return response;
+  // The sender still has the document it saved.
+  const { value: _saved, ...acknowledgement } = response;
+  return acknowledgement;
 }
 
 /** The label matches the HTTP transport's: operation, plus the entry namespace for single keys. */
@@ -44,7 +70,10 @@ function projectStorePerfSpan(request: ProjectStoreRequest) {
   };
 }
 
-async function dispatchProjectStoreRequest(request: ProjectStoreRequest): Promise<ProjectStoreResponse> {
+async function dispatchProjectStoreRequest(
+  request: ProjectStoreRequest,
+  valueJson?: string,
+): Promise<ProjectStoreResponse> {
   switch (request.operation) {
     case 'snapshot':
       return readProjectSnapshot(request.prefix, request.projectId);
@@ -77,7 +106,7 @@ async function dispatchProjectStoreRequest(request: ProjectStoreRequest): Promis
       if (/^project:[a-zA-Z0-9_-]{1,160}$/.test(request.key)) {
         throw new Error('project document writes require authoritative ownership CAS');
       }
-      await setStoredEntry(request.key, request.value);
+      await setStoredEntry(request.key, request.value, valueJson);
       return { ok: true };
     case 'delete':
       await deleteStoredEntry(request.key);

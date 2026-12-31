@@ -30,6 +30,7 @@ import {
   sqliteReadAll,
   sqliteReadByPrefix,
   sqliteReadEntry,
+  sqliteReadEntryJson,
   sqliteReadKeys,
   sqliteImmediateTransaction,
   sqliteWriteAll,
@@ -59,8 +60,8 @@ interface StoreFile {
 
 
 
-async function writeStoredEntry(key: string, value: unknown): Promise<void> {
-  await sqliteWriteEntry(key, value);
+async function writeStoredEntry(key: string, value: unknown, json?: string): Promise<void> {
+  await sqliteWriteEntry(key, value, json);
   indexStoreKey(key, value);
 }
 
@@ -119,7 +120,8 @@ export async function mergeStoredEntries(incoming: Record<string, unknown>): Pro
   });
 }
 
-export async function setStoredEntry(key: string, value: unknown): Promise<void> {
+/** `json` is the encoded value, when the caller already has it. */
+export async function setStoredEntry(key: string, value: unknown, json?: string): Promise<void> {
   if (!isProjectStoreKey(key)) throw new Error('invalid project store entry key');
   if (key.startsWith(PROJECT_EDIT_OWNERSHIP_PREFIX)
     || key.startsWith('agent-session-generation:')) {
@@ -154,7 +156,7 @@ export async function setStoredEntry(key: string, value: unknown): Promise<void>
       if (sidecar.accepted) await writeStoredEntry(key, sidecar.value);
       return;
     }
-    await writeStoredEntry(key, value);
+    await writeStoredEntry(key, value, json);
   });
 }
 
@@ -194,6 +196,15 @@ export async function deleteStoredEntry(key: string): Promise<void> {
 const { createLockedProjectStore } = createProjectStoreEntryAdapter({
   writeStoredEntry,
 });
+
+/** A project or version row as its stored JSON text, for a caller that parses it elsewhere. */
+export async function getStoredEntryJson(key: string): Promise<{ found: boolean; valueJson?: string }> {
+  await initializeSqliteProjectStore();
+  const projectId = projectIdFromProjectStoreKey(key);
+  if (projectId && Object.hasOwn(await readDeletedProjects(), projectId)) return { found: false };
+  const valueJson = sqliteReadEntryJson(key);
+  return valueJson === undefined ? { found: false } : { found: true, valueJson };
+}
 
 export async function getStoredEntry(key: string): Promise<StoredEntryValue> {
   if (!isProjectStoreKey(key)) throw new Error('invalid project store entry key');

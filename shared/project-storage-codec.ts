@@ -20,6 +20,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 interface TranscriptEntry {
   readonly transcript: unknown[];
+  json?: string;
   uses: number;
   poolIndex: number | null;
 }
@@ -34,17 +35,29 @@ function buildAssetTranscriptMap(assets: unknown[]): Map<string, unknown[]> {
   return map;
 }
 
-/** Groups equal transcripts by content. Each distinct array is stringified once, however many
- * clips hold it or differ from it: this runs on the UI thread for every autosave. */
+/** Groups equal transcripts by content: this runs on the UI thread for every autosave. An array is
+ * stringified at most once, and only when another has its length and first word id. */
 function createTranscriptInterner(): (transcript: unknown[]) => TranscriptEntry {
   const byIdentity = new Map<unknown[], TranscriptEntry>();
+  const lookalikes = new Map<string, TranscriptEntry[]>();
+  const jsonOf = (entry: TranscriptEntry) => (entry.json ??= JSON.stringify(entry.transcript));
   const byContent = new Map<string, TranscriptEntry>();
   return (transcript) => {
     let entry = byIdentity.get(transcript);
     if (!entry) {
-      const json = JSON.stringify(transcript);
-      entry = byContent.get(json);
-      if (!entry) byContent.set(json, entry = { transcript, uses: 0, poolIndex: null });
+      entry = { transcript, uses: 0, poolIndex: null };
+      const shape = `${transcript.length}:${String((transcript[0] as { id?: unknown } | null | undefined)?.id)}`;
+      const similar = lookalikes.get(shape);
+      if (!similar) lookalikes.set(shape, [entry]);
+      else {
+        if (similar.length === 1) byContent.set(jsonOf(similar[0]!), similar[0]!);
+        const equal = byContent.get(jsonOf(entry));
+        if (equal) entry = equal;
+        else {
+          byContent.set(jsonOf(entry), entry);
+          similar.push(entry);
+        }
+      }
       byIdentity.set(transcript, entry);
     }
     return entry;
@@ -298,3 +311,9 @@ export function hydrateStoredKvValue(key: string, value: unknown): unknown {
   }
   return value;
 }
+
+/** The JSON text of a stored row, and its inverse. */
+export const encodeStoredKvValue = (key: string, value: unknown): string =>
+  JSON.stringify(compactStoredKvValue(key, value));
+export const decodeStoredKvValue = (key: string, json: string): unknown =>
+  hydrateStoredKvValue(key, JSON.parse(json));

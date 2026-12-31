@@ -1,8 +1,9 @@
 // Run: npx tsx src/persist/autosaveSnapshot.verify.ts
-// Everything an autosave sends leaves the renderer through contextBridge, which copies each distinct
-// object: 218 clips with their own copy of a transcript cost ~570 ms of blocked UI per save.
+// An autosave leaves the renderer through contextBridge, which copies an object graph node by node
+// (218 clips with their own copy of a transcript cost ~570 ms of blocked UI per save), so the
+// snapshot is the document's stored JSON text.
 import assert from 'node:assert/strict';
-import { compactStoredKvValue } from '../../shared/project-storage-codec';
+import { decodeStoredKvValue, encodeStoredKvValue } from '../../shared/project-storage-codec';
 import { CURRENT_PROJECT_VERSION } from '../../shared/project-version';
 import { revisionOf } from '../agent/external-edit-session';
 import { canonicalizeMediaAsset } from '../editor/mediaContentIdentity';
@@ -28,8 +29,8 @@ const arrays = (doc: ProjectDoc) => new Set(doc.timelines[0]!.items.map((item) =
 
 async function savedSnapshot(doc: ProjectDoc, afterEnqueue?: () => void): Promise<ProjectDoc> {
   let sent: ProjectDoc | undefined;
-  const saving = new SaveCoordinator(async (_id, snapshot) => {
-    sent = snapshot;
+  const saving = new SaveCoordinator(async (_id, _doc, json) => {
+    sent = decodeStoredKvValue('project:p', json) as ProjectDoc;
     return { saved: true, indexUpdated: true };
   }).enqueue('p', doc);
   afterEnqueue?.();
@@ -41,14 +42,14 @@ async function savedSnapshot(doc: ProjectDoc, afterEnqueue?: () => void): Promis
 const unshared = project((i) => cloned(i === 7 ? edited : words));
 assert.equal(arrays(unshared), 200);
 const sent = await savedSnapshot(unshared);
-assert.equal(arrays(sent), 2, 'equal transcripts cross the bridge once');
+assert.equal(arrays(sent), 2, 'equal transcripts are sent once');
 
 // Sharing is all that changes: same content, revision and stored bytes.
 assert.deepEqual(sent, unshared);
 assert.equal(revisionOf(sent), revisionOf(structuredClone(unshared)));
 assert.equal(
-  JSON.stringify(compactStoredKvValue('project:p', sent)),
-  JSON.stringify(compactStoredKvValue('project:p', unshared)),
+  encodeStoredKvValue('project:p', sent),
+  encodeStoredKvValue('project:p', unshared),
 );
 
 // Clips that each have their own mid-transcript edit stay distinct and are sent exactly as edited.

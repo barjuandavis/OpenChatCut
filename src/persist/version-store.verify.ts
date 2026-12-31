@@ -97,6 +97,11 @@ for (const [key, value] of before) assert.strictEqual(mem.get(key), value, 'prio
 puts.length = 0;
 assert.strictEqual(await saveAutomaticVersion('inc', 'Autosave', edited(200)), null);
 assert.deepStrictEqual(versionPuts(), [], 'an unchanged document writes nothing');
+assert.strictEqual(await saveAutomaticVersion('inc', 'Autosave', structuredClone(edited(200))), null, 'an equal copy is unchanged too');
+const withField = { ...edited(200), extra: { list: [1, 2] } } as typeof doc;
+assert.ok(await saveAutomaticVersion('inc', 'Autosave', withField), 'an added field is a change');
+assert.ok(await saveAutomaticVersion('inc', 'Autosave', { ...withField, extra: { list: [1] } } as typeof doc), 'so is a shorter list');
+assert.ok(await saveAutomaticVersion('inc', 'Autosave', edited(200)), 'so is a removed field');
 
 // Legacy array: the first save splits it losslessly, later saves are incremental.
 const legacyArray = [
@@ -144,10 +149,12 @@ let mergeFails = false;
 const serverSummary = { ...summarizeVersion(v1), name: 'from the server' };
 (globalThis as any).window = { openChatCutDesktop: { projectStore: async (request: any) => {
   switch (request.operation) {
-    case 'entry': reads.push(request.key); return { found: stored.has(request.key), value: stored.get(request.key) };
+    case 'entry': reads.push(request.key); return request.key.startsWith('version:') && stored.has(request.key)
+      ? { found: true, valueJson: JSON.stringify(stored.get(request.key)) }
+      : { found: stored.has(request.key), value: stored.get(request.key) };
     case 'keys': return { keys: [...stored.keys()] };
     case 'merge': if (mergeFails) throw new Error('busy'); return { version: 1, entries: {} };
-    case 'set': if (writesFail) throw new Error('offline'); stored.set(request.key, request.value); return { ok: true };
+    case 'set': if (writesFail) throw new Error('offline'); stored.set(request.key, JSON.parse(request.valueJson)); return { ok: true };
     case 'delete': stored.delete(request.key); return { ok: true };
     case 'version-summaries': if (summariesFail) throw new Error('split failed'); return { versionSummaries: [serverSummary] };
     default: throw new Error(`unexpected ${request.operation}`);

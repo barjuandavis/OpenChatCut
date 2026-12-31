@@ -11,6 +11,7 @@ import {
   kvKeys as idbKeys,
   kvSet,
   kvSet as idbSet,
+  kvSetProjectDocument,
   kvPurgeProject,
   resetSharedKvMemory,
 } from './sharedKv';
@@ -46,9 +47,10 @@ const projectKey = (id: string) => `project:${id}`;
 async function persistProjectSnapshot(
   id: string,
   doc: ProjectDoc,
+  json: string,
 ): Promise<{ saved: boolean; indexUpdated: boolean }> {
   try {
-    await idbSet(projectKey(id), doc);
+    await kvSetProjectDocument(projectKey(id), doc, json);
   } catch {
     return { saved: false, indexUpdated: false };
   }

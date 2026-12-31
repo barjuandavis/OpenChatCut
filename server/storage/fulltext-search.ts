@@ -126,11 +126,13 @@ function searchRows(key: string, value: unknown): SearchRow[] {
   ];
 }
 
+const isIndexedKey = (key: string): boolean => key.startsWith('chat:') || key.startsWith('project:');
+
 /** Index (or refresh) one store key's searchable content. The gate hashes only the text that
  * gets indexed: a project's full JSON repeats its transcript in every clip (tens of megabytes)
  * and differs on every autosave, so hashing that was slow and never skipped a rebuild. */
 export function indexStoreKey(key: string, value: unknown): void {
-  if (!key.startsWith('chat:') && !key.startsWith('project:')) return;
+  if (!isIndexedKey(key)) return;
   const db = openSearchConnection();
   if (!db) return;
   const rows = searchRows(key, value);
@@ -173,6 +175,7 @@ export function unindexedStoreKeys(): string[] {
 
 /** Drop every search row of a store key (delete/purge paths). */
 export function removeStoreKey(key: string): void {
+  if (!isIndexedKey(key)) return; // The delete scans the whole index.
   const db = openSearchConnection();
   if (!db) return;
   try {

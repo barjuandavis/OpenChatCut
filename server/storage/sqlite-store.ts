@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { setImmediate as nextTick } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { projectIdFromProjectStoreKey } from '../../shared/project-store-validation.ts';
-import { compactStoredKvValue, hydrateStoredKvValue } from '../../shared/project-storage-codec.ts';
+import { decodeStoredKvValue as decode, encodeStoredKvValue as encode } from '../../shared/project-storage-codec.ts';
 import { runtimeProfile } from '../runtime-profile.ts';
 import {
   RECEIPT_PHASE,
@@ -103,6 +103,7 @@ export function registerSqliteStoreConnectionCloser(closer: () => void): void {
 /** Desktop shutdown: release search/vector handles before the main WAL connection. */
 export function closeSqliteProjectStore(): void {
   ready = false;
+  projectRowChanges += 1; // The next database is not this one.
   const errors: unknown[] = [];
   for (const close of connectionClosers) {
     try { close(); } catch (error) { errors.push(error); }
@@ -121,8 +122,16 @@ export const resetSqliteStoreForTests = closeSqliteProjectStore;
 
 const AUTO_COMPACT_MIN_RAW_BYTES = 1_000_000;
 
-const encode = (key: string, value: unknown): string => JSON.stringify(compactStoredKvValue(key, value));
-const decode = (key: string, raw: string): unknown => hydrateStoredKvValue(key, JSON.parse(raw));
+/** Counts this connection's changes to project rows. */
+let projectRowChanges = 0;
+const noteChange = (key: string): void => { if (key.startsWith('project:')) projectRowChanges += 1; };
+
+/** While this stays equal, no project row has changed: `data_version` moves when any other
+ * connection or process commits, the counter when this one writes. */
+export function sqliteProjectRowsStamp(): string {
+  const row = requireDatabase().prepare('PRAGMA data_version').get() as { data_version: number };
+  return `${row.data_version}:${projectRowChanges}`;
+}
 
 function maybeCompactLegacyRow(db: DatabaseSync, key: string, raw: string, hydrated: unknown): void {
   if (raw.length < AUTO_COMPACT_MIN_RAW_BYTES) return;
@@ -155,8 +164,8 @@ function immediateStore(db: DatabaseSync): SQLiteImmediateStore {
       const row = read.get(key) as { v: string } | undefined;
       return row ? { found: true, value: decode(key, row.v) } : { found: false };
     },
-    writeEntry: (key, value) => { write.run(key, encode(key, value)); },
-    deleteEntry: (key) => { remove.run(key); },
+    writeEntry: (key, value) => { noteChange(key); write.run(key, encode(key, value)); },
+    deleteEntry: (key) => { noteChange(key); remove.run(key); },
   };
 }
 
@@ -315,23 +324,36 @@ export function* sqliteRawDocumentRows(): Generator<{ k: string; v: string }> {
   }
 }
 
-/** Single key write (equivalent of writeStoredEntry). */
-export async function sqliteWriteEntry(key: string, value: unknown): Promise<void> {
-  requireDatabase()
-    .prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
-    .run(key, encode(key, value));
+/** Stored JSON text of one key, unparsed. */
+export function sqliteReadEntryJson(key: string): string | undefined {
+  const row = requireDatabase().prepare('SELECT v FROM kv WHERE k = ?').get(key) as { v: string } | undefined;
+  return row?.v;
 }
 
-/** Full replace in one transaction (equivalent of writeEntries). */
-export async function sqliteWriteAll(entries: Record<string, unknown>): Promise<void> {
+/** Single key write (equivalent of writeStoredEntry). `json` spares encoding a value that arrived encoded. */
+export async function sqliteWriteEntry(key: string, value: unknown, json = encode(key, value)): Promise<void> {
+  noteChange(key);
+  requireDatabase()
+    .prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
+    .run(key, json);
+}
+
+/** Full replace in one transaction (equivalent of writeEntries). Resolves to the project rows'
+ * stamp as of this commit. */
+export async function sqliteWriteAll(entries: Record<string, unknown>): Promise<string> {
   const db = requireDatabase();
   const stmt = db.prepare(
     'INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v',
   );
   db.exec('BEGIN');
   try {
-    for (const [key, value] of Object.entries(entries)) stmt.run(key, encode(key, value));
+    for (const [key, value] of Object.entries(entries)) {
+      noteChange(key);
+      stmt.run(key, encode(key, value));
+    }
+    const stamp = sqliteProjectRowsStamp(); // Under the write lock: nobody else's commit is missed.
     db.exec('COMMIT');
+    return stamp;
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
@@ -340,11 +362,13 @@ export async function sqliteWriteAll(entries: Record<string, unknown>): Promise<
 
 /** Single key delete (equivalent of durableRemove(entryPath)). */
 export async function sqliteDeleteEntry(key: string): Promise<void> {
+  noteChange(key);
   requireDatabase().prepare('DELETE FROM kv WHERE k = ?').run(key);
 }
 
 /** Remove every key whose parsed owning project id matches exactly. */
 export async function sqliteDeleteProjectEntries(projectId: string): Promise<void> {
+  noteChange(`project:${projectId}`);
   const db = requireDatabase();
   db.exec('BEGIN IMMEDIATE');
   try {
