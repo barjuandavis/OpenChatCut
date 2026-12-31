@@ -1,25 +1,43 @@
-# Product assets (内置静态资源)
+# Product assets
 
-产品自带、随版本发布的静态文件。**不是**用户上传或 AI 生成的工程素材。
+This folder contains the static files that are part of the product. It does not contain media that a user imports or generates.
 
-| 目录 / 文件 | URL 前缀 | 用途 |
-|---|---|---|
-| `fonts/` | `/fonts/` | 内置 CJK / 展示字体 woff2 |
-| `thumbnails/` | `/thumbnails/` | MG 模板库缩略图 |
-| `voice-samples/` | `/voice-samples/` | TTS 试听 |
-| `sound-effects/` | `/sound-effects/` | 音效库 |
-| `audio/` | `/audio/` | 内置音频轨样例 |
-| `media/` | `/media/` | 产品样例媒体（如 speech-sample；**不含** uploads） |
-| `luts/` | `/luts/` | .cube LUT |
-| `library-previews/` | `/library-previews/` | 资源库预览图 |
-| `plugins/` | `/plugins/` | 内置插件索引/示例 |
-| `templates/` | `/templates/` | MG / 口播模板 JSON（源码编译期 import） |
-| `vendor-icons/` | `/vendor-icons/` | 设置页使用的厂商 SVG（源码编译期 import） |
-| `favicon.svg` / `icons.svg` | `/` | 站点图标 |
+## Files that the server supplies
 
-## 与 `public/` 的分工
+The server makes these files available from the root of the site. For example, `assets/fonts/` has the address `/fonts/`.
 
-- **`assets/`**（本目录）→ 产品内置，进 git。
-- **`public/media/uploads/`** → 仅用户上传 / AI 生成 / 导出中间产物；默认 gitignore。
+| Folder or file | Contents |
+|---|---|
+| `fonts/` | Fonts for text and captions |
+| `thumbnails/` | Pictures for the motion graphics templates |
+| `voice-samples/` | Samples of the text-to-speech voices |
+| `sound-effects/` | Sound effects library |
+| `audio/` | Example audio |
+| `media/` | Example media |
+| `luts/` | Color tables in the `.cube` format |
+| `library-previews/` | Preview pictures for the library |
+| `plugins/` | Index of the built-in plugins |
+| `favicon.svg`, `icons.svg` | Site icons |
 
-开发与构建由 `server/product-assets.ts`（Vite 插件）把本目录挂到站点根路径；Remotion 导出同样 overlay 本目录。URL 与迁出 `public/` 之前保持一致。
+## Files that the source code imports
+
+| Folder | Contents |
+|---|---|
+| `agent/` | Tool schemas for the agent. Run `npm run generate:server-tool-catalog` to make this file again. |
+| `model-capabilities/` | Data about the AI models. Run `npm run update:model-capabilities` to update this file. |
+| `templates/` | Motion graphics templates in the JSON format |
+| `vendor-icons/` | Provider icons for the Settings window |
+
+## Files for other uses
+
+| Folder | Contents |
+|---|---|
+| `branding/` | Icon for the macOS application, and product pictures |
+| `readme-pic/` | Pictures for documents. Only `CHANGELOG.md` uses a picture at this time. |
+
+## Where to put a file
+
+- Put a product file in `assets/`. Git keeps this file.
+- Do not put user media in `assets/`. The default folder for uploads is `public/media/uploads/`, and Git ignores it.
+
+The file `server/product-assets.ts` controls how the server supplies this folder. The export program also uses this folder.

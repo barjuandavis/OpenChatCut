@@ -1,66 +1,56 @@
-# Repository layout index
+# Repository layout
 
-OpenChatCut keeps build-tool configuration under `config/` and load-bearing
-project files at the repository root. This file is the single index for that
-split — update it whenever a file moves.
+This document tells you where the configuration files and source folders are. Update it when you move a file.
 
-## config/
+## Files in `config/`
 
-| File | Consumed by | How it is passed |
+| File | Used by | How the tool finds the file |
 |---|---|---|
-| `vite.config.ts` | Vite (dev server, build, preview) | explicit `--config` flags in `package.json` scripts and in `scripts/dev-profile.mjs` |
-| `vite.config.verify.ts` | `npm run verify:affected` / manual | run as `npx tsx config/vite.config.verify.ts` |
-| `electron-builder.config.mjs` | electron-builder packaging | `--config config/electron-builder.config.mjs` in the `desktop:dist*` scripts |
-| `.oxlintrc.json` | oxlint | `oxlint -c config/.oxlintrc.json` in the `lint` script |
+| `vite.config.ts` | Vite | The `--config` flag in `package.json` and `scripts/dev-profile.mjs` |
+| `vite.config.verify.ts` | `npm test` | The `test:serial` script in `package.json` |
+| `electron-builder.config.mjs` | electron-builder | The `--config` flag in the `desktop:dist*` scripts |
+| `.oxlintrc.json` | oxlint | The `-c` flag in the `lint` script |
 
-Notes:
+- `vite.config.ts` imports modules from `server/`. If you move `server/`, change these imports.
+- `desktop/update-packaging.verify.ts` examines the location of the electron-builder file.
+- The `lint` script ignores `public/mediapipe/` and `public/models/`. Keep these patterns in the script, because oxlint does not accept `..` in its configuration file.
 
-- `config/vite.config.ts` imports server modules via `../server/...` — adjust
-  together if the `server/` directory ever moves.
-- `desktop/update-packaging.verify.ts` guards the electron-builder config
-  location and the `--config` script flags; CI runs it through `npm test`.
-- Generated media assets under `public/mediapipe/**` and `public/models/**` are skipped with `--ignore-pattern` flags in the `lint` script. Oxlint 1.89 resolves `ignorePatterns` from the config file's directory and rejects `..`, so the patterns stay on the command line where they resolve from the repository root.
+## Files in the root folder
 
-## Repository root (deliberately kept here)
-
-| Entry | Why it stays at the root |
+| File or folder | Why it is in the root folder |
 |---|---|
-| `package.json` / `package-lock.json` | npm and Node.js conventions; every script and CI step reads them |
-| `tsconfig.json` / `tsconfig.app.json` / `tsconfig.node.json` | `tsc -b` project references, and tsconfig `include`/exclude paths resolve relative to the config location; dozens of `tsx --tsconfig` invocations reference them |
-| `.env.example` | dotenv convention, plus the `.gitignore` negation `!.env.example` anchors it here |
-| `.nvmrc` | Node version-manager convention (root lookup) |
-| `.mcp.json` | MCP clients (Claude Code etc.) discover it at the repo root; README documents this path |
-| `index.html` | Vite entry convention (project root) |
-| `README.md` / `README_ZH.md` / `CHANGELOG.md` / `LICENSE` | GitHub landing page, release notes, and license conventions |
-| `.gitignore` | Git root-level convention |
-| `assets/` | README/product static assets (the website and release tooling may reference these paths) |
+| `package.json`, `package-lock.json` | npm requires this location. |
+| `tsconfig.json`, `tsconfig.app.json`, `tsconfig.node.json` | The paths in these files start from the root folder. |
+| `.env.example` | It is the example for `.env.local`, which must be in the root folder. |
+| `.nvmrc` | Node version managers read this location. |
+| `.mcp.json` | MCP clients find the local endpoint here. |
+| `index.html` | Vite starts from this file. |
+| `Dockerfile`, `docker-compose.yml` | Docker Compose reads this location. |
+| `README.md`, `CHANGELOG.md`, `LICENSE` | GitHub shows these files. |
+| `FAL.md` | It gives the instructions for the Fal.ai provider. |
+| `MACOS-RENDER-TUNING.md` | It gives the results of a render worker test. |
+| `AGENTS.md`, `CLAUDE.md`, `project-adapter.md` | Coding agents read these rules. |
+| `assets/` | It contains the static product files. |
 
-## Documentation policy
+## Source folders
 
-The `docs/` directory is reserved by `.gitignore` for private working
-documents and is never committed. Publishable documentation lives in the
-README files and on the website.
-
-## Source directories
-
-| Directory | Purpose |
+| Folder | Contents |
 |---|---|
-| `src/` | Browser/editor UI, agent, media, persistence (renderer) |
-| `server/` | Dev/production server plugins, storage, external-agent bridges |
-| `desktop/` | Electron main process, native workers, packaging |
-| `shared/` | Contracts shared across renderer, server, and desktop |
-| `remotion/` | Headless render entry for Remotion-based export |
-| `scripts/` | Dev profile launcher, test runners, binary sync, i18n check |
-| `skills/` | Agent skills distributed to external MCP agents |
-| `public/` | Runtime user media (uploads, on-device models); never shipped in `dist/` |
-| `.github/` | CI workflows and issue templates |
+| `src/` | Editor interface, agent, media, and project storage in the browser |
+| `server/` | Server plugins, storage, connectors, and MCP endpoint |
+| `desktop/` | Electron main process, workers, and package tools |
+| `cli/` | `occ` command |
+| `shared/` | Code that two or more parts use |
+| `remotion/` | Render program |
+| `scripts/` | Development and test scripts |
+| `docker/` | Start script for the container |
+| `skills/` | Skill for external agents |
+| `memory/` | Permanent technical notes for coding agents |
+| `public/` | Interface fonts, speech models, downloaded files, and uploaded media |
+| `.github/` | GitHub workflows and issue forms |
 
-## Planned architecture (TS UI + plugin system, C++ backend)
+## Documents
 
-The agreed direction splits the codebase into a TypeScript UI/plugin layer and
-a C++ performance backend. The authoritative design document will define the
-backend directory layout (e.g. a native/ tree with CMake), the FFI/WASM
-contract, and the CI native-build stages. Until that document lands, this
-reorganization stays design-agnostic: no source directories moved, no native
-tree created. When the backend lands, keep this index in sync and add the
-native toolchain steps to `.github/workflows`.
+- User documents are in `README.md`, `FAL.md`, `MACOS-RENDER-TUNING.md`, `desktop/VST3.md`, `assets/README.md`, and this file.
+- Write user documents in English. Obey the rules of ASD-STE100 Simplified Technical English.
+- Git ignores the `docs/` folder. Use this folder only for private notes.
