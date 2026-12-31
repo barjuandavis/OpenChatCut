@@ -861,6 +861,7 @@ export const RU: Record<string, string> = {
   'Rendered {done}/{total} frames': 'Отрендерено кадров: {done}/{total}',
   'Elapsed {time}': 'Прошло: {time}',
   'About {time} remaining': 'Осталось примерно: {time}',
+  'Calculating time remaining…': 'Расчёт оставшегося времени…',
   'File size {size}': 'Размер файла: {size}',
   'Compatibility rendering': 'Совместимый рендер',
   'Browser acceleration': 'Ускорение браузера',

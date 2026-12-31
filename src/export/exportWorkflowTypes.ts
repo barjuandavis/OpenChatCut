@@ -37,6 +37,8 @@ export interface ExportProgress {
   totalFrames?: number;
   detail?: string;
   outputSize?: number;
+  /** Measured render speed behind the remaining-time estimate; the job store maintains it. */
+  renderSample?: { startedAt: number; startDone: number; at: number; done: number; total: number };
 }
 
 export interface ExportQaUiState {
@@ -96,7 +98,6 @@ export interface UseExportWorkflowOptions {
 
 export interface WorkflowStateSetters {
   setBusy: StateSetter<string | null>;
-  setClock: StateSetter<number>;
   setError: StateSetter<string | null>;
   setFailure: StateSetter<ExportFailure | null>;
   setProgress: StateSetter<ExportProgress | null>;

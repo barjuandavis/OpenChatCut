@@ -145,6 +145,7 @@ export default {
   '已渲染 {done}/{total} 帧': 'Rendered {done}/{total} frames',
   '已用 {time}': 'Elapsed {time}',
   '预计剩余 {time}': 'About {time} remaining',
+  '正在计算剩余时间…': 'Calculating time remaining…',
   '文件大小 {size}': 'File size {size}',
   '兼容渲染': 'Compatibility rendering',
   '浏览器加速': 'Browser acceleration',

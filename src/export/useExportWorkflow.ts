@@ -117,7 +117,6 @@ function snapshotWorkflowOptions(options: UseExportWorkflowOptions): UseExportWo
 
 const EMPTY_WORKFLOW = {
   busy: null,
-  clock: 0,
   engineInfo: null,
   engineReason: null,
   error: null,
@@ -127,7 +126,6 @@ const EMPTY_WORKFLOW = {
   renderEngine: 'idle',
 } satisfies {
   busy: string | null;
-  clock: number;
   engineInfo: ExportEngineInfo | null;
   engineReason: ExportEngineReason;
   error: string | null;
@@ -269,7 +267,6 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
       browserAbortRef.current?.abort();
     },
     cancelJob: (jobId: string) => { exportJobs.cancel(jobId); },
-    clock: state.clock || Date.now(),
     error: state.error ?? setupError,
     failure: state.failure,
     jobs: jobSnapshot.jobs,

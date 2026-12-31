@@ -108,7 +108,6 @@ export interface ExportWorkflowModel {
   destination: ExportDestination;
   engineInfo: ExportEngineInfo | null;
   engineReason: ExportEngineReason;
-  clock: number;
   error: string | null;
   failure: ExportFailure | null;
   jobs: readonly BackgroundExportJob[];

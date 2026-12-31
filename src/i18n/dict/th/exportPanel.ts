@@ -145,6 +145,7 @@ export default {
   'Rendered {done}/{total} frames': 'เรนเดอร์แล้ว {done}/{total} เฟรม',
   'Elapsed {time}': 'ใช้ไป {time}',
   'About {time} remaining': 'เหลือประมาณ {time}',
+  'Calculating time remaining…': 'กำลังคำนวณเวลาที่เหลือ…',
   'File size {size}': 'ขนาดไฟล์ {size}',
   'Compatibility rendering': 'เรนเดอร์เข้ากันได้',
   'Browser acceleration': 'เร่งในเบราว์เซอร์',

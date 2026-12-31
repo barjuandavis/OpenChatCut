@@ -11,6 +11,7 @@ import {
   exportFailureFrom,
   type ExportFailure,
 } from './exportFailure';
+import { withRenderSample } from './exportTiming';
 
 export interface BackgroundExportJob {
   id: string;
@@ -19,7 +20,6 @@ export interface BackgroundExportJob {
   createdAt: number;
   updatedAt: number;
   busy: string | null;
-  clock: number;
   engineInfo: ExportEngineInfo | null;
   engineReason: ExportEngineReason;
   error: string | null;
@@ -35,7 +35,6 @@ export interface BackgroundExportSnapshot {
 
 export interface BackgroundExportJobSetters {
   setBusy: StateSetter<string | null>;
-  setClock: StateSetter<number>;
   setEngineInfo: StateSetter<ExportEngineInfo | null>;
   setEngineReason: StateSetter<ExportEngineReason>;
   setError: StateSetter<string | null>;
@@ -149,7 +148,6 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
       committedJobs.add(jobId);
     },
     setBusy: (value) => update(jobId, (job) => ({ ...job, busy: nextValue(job.busy, value) })),
-    setClock: (value) => update(jobId, (job) => ({ ...job, clock: nextValue(job.clock, value) })),
     setEngineInfo: (value) => update(jobId, (job) => ({ ...job, engineInfo: nextValue(job.engineInfo, value) })),
     setEngineReason: (value) => update(jobId, (job) => ({ ...job, engineReason: nextValue(job.engineReason, value) })),
     setError: (value) => update(jobId, (job) => ({ ...job, error: nextValue(job.error, value) })),
@@ -157,7 +155,7 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
     setProgress: (value) => update(jobId, (job) => {
       if (TERMINAL_PHASE[job.progress.phase]) return job;
       const next = nextValue<ExportProgress | null>(job.progress, value);
-      return next ? { ...job, progress: next } : job;
+      return next ? { ...job, progress: withRenderSample(job.progress, next, now()) } : job;
     }),
     setQa: (value) => update(jobId, (job) => ({ ...job, qa: nextValue(job.qa, value) })),
     setRenderEngine: (value) => update(jobId, (job) => ({ ...job, renderEngine: nextValue(job.renderEngine, value) })),
@@ -195,7 +193,6 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
       createdAt: startedAt,
       updatedAt: startedAt,
       busy: 'Waiting to export…',
-      clock: startedAt,
       engineInfo: null,
       engineReason: null,
       error: null,

@@ -25,7 +25,6 @@ interface ExportRunContext {
   prepareDestination: () => Promise<void>;
   progress: ExportProgress | null;
   setBusy: StateSetter<string | null>;
-  setClock: StateSetter<number>;
   setError: StateSetter<string | null>;
   setFailure: StateSetter<ExportFailure | null>;
   setProgress: StateSetter<ExportProgress | null>;
@@ -70,9 +69,7 @@ async function runExport(context: ExportRunContext): Promise<void> {
   context.setError(null);
   context.setFailure(null);
   context.setQa(null);
-  const startedAt = Date.now();
-  context.setClock(startedAt);
-  context.setProgress({ phase: 'preparing', percent: 0, startedAt });
+  context.setProgress({ phase: 'preparing', percent: 0, startedAt: Date.now() });
   context.setBusy(context.t('Preparing export…'));
   try {
     context.signal.throwIfAborted();
@@ -90,9 +87,7 @@ async function runExport(context: ExportRunContext): Promise<void> {
       ? await context.operations.exportSubtitles(context.signal)
       : await executeAsyncSelected(context);
     if (!result?.targetCommitted) context.signal.throwIfAborted();
-    const finishedAt = Date.now();
-    context.setClock(finishedAt);
-    context.setProgress((current) => current ? { ...current, phase: 'completed', percent: 100, finishedAt } : current);
+    context.setProgress((current) => current ? { ...current, phase: 'completed', percent: 100, finishedAt: Date.now() } : current);
   } catch (reason) {
     if (isAbortError(reason)) {
       markCancelled(context);
