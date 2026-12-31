@@ -162,6 +162,7 @@ function startArtifactExport(
         beginTargetCommit: setters.beginTargetCommit,
         endTargetCommit: setters.endTargetCommit,
         markTargetCommitted: setters.markTargetCommitted,
+        setDelivery: setters.setDelivery,
         options,
         setBusy: setters.setBusy,
         setProgress: setters.setProgress,

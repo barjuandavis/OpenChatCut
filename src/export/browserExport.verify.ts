@@ -376,6 +376,7 @@ function browserDeliveryContext(options: BrowserDeliveryContextOptions): VideoEx
     setBusy: () => undefined,
     setEngineInfo: () => undefined,
     setEngineReason: () => undefined,
+    setDelivery: () => undefined,
     setProgress: () => undefined,
     setQa: () => undefined,
     setRenderEngine: () => undefined,

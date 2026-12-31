@@ -5,8 +5,7 @@ import {
   ensureExportDestinationWritable,
   ExportDestinationError,
   exportDestinationErrorMessage,
-  exportDestinationFilename,
-  exportHistoryDestinationId,
+  savedExport,
   writeUrlToDestination,
   type ExportDestination,
 } from './exportDestination';
@@ -32,9 +31,11 @@ import {
   type ServerExportDeliveryClaim,
 } from './serverExportRecovery';
 import {
+  isServerRenderError,
   pollExport,
   renderCompleted,
   retireAndDeleteExportJob,
+  ServerRenderError,
   type ExportCodec,
   type ExportFormat,
   type ServerExportContext,
@@ -44,7 +45,7 @@ import type {
   Translate,
   UseExportWorkflowOptions,
 } from './exportWorkflowTypes';
-export { isServerRenderError, ServerRenderError } from './serverExportRenderOperation';
+export { isServerRenderError, ServerRenderError };
 
 function updateActualEngine(context: ServerExportContext, completed: ExportJobResult): void {
   if (!completed.encoder) return;
@@ -59,7 +60,7 @@ async function writeCompletedWithLease(
   renderId: string,
   claim: ServerExportDeliveryClaim,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<string> {
   signal?.throwIfAborted();
   const controller = new AbortController();
   const onAbort = () => controller.abort(signal?.reason);
@@ -76,7 +77,7 @@ async function writeCompletedWithLease(
       .finally(() => { renewing = false; });
   }, 40_000);
   try {
-    await writeUrlToDestination(context.destination, filename, path, controller.signal);
+    return await writeUrlToDestination(context.destination, filename, path, controller.signal);
   } finally {
     clearInterval(heartbeat);
     signal?.removeEventListener('abort', onAbort);
@@ -110,12 +111,13 @@ async function saveCompleted(
   const ambiguousDownload = context.destination.type === 'downloads';
   context.beginTargetCommit();
   let targetCommitted = false;
+  let written: string;
   try {
     if (ambiguousDownload) await markServerExportDeliveryAmbiguous(renderId, renewed);
     if (!await checkServerExportDelivery(renderId, renewed)) {
       throw new ExportDestinationError('This window lost control of export recovery. Please try again.');
     }
-    await writeCompletedWithLease(
+    written = await writeCompletedWithLease(
       context,
       filename,
       completed.path!,
@@ -135,15 +137,16 @@ async function saveCompleted(
     throw error;
   }
   context.setProgress((current) => current ? { ...current, outputSize: completed.sizeBytes } : current);
-  const destinationId = exportHistoryDestinationId(context.destination);
-  const historyName = exportDestinationFilename(context.destination, filename);
+  const saved = savedExport(context.destination, written);
+  // An unconfirmed download stays retained: the user may have cancelled the browser's Save dialog.
+  if (saved) context.setDelivery({ saved });
   void recordExport({
-    name: historyName,
+    name: written,
+    ...saved,
     format,
     codec,
     sizeBytes: completed.sizeBytes,
     createdAt: Date.now(),
-    ...(destinationId ? { destinationId } : {}),
   });
   return targetCommitted;
 }
@@ -177,6 +180,7 @@ async function exportMedia(
   const codec = format === 'audio' ? 'mp3' : context.options.codec;
   const startedAt = performance.now();
   const { renderId, completed } = await renderCompleted(context, format, codec, signal);
+  context.setDelivery({ retained: { renderId } });
   let targetCommitted = false;
   let claim: ServerExportDeliveryClaim | null = null;
   try {
@@ -266,6 +270,7 @@ async function runRecoveredServerExport(
     if (targetCommitted) {
       setters.markTargetCommitted();
     } else {
+      setters.setDelivery({ retained: { renderId: record.renderId } });
       if (record.stage === 'delivery-ambiguous') {
         throw new ExportDestinationError(RESELECT_RECOVERY_DESTINATION);
       }
@@ -312,6 +317,7 @@ async function runRecoveredServerExport(
       finishedAt,
     } : current);
   } catch (reason) {
+    if (isServerRenderError(reason)) setters.setDelivery(null);
     const cancelled = isAbortError(reason);
     const existing = exportFailureFrom(reason);
     const message = exportDestinationErrorMessage(reason, t);
@@ -383,7 +389,9 @@ export async function rebindAndResumePersistedServerExport({
   }
   return exportJobs.start({
     label: rebound.label,
-    targetPath,
+    // No target path here: the store would hand back a running export with the same target instead of
+    // starting this delivery, and the destination write already refuses a target that is in use.
+    targetPath: null,
     execute: ({ signal, setters }) => runRecoveredServerExport(rebound, setters, signal, t, claim),
   });
 }

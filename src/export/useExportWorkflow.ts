@@ -4,6 +4,7 @@ import { createArtifactExporters } from './artifactExportOperations';
 import {
   type BackgroundExportJobSetters,
   type BackgroundExportJob,
+  isTerminalExportJob,
   type ExportJobStore,
 } from './backgroundExportStore';
 import { createExportVerifier } from './exportQaOperation';
@@ -12,6 +13,7 @@ import {
   ensureExportDestinationWritable,
   exportDestinationErrorMessage,
   exportDestinationTargetPath,
+  requireExportDestination,
 } from './exportDestination';
 import type { ExportDestination } from './exportDestination';
 import { immutableExportSnapshot } from './exportMediaPlan';
@@ -22,10 +24,11 @@ import {
   rebindAndResumePersistedServerExport,
   retirePersistedServerExport,
 } from './serverExportOperation';
-import { createVideoExporter } from './videoExportOperation';
+import { createVideoExporter, resaveBrowserExport } from './videoExportOperation';
 import { useExportDestination } from './useExportDestination';
 import type {
   BrowserAbortRef,
+  ExportDelivery,
   ExportEngineInfo,
   ExportOperationResult,
   ExportEngineReason,
@@ -118,6 +121,7 @@ function snapshotWorkflowOptions(options: UseExportWorkflowOptions): UseExportWo
 const EMPTY_WORKFLOW = {
   busy: null,
   clock: 0,
+  delivery: null,
   engineInfo: null,
   engineReason: null,
   error: null,
@@ -128,6 +132,7 @@ const EMPTY_WORKFLOW = {
 } satisfies {
   busy: string | null;
   clock: number;
+  delivery: ExportDelivery | null;
   engineInfo: ExportEngineInfo | null;
   engineReason: ExportEngineReason;
   error: string | null;
@@ -153,16 +158,51 @@ function recoveredServerRenderId(jobId: string | null): string | null {
     : null;
 }
 
+/** A failed or cancelled job whose finished render can still be saved: "retry" must not render again. */
+export function canResaveExport(job: Pick<BackgroundExportJob, 'delivery' | 'progress'> | undefined): boolean {
+  return !!job?.delivery?.retained && (job.progress.phase === 'failed' || job.progress.phase === 'cancelled');
+}
+
 export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs: ExportJobStore) {
   const t = useT();
   const initialJobs = exportJobs.getSnapshot().jobs;
   const [viewedJobId, setViewedJobId] = useState<string | null>(() => initialExportDialogJobId(initialJobs));
   const [setupError, setSetupError] = useState<string | null>(null);
   const browserAbortRef = useRef<AbortController | null>(null);
-  const destinationState = useExportDestination(suggestedExportFilename(options));
   const jobSnapshot = useSyncExternalStore(exportJobs.subscribe, exportJobs.getSnapshot, exportJobs.getSnapshot);
   const viewedJob = viewedJobId ? jobSnapshot.jobs.find((job) => job.id === viewedJobId) : undefined;
   const state = viewedJob ?? EMPTY_WORKFLOW;
+  const retained = viewedJob && isTerminalExportJob(viewedJob) ? viewedJob.delivery?.retained : undefined;
+  // While a finished render waits to be saved, the destination is chosen for that file.
+  const destinationState = useExportDestination(retained ? viewedJob?.label : suggestedExportFilename(options));
+
+  const saveRetained = async (selected: ExportDestination) => {
+    if (!viewedJob || !retained) return;
+    setSetupError(null);
+    try {
+      const destination = await requireExportDestination(selected);
+      const jobId = 'blob' in retained
+        ? exportJobs.start({
+          label: viewedJob.label,
+          targetPath: null,
+          execute: ({ signal, setters }) => resaveBrowserExport(
+            { destination, t, ...setters }, viewedJob.label, retained, signal,
+          ),
+        })
+        : await rebindAndResumePersistedServerExport({
+          destination,
+          exportJobs,
+          renderId: retained.renderId,
+          t,
+          targetPath: exportDestinationTargetPath(destination, viewedJob.label),
+        });
+      // The new job owns the render now; the old row could only fail.
+      exportJobs.dismiss(viewedJob.id);
+      setViewedJobId(jobId);
+    } catch (reason) {
+      setSetupError(exportDestinationErrorMessage(reason, t));
+    }
+  };
 
   const run = async () => {
     if (state.busy) return;
@@ -170,23 +210,13 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
       options.onClose();
       return;
     }
-    const retainedRenderId = recoveredServerRenderId(viewedJobId);
-    if (retainedRenderId) {
-      try {
-        const retired = await retirePersistedServerExport(retainedRenderId);
-        if (!retired) {
-          setSetupError(t('This export is being recovered in another window. Please try again shortly.'));
-          return;
-        }
-      } catch (error) {
-        setSetupError(exportDestinationErrorMessage(error, t));
-        return;
-      }
-    }
-    const filename = suggestedExportFilename(options) ?? `${options.base}-${options.tab}`;
+    const suggestedFilename = suggestedExportFilename(options);
+    const filename = suggestedFilename ?? `${options.base}-${options.tab}`;
     let targetPath: string;
+    let capturedDestination: ExportDestination;
     try {
-      targetPath = exportDestinationTargetPath(destinationState.destination, filename);
+      capturedDestination = await requireExportDestination(destinationState.destinationFor(suggestedFilename));
+      targetPath = exportDestinationTargetPath(capturedDestination, filename);
     } catch (error) {
       setSetupError(exportDestinationErrorMessage(error, t));
       return;
@@ -207,7 +237,22 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
       setSetupError(exportDestinationErrorMessage(error, t));
       return;
     }
-    const capturedDestination = destinationState.destination;
+    // Last step before starting, so nothing that can still fail costs the user a finished render.
+    const replacedRenderId = retained && 'renderId' in retained
+      ? retained.renderId
+      : recoveredServerRenderId(viewedJobId);
+    if (replacedRenderId) {
+      try {
+        if (!await retirePersistedServerExport(replacedRenderId)) {
+          setSetupError(t('This export is being recovered in another window. Please try again shortly.'));
+          return;
+        }
+      } catch (error) {
+        setSetupError(exportDestinationErrorMessage(error, t));
+        return;
+      }
+    }
+    if (viewedJob && retained) exportJobs.dismiss(viewedJob.id);
     const jobId = exportJobs.start({
       label: filename,
       targetPath,
@@ -240,17 +285,7 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
     setSetupError(null);
     try {
       const selected = await destinationState.chooseDestination();
-      const renderId = recoveredServerRenderId(viewedJobId);
-      if (!selected || !renderId || !viewedJob) return;
-      const targetPath = exportDestinationTargetPath(selected, viewedJob.label);
-      const jobId = await rebindAndResumePersistedServerExport({
-        destination: selected,
-        exportJobs,
-        renderId,
-        t,
-        targetPath,
-      });
-      setViewedJobId(jobId);
+      if (selected && canResaveExport(viewedJob)) await saveRetained(selected);
     } catch (reason) {
       setSetupError(exportDestinationErrorMessage(reason, t));
     }
@@ -259,8 +294,10 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
   return {
     autoQaEnabled: false, // Still required by ExportWorkflowModel, as is toggleAutoQa.
     busy: state.busy,
+    canResave: canResaveExport(viewedJob),
     chooseDestination,
     choosingDestination: destinationState.choosingDestination,
+    delivery: state.delivery,
     destination: destinationState.destination,
     engineInfo: state.engineInfo,
     engineReason: state.engineReason,
@@ -270,8 +307,9 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
     },
     cancelJob: (jobId: string) => { exportJobs.cancel(jobId); },
     clock: state.clock || Date.now(),
-    error: state.error ?? setupError,
-    failure: state.failure,
+    // The latest action's own error wins over the job's earlier failure.
+    error: setupError ?? state.error,
+    failure: setupError ? null : state.failure,
     jobs: jobSnapshot.jobs,
     progress: state.progress,
     qa: state.qa,
@@ -279,6 +317,17 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
     resetFeedback: () => {
       setSetupError(null);
       setViewedJobId(null);
+    },
+    resave: () => saveRetained(destinationState.destination),
+    revealSaved: async () => {
+      const saved = state.delivery?.saved;
+      if (!saved?.destinationId) return;
+      setSetupError(null);
+      try {
+        await window.openChatCutDesktop?.revealExport(saved.destinationId, saved.name);
+      } catch {
+        setSetupError(t("This export's folder is no longer available."));
+      }
     },
     run,
     selectedJobId: viewedJob?.id ?? null,
@@ -296,6 +345,9 @@ export function useExportWorkflow(options: UseExportWorkflowOptions, exportJobs:
       }
     },
     toggleAutoQa: () => undefined,
-    viewJob: setViewedJobId,
+    viewJob: (jobId: string | null) => {
+      setSetupError(null);
+      setViewedJobId(jobId);
+    },
   };
 }

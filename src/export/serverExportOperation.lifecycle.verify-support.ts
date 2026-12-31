@@ -4,7 +4,7 @@ import { createExportJobStore } from './backgroundExportStore';
 import type { ExportDestination } from './exportDestination';
 import { ExportFailureError } from './exportFailure';
 import { createExportRunner } from './exportRunOperation';
-import { createServerExporter, isServerRenderError } from './serverExportOperation';
+import { createServerExporter, isServerRenderError, rebindAndResumePersistedServerExport } from './serverExportOperation';
 import { pollExport, type ServerExportContext } from './serverExportRenderOperation';
 import { listServerExportJobs, resetServerExportRecoveryMemory } from './serverExportRecovery';
 import type { ExportJobResult, ExportProgress, UseExportWorkflowOptions, WorkflowOperations } from './exportWorkflowTypes';
@@ -214,6 +214,7 @@ function startBackgroundServerExport(
         endTargetCommit: setters.endTargetCommit,
         markTargetCommitted: setters.markTargetCommitted,
         setBusy: setters.setBusy,
+        setDelivery: setters.setDelivery,
         setEngineInfo: setters.setEngineInfo,
         setEngineReason: setters.setEngineReason,
         setProgress: setters.setProgress,
@@ -253,9 +254,11 @@ function startBackgroundServerExport(
 
 async function verifyCancellationAfterRenderDoesNotSave(): Promise<void> {
   await clearExportHistory();
+  resetServerExportRecoveryMemory();
   const permissionStarted = deferred();
   const permissionGate = deferred();
   const done = deferred();
+  const requests: string[] = [];
   let targetFiles = 0;
   let targetWrites = 0;
   const browserDestination: ExportDestination = {
@@ -283,6 +286,7 @@ async function verifyCancellationAfterRenderDoesNotSave(): Promise<void> {
   };
   globalThis.fetch = (async (input, init) => {
     const url = String(input);
+    requests.push(`${init?.method ?? 'GET'} ${url}`);
     if (url === '/export/job') return Response.json({ renderId: 'render-save-cancelled' });
     if (url === '/export/job/render-save-cancelled' && init?.method === 'DELETE') {
       return new Response(null, { status: 204 });
@@ -314,6 +318,40 @@ async function verifyCancellationAfterRenderDoesNotSave(): Promise<void> {
   assert.equal(cancelled?.progress.phase, 'cancelled');
   assert.notEqual(cancelled?.progress.phase, 'completed');
   assert.equal((await listExportHistory()).length, 0, 'cancelled delivery must not record an export');
+
+  // The finished render survives the cancel and is saved again without another render.
+  const renderId = 'render-save-cancelled';
+  assert.deepEqual(cancelled?.delivery, { retained: { renderId } });
+  assert.ok(!requests.includes(`DELETE /export/job/${renderId}`), 'cancelling a save keeps the server copy');
+  let written = '';
+  const resavedId = await rebindAndResumePersistedServerExport({
+    destination: {
+      type: 'browser-file',
+      label: 'kept.mp4',
+      handle: {
+        kind: 'file',
+        name: 'kept.mp4',
+        queryPermission: async () => 'granted',
+        requestPermission: async () => 'granted',
+        createWritable: async () => ({
+          write: async (chunk) => { written += new TextDecoder().decode(chunk as Uint8Array); },
+          close: async () => undefined,
+        }),
+      },
+    },
+    exportJobs: store,
+    renderId,
+    t: (key) => key,
+    targetPath: 'kept.mp4',
+  });
+  const resaved = () => store.getSnapshot().jobs.find((job) => job.id === resavedId);
+  for (let tick = 0; tick < 200 && resaved()?.progress.phase !== 'completed'; tick += 1) {
+    await new Promise<void>((resolve) => { setTimeout(resolve, 5); });
+  }
+  assert.equal(resaved()?.progress.phase, 'completed', resaved()?.error ?? undefined);
+  assert.deepEqual(resaved()?.delivery, { saved: { name: 'kept.mp4', savedPath: 'kept.mp4' } });
+  assert.equal(written, 'video');
+  assert.equal(requests.filter((request) => request === 'POST /export/job').length, 1, 'saving again must not render again');
 }
 
 /** Delivery comes first: claim → save → release → performance sample → QA → server cleanup. */
@@ -393,6 +431,10 @@ async function verifyServerQaRunsAfterDelivery(type: 'browser-directory' | 'down
     await done.promise;
     await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
     const job = store.getSnapshot().jobs.find((entry) => entry.id === id);
+    assert.deepEqual(job?.delivery, type === 'downloads'
+      ? { retained: { renderId: 'render-qa' } }
+      : { saved: { name: 'output.mp4', savedPath: 'Exports/output.mp4' } },
+    'an unconfirmable download stays available to save again');
     assert.equal(job?.progress.phase, 'completed', 'neither QA failure nor cancel changes a delivered export');
     assert.deepEqual(events.slice(3), type === 'downloads' ? [] : ['server copy deleted'],
       'QA reads the server copy, so it is deleted last (and kept for an unconfirmable download)');

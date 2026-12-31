@@ -26,6 +26,8 @@ export interface ExportRecord {
   createdAt: number;
   /** Opaque desktop capability identity used by this export; absent records cannot be revealed. */
   destinationId?: string;
+  /** Folder label and filename of a confirmed write; absent for browser downloads. */
+  savedPath?: string;
 }
 
 // Boundary validation: drop corrupt/partial persisted entries rather than trust them.
@@ -46,6 +48,7 @@ function toValidRecord(v: unknown): ExportRecord | null {
     ...(typeof r.destinationId === 'string' && DESKTOP_DESTINATION_ID.test(r.destinationId)
       ? { destinationId: r.destinationId }
       : { destinationId: undefined }),
+    ...(typeof r.savedPath === 'string' ? { savedPath: r.savedPath } : { savedPath: undefined }),
   };
   return validated;
 }

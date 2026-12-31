@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { copyFile, open, rename, stat, unlink } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, parse, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Plugin } from 'vite';
@@ -14,6 +14,9 @@ const MAX_EXPORT_BYTES = 100 * 1024 * 1024 * 1024;
 const GRANT_ID = /^[A-Za-z0-9_-]{32,128}$/;
 const RESERVED_WINDOWS_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 const SOURCE_HEADER = 'x-openchatcut-export-source';
+/** Folder exports never replace a file the user was not asked about; the final name is returned. */
+const KEEP_EXISTING_HEADER = 'x-openchatcut-export-keep-existing';
+const FILENAME_HEADER = 'X-OpenChatCut-Export-Filename';
 const leasedTargets = new Set<string>();
 
 class ExportDestinationError extends Error {
@@ -53,6 +56,16 @@ function acquireTargetLease(target: string): () => void {
     released = true;
     leasedTargets.delete(target);
   };
+}
+
+async function acquireFreeTarget(requested: string): Promise<{ target: string; releaseLease: () => void }> {
+  const { dir, name, ext } = parse(requested);
+  for (let copy = 1; ; copy += 1) {
+    const target = copy === 1 ? requested : resolve(dir, `${name} (${copy})${ext}`);
+    const taken = await stat(target).then(() => true, () => false);
+    if (taken || leasedTargets.has(target)) continue;
+    return { target, releaseLease: acquireTargetLease(target) };
+  }
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -145,10 +158,12 @@ export async function handleExportDestinationPut(
   const grant = resolveExportDirectoryGrant(grantId);
   if (!grant) throw new ExportDestinationError(404, 'export destination not found');
   const directory = resolve(grant.directory);
-  const target = resolve(directory, filename);
-  if (dirname(target) !== directory) throw new ExportDestinationError(400, 'invalid export filename');
-  const source = exportSource(req, target, resolveSource);
-  const releaseLease = acquireTargetLease(target);
+  const requested = resolve(directory, filename);
+  if (dirname(requested) !== directory) throw new ExportDestinationError(400, 'invalid export filename');
+  const source = exportSource(req, requested, resolveSource);
+  const { target, releaseLease } = req.headers[KEEP_EXISTING_HEADER] === '1'
+    ? await acquireFreeTarget(requested)
+    : { target: requested, releaseLease: acquireTargetLease(requested) };
   try {
     const info = await stat(directory).catch(() => null);
     if (!info?.isDirectory()) {
@@ -199,6 +214,7 @@ export async function handleExportDestinationPut(
       });
     }
     res.statusCode = 204;
+    res.setHeader(FILENAME_HEADER, encodeURIComponent(basename(target)));
     res.setHeader('Cache-Control', 'no-store');
     res.end();
   } finally {

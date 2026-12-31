@@ -36,7 +36,7 @@ import {
 import type { ExportDestination } from './exportDestination';
 import { exportMediaExtension } from './exportMediaExtension';
 import { loadServerCapabilities } from './exportRoutePlanner';
-import type { ExportEncoderPreference, ExportEngineInfo, ExportEngineReason } from './exportWorkflowTypes';
+import type { ExportDelivery, ExportEncoderPreference, ExportEngineInfo, ExportEngineReason } from './exportWorkflowTypes';
 import {
   effectiveIncludeMg,
   useExportWorkflow,
@@ -103,8 +103,11 @@ export interface ExportWorkflowModel {
   autoQaEnabled: boolean;
   busy: string | null;
   cancelExport: () => void;
+  /** The viewed export failed or was cancelled after rendering; its file can be saved without rendering. */
+  canResave: boolean;
   chooseDestination: () => Promise<void>;
   choosingDestination: boolean;
+  delivery: ExportDelivery | null;
   destination: ExportDestination;
   engineInfo: ExportEngineInfo | null;
   engineReason: ExportEngineReason;
@@ -115,7 +118,9 @@ export interface ExportWorkflowModel {
   progress: ExportProgress | null;
   qa: ExportQaUiState | null;
   renderEngine: RenderEngine;
+  resave: () => Promise<void>;
   resetFeedback: () => void;
+  revealSaved: () => Promise<void>;
   selectedJobId: string | null;
   dismissJob: (jobId: string) => void;
   clearFinishedJobs: () => void;

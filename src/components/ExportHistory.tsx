@@ -75,16 +75,16 @@ export function ExportHistory() {
                   <div key={r.id} style={row}>
                     <span style={{ color: theme.textDim, lineHeight: 0 }}><Icon name="clock" size={14} /></span>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</div>
+                      <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.savedPath ?? r.name}>{r.savedPath ?? r.name}</div>
                       <div style={{ fontSize: 11, color: theme.textDim }}>{meta(r)} · {relTime(r.createdAt)}</div>
                     </div>
                     {r.destinationId && window.openChatCutDesktop?.revealExport && (
                       <button type="button" onClick={() => {
                         void window.openChatCutDesktop?.revealExport(r.destinationId!, r.name).catch(() => undefined);
                       }}
-                        aria-label={t('Open Folder')} title={t('Open Folder')} style={folderBtn}>
+                        aria-label={t('Show in Folder')} title={t('Show in Folder')} style={folderBtn}>
                         <Icon name="folder" size={14} />
-                        <span>{t('Open Folder')}</span>
+                        <span>{t('Show in Folder')}</span>
                       </button>
                     )}
                   </div>

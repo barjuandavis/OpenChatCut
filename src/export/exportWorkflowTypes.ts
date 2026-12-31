@@ -4,6 +4,7 @@ import type { ProjectDoc, TimelineItem, TimelineState } from '../editor/types';
 import type { ExportQaReport } from './quality';
 import type { ExportResolution } from './mediaSettings';
 import type { ExportFailure } from './exportFailure';
+import type { SavedExport } from './exportDestinationModel';
 
 export type ExportTab = 'video' | 'audio' | 'mg' | 'subtitles' | 'xml' | 'jianying';
 export type ExportPhase = 'queued' | 'preparing' | 'rendering' | 'finalizing' | 'verifying' | 'downloading' | 'completed' | 'failed' | 'cancelled';
@@ -37,6 +38,17 @@ export interface ExportProgress {
   totalFrames?: number;
   detail?: string;
   outputSize?: number;
+}
+
+/** A finished render that can be saved again without rendering. */
+export type RetainedExport =
+  | { readonly renderId: string }
+  | { readonly blob: Blob; readonly codec: UseExportWorkflowOptions['codec'] };
+
+export interface ExportDelivery {
+  /** Kept until a write is confirmed, so cancelling or failing a save never loses the render. */
+  readonly retained?: RetainedExport;
+  readonly saved?: SavedExport | null;
 }
 
 export interface ExportQaUiState {

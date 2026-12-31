@@ -13,6 +13,7 @@ import {
   type PersistedServerExportJob,
 } from './serverExportRecovery';
 import type {
+  ExportDelivery,
   ExportEngineInfo,
   ExportJobResult,
   ExportJobSnapshot,
@@ -34,6 +35,7 @@ export interface ServerExportContext {
   endTargetCommit(): void;
   markTargetCommitted(): void;
   setBusy: StateSetter<string | null>;
+  setDelivery: StateSetter<ExportDelivery | null>;
   setEngineInfo: StateSetter<ExportEngineInfo | null>;
   setEngineReason: StateSetter<string | null>;
   setProgress: StateSetter<ExportProgress | null>;

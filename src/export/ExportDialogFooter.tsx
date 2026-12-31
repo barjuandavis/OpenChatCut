@@ -72,7 +72,7 @@ interface ExportFooterProps {
 
 export function ExportFooter({ tab, outputName, videoSummary, disabled, workflow }: ExportFooterProps) {
   const t = useT();
-  const { busy, cancelExport, clock, progress, renderEngine, run } = workflow;
+  const { busy, cancelExport, canResave, clock, progress, renderEngine, resave, run } = workflow;
   const cancellablePhase = progress?.phase === 'queued'
     || progress?.phase === 'preparing'
     || progress?.phase === 'rendering';
@@ -90,9 +90,11 @@ export function ExportFooter({ tab, outputName, videoSummary, disabled, workflow
         <button type="button" className="cc-export-cancel" onClick={cancelExport}>{t('Cancel')}</button>
       )}
       {tab !== 'jianying' && (
-        <button type="button" className="cc-export-cta" onClick={() => void run()} disabled={disabled}>
+        <button type="button" className="cc-export-cta" onClick={() => void (canResave ? resave() : run())}
+          disabled={canResave ? !!busy : disabled}>
           {!busy && <Icon name={progress?.phase === 'completed' ? 'check' : 'download'} size={17} />}
           {busy ? `${progress?.percent ?? 0}%` : progress?.phase === 'completed' ? t('Done')
+            : canResave ? t('Save again')
             : progress?.phase === 'failed' ? t('Retry') : t(EXPORT_ACTION_LABELS[tab])}
         </button>
       )}

@@ -1,6 +1,7 @@
 import type { ProjectDoc, TimelineState } from '../editor/types';
 import { useT } from '../i18n/locale';
 import { isTerminalExportJob } from './backgroundExportStore';
+import { ExportDeliveryBar } from './ExportDeliveryBar';
 import { ExportDestinationBar } from './ExportDestinationBar';
 import { ExportFooter } from './ExportDialogFooter';
 import { ExportTabContent } from './ExportDialogTabs';
@@ -113,6 +114,7 @@ export function ExportDialogMain({ state, project, model }: { state: TimelineSta
         <StructuredExportFailure model={model} />
       </div>
       <BackgroundExportJobs model={model} />
+      {model.tab !== 'jianying' && <ExportDeliveryBar workflow={workflow} />}
       {model.tab !== 'jianying' && (
         <ExportDestinationBar busy={!!workflow.busy} choosing={workflow.choosingDestination}
           destination={workflow.destination} onChoose={workflow.chooseDestination} />

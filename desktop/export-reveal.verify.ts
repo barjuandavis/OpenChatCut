@@ -35,13 +35,18 @@ assert.equal(
 const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const preload = readFileSync(new URL('./preload.ts', import.meta.url), 'utf8');
 const history = readFileSync(new URL('../src/components/ExportHistory.tsx', import.meta.url), 'utf8');
+const delivery = readFileSync(new URL('../src/export/ExportDeliveryBar.tsx', import.meta.url), 'utf8');
+const workflow = readFileSync(new URL('../src/export/useExportWorkflow.ts', import.meta.url), 'utf8');
 const english = readFileSync(new URL('../src/i18n/dict/en/components.ts', import.meta.url), 'utf8');
 assert.match(main, /openchatcut:reveal-export/, 'Electron main must own the filesystem reveal operation');
 assert.match(preload, /revealExport\(destinationId: string, filename: string\)/, 'the preload bridge must expose a narrow identity-bound reveal method');
 assert.match(history, /r\.destinationId && window\.openChatCutDesktop\?\.revealExport/, 'legacy and browser rows must not offer reveal');
 assert.match(history, /revealExport\(r\.destinationId!, r\.name\)\.catch\(\(\) => undefined\)/, 'history reveal must carry its own destination identity without unhandled rejections');
+assert.match(main, /join\(app\.getPath\('videos'\), 'OpenChatCut'\)/, 'desktop exports default to a real folder, not a post-render Save dialog');
+assert.match(delivery, /saved\?\.destinationId && !!window\.openChatCutDesktop\?\.revealExport/, 'a finished export offers reveal only with a desktop destination identity');
+assert.match(workflow, /revealExport\(saved\.destinationId, saved\.name\)/, 'the completion reveal targets the file that was actually written');
 assert.match(main, /trustedDesktopHandler\(trustedOrigin, async \(/, 'native reveal must remain behind trusted sender validation');
 assert.doesNotMatch(main, /restorePersistedExportDirectory\(exportStatePath\) \?\? app\.getPath\('downloads'\)/, 'reveal must never fall back to the current directory or Downloads');
-assert.match(english, /'打开文件夹': 'Open Folder'/, 'the new export action must stay localized in English');
+assert.match(english, /'在文件夹中显示': 'Show in Folder'/, 'the new export action must stay localized in English');
 
 console.log('export-reveal.verify: history reveal stays inside the trusted desktop boundary');

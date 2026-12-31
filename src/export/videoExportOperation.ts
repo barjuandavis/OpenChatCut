@@ -11,8 +11,7 @@ import {
 } from './browserExport';
 import { removeStagedBrowserExport, stageBrowserExport } from './browserExportStage';
 import {
-  exportDestinationFilename,
-  exportHistoryDestinationId,
+  savedExport,
   writeBlobToDestination,
   type ExportDestination,
 } from './exportDestination';
@@ -22,11 +21,13 @@ import { createSequenceGraphExportFailure, ExportFailureError } from './exportFa
 import { exportMediaExtension } from './exportMediaExtension';
 import type {
   BrowserAbortRef,
+  ExportDelivery,
   ExportEngineInfo,
   ExportJobResult,
   ExportProgress,
   ExportQaUiState,
   RenderEngine,
+  RetainedExport,
   StateSetter,
   Translate,
   UseExportWorkflowOptions,
@@ -42,6 +43,7 @@ export interface VideoExportContext {
   markTargetCommitted(): void;
   options: UseExportWorkflowOptions;
   setBusy: StateSetter<string | null>;
+  setDelivery: StateSetter<ExportDelivery | null>;
   setEngineInfo: StateSetter<ExportEngineInfo | null>;
   setEngineReason: StateSetter<string | null>;
   setProgress: StateSetter<ExportProgress | null>;
@@ -173,6 +175,62 @@ async function verifyBrowserResult(
   }
 }
 
+type BrowserDeliveryContext = Pick<VideoExportContext,
+  'destination' | 'beginTargetCommit' | 'endTargetCommit' | 'markTargetCommitted' | 'setBusy' | 'setDelivery' | 'setProgress' | 't'>;
+
+/** Write a browser-rendered file, holding on to it until the write is confirmed. */
+async function deliverBrowserBlob(
+  context: BrowserDeliveryContext,
+  filename: string,
+  { blob, codec }: Extract<RetainedExport, { blob: Blob }>,
+  signal?: AbortSignal,
+): Promise<void> {
+  context.setDelivery({ retained: { blob, codec } });
+  signal?.throwIfAborted();
+  context.setBusy(context.t('Saving…'));
+  context.setProgress((current) => current ? {
+    ...current,
+    phase: 'downloading',
+    percent: 99,
+    outputSize: blob.size,
+    detail: context.t('Writing to the selected destination'),
+  } : current);
+  signal?.throwIfAborted();
+  context.beginTargetCommit();
+  let written: string;
+  try {
+    written = await writeBlobToDestination(context.destination, filename, blob, signal);
+    context.markTargetCommitted();
+  } catch (error) {
+    context.endTargetCommit();
+    throw error;
+  }
+  const saved = savedExport(context.destination, written);
+  if (saved) context.setDelivery({ saved });
+  void recordExport({
+    name: written,
+    ...saved,
+    format: 'video',
+    codec,
+    sizeBytes: blob.size,
+    createdAt: Date.now(),
+  });
+}
+
+/** Save a retained browser render again; failures and cancels surface through the job store. */
+export async function resaveBrowserExport(
+  context: BrowserDeliveryContext,
+  filename: string,
+  retained: Extract<RetainedExport, { blob: Blob }>,
+  signal?: AbortSignal,
+): Promise<void> {
+  await deliverBrowserBlob(context, filename, retained, signal);
+  context.setBusy(null);
+  context.setProgress((current) => current ? {
+    ...current, phase: 'completed', percent: 100, finishedAt: Date.now(),
+  } : current);
+}
+
 export async function saveBrowserResult(
   context: VideoExportContext,
   attempt: Extract<BrowserExportAttempt, { status: 'rendered' }>,
@@ -180,42 +238,15 @@ export async function saveBrowserResult(
   startedAt: number,
   signal?: AbortSignal,
 ): Promise<void> {
-  signal?.throwIfAborted();
   const { base, codec, state, resolution } = context.options;
   const filename = `${base}.${exportMediaExtension('video', codec)}`;
-  context.setBusy(context.t('Saving…'));
-  context.setProgress((current) => current ? {
-    ...current,
-    phase: 'downloading',
-    percent: 99,
-    outputSize: attempt.blob.size,
-    detail: context.t('Writing to the selected destination'),
-  } : current);
-  signal?.throwIfAborted();
-  context.beginTargetCommit();
-  try {
-    await writeBlobToDestination(context.destination, filename, attempt.blob, signal);
-    context.markTargetCommitted();
-  } catch (error) {
-    context.endTargetCommit();
-    throw error;
-  }
+  await deliverBrowserBlob(context, filename, { blob: attempt.blob, codec }, signal);
   const dimensions = browserScaledExportDimensions(state, resolution);
   recordExportPerformance(engine, {
     width: dimensions.width,
     height: dimensions.height,
     frames: Math.max(1, Math.round(timelineDuration(state) * context.options.fps / state.fps)),
     elapsedMs: performance.now() - startedAt,
-  });
-  const destinationId = exportHistoryDestinationId(context.destination);
-  const historyName = exportDestinationFilename(context.destination, filename);
-  void recordExport({
-    name: historyName,
-    format: 'video',
-    codec,
-    sizeBytes: attempt.blob.size,
-    createdAt: Date.now(),
-    ...(destinationId ? { destinationId } : {}),
   });
   await verifyBrowserResult(context, attempt.blob, filename, engine, signal);
 }

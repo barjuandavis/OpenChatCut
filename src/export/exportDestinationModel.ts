@@ -42,10 +42,24 @@ export class ExportDestinationError extends Error {
   }
 }
 
-export function exportHistoryDestinationId(destination: ExportDestination): string | undefined {
-  return destination.type === 'desktop-directory' || destination.type === 'desktop-file'
-    ? destination.grantId
-    : undefined;
+/** Where a confirmed write landed. Field names match `ExportRecord`, so history rows can spread it. */
+export interface SavedExport {
+  readonly name: string;
+  readonly savedPath: string;
+  /** Desktop only: lets the native shell reveal the file. */
+  readonly destinationId?: string;
+}
+
+/** Null for browser downloads: the browser never reports whether the user kept the file. */
+export function savedExport(destination: ExportDestination, name: string): SavedExport | null {
+  if (destination.type === 'downloads') return null;
+  const desktop = destination.type === 'desktop-directory' || destination.type === 'desktop-file';
+  const folder = destination.type === 'desktop-directory' || destination.type === 'browser-directory';
+  return {
+    name,
+    savedPath: folder ? `${destination.label.replace(/[\\/]$/, '')}/${name}` : name,
+    ...(desktop ? { destinationId: destination.grantId } : {}),
+  };
 }
 
 export function exportDestinationFilename(destination: ExportDestination, filename: string): string {

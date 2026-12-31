@@ -68,7 +68,7 @@ import { resolveExportRevealTarget } from './export-reveal.ts';
 import {
   persistExportDirectory,
   resolvePersistedExportDestination,
-  restorePersistedExportDirectory,
+  restoreOrCreateExportDirectory,
   validatedDirectory,
   validDesktopExportFilename,
 } from './export-directory-state.ts';
@@ -199,7 +199,7 @@ function registerDesktopHandlers(trustedOrigin: string): void {
     const parent = BrowserWindow.fromWebContents(event.sender);
     const options: OpenDialogOptions = {
       title: '选择导出目录',
-      defaultPath: app.getPath('videos'),
+      defaultPath: activeExportDirectory?.directory ?? app.getPath('videos'),
       properties: ['openDirectory', 'createDirectory'],
     };
     const result = parent
@@ -223,7 +223,7 @@ function registerDesktopHandlers(trustedOrigin: string): void {
     const parent = BrowserWindow.fromWebContents(event.sender);
     const options: SaveDialogOptions = {
       title: '选择导出文件',
-      defaultPath: join(app.getPath('videos'), suggestedFilename),
+      defaultPath: join(activeExportDirectory?.directory ?? app.getPath('videos'), suggestedFilename),
     };
     const result = parent
       ? await dialog.showSaveDialog(parent, options)
@@ -238,16 +238,31 @@ function registerDesktopHandlers(trustedOrigin: string): void {
     await persistExportDirectory(exportStatePath, directory, grant.grantId);
     return { ...grant, label: filename, filename };
   }));
-  ipcMain.handle('openchatcut:restore-export-directory', trustedDesktopHandler(trustedOrigin, async () => {
-    const restored = await restorePersistedExportDirectory(exportStatePath);
+  const restoreExportDirectory = async (): Promise<ExportDirectoryGrantDescriptor | null> => {
+    const restored = await restoreOrCreateExportDirectory(
+      exportStatePath,
+      join(app.getPath('videos'), 'OpenChatCut'),
+    );
     if (!restored) return null;
     if (activeExportDirectory?.directory === restored.directory) {
       return activeExportDirectory.grant;
     }
     const grant = createExportDirectoryGrant(restored.directory);
     activeExportDirectory = { directory: restored.directory, grant };
-    await persistExportDirectory(exportStatePath, restored.directory, grant.grantId, restored.state);
+    await persistExportDirectory(
+      exportStatePath,
+      restored.directory,
+      grant.grantId,
+      restored.state,
+      restored.keepCurrentDestinationId,
+    );
     return grant;
+  };
+  // Overlapping restores share one grant, so every grant handed out is also a persisted (revealable) one.
+  let restoringExportDirectory: ReturnType<typeof restoreExportDirectory> | null = null;
+  ipcMain.handle('openchatcut:restore-export-directory', trustedDesktopHandler(trustedOrigin, () => {
+    restoringExportDirectory ??= restoreExportDirectory().finally(() => { restoringExportDirectory = null; });
+    return restoringExportDirectory;
   }));
   ipcMain.handle(
     LOCAL_MEDIA_IMPORT_CHANNEL,

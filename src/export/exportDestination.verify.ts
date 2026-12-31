@@ -5,6 +5,7 @@ import {
   ExportDestinationError,
   exportDestinationErrorMessage,
   ensureExportDestinationWritable,
+  requireExportDestination,
   restoreExportDestination,
   writeBlobToDestination,
   writeUrlToDestination,
@@ -219,6 +220,9 @@ function verifyDestinationCompatibility(): void {
   };
   assert.equal(exportDestinationMatchesFilename(directory, undefined, undefined), true);
   assert.equal(exportDestinationMatchesFilename(directory, undefined, 'clip.mp4'), false);
+  assert.equal(exportDestinationMatchesFilename(
+    { type: 'desktop-directory', label: 'OpenChatCut', grantId: 'a'.repeat(43) }, undefined, 'clip.mp4',
+  ), true, 'a desktop folder is used for single-file exports, so no Save dialog appears after rendering');
   assert.equal(exportDestinationMatchesFilename(DEFAULT_EXPORT_DESTINATION, undefined, 'clip.mp4'), true);
 }
 
@@ -304,6 +308,17 @@ async function verifyEmptyOutputIsRejected(): Promise<void> {
   assert.equal(closes, 0, 'an empty response never commits its destination');
 }
 
+async function verifyDestinationIsRequiredBeforeRendering(): Promise<void> {
+  installWindow({
+    location: { href: 'http://localhost:5199/' },
+    openChatCutDesktop: { restoreExportDirectory: async () => { throw new Error('EACCES'); } },
+  });
+  await assert.rejects(requireExportDestination(DEFAULT_EXPORT_DESTINATION),
+    /The selected export folder is unavailable/, 'desktop reports a missing folder before the render starts');
+  installWindow({ location: { href: 'http://localhost:5199/' } });
+  assert.equal(await requireExportDestination(DEFAULT_EXPORT_DESTINATION), DEFAULT_EXPORT_DESTINATION);
+}
+
 async function verifyDesktopRestoreAndStreaming(): Promise<void> {
   const grant = { grantId: 'a'.repeat(43), label: 'Exports' };
   const fileGrant = { ...grant, label: 'chosen.fcpxml', filename: 'chosen.fcpxml' };
@@ -320,6 +335,8 @@ async function verifyDesktopRestoreAndStreaming(): Promise<void> {
     },
   });
   assert.deepEqual(await restoreExportDestination(), { type: 'desktop-directory', ...grant });
+  assert.deepEqual(await requireExportDestination(DEFAULT_EXPORT_DESTINATION), { type: 'desktop-directory', ...grant },
+    'exporting before the folder is restored must not fall back to a browser download');
   assert.deepEqual(await chooseExportDestination(), { type: 'desktop-directory', ...grant });
   assert.deepEqual(
     await chooseExportDestination('project.fcpxml'),
@@ -329,6 +346,8 @@ async function verifyDesktopRestoreAndStreaming(): Promise<void> {
   const requests: string[] = [];
   let uploaded = '';
   let failDestination = false;
+  let keepExisting: string | null = null;
+  let writtenName = 'clip (2).mp4';
   globalThis.fetch = (async (input, init) => {
     const url = String(input);
     requests.push(url);
@@ -345,20 +364,23 @@ async function verifyDesktopRestoreAndStreaming(): Promise<void> {
         },
       }, { status: 409 });
     }
-    uploaded = init?.headers
-      ? String(new Headers(init.headers).get('X-OpenChatCut-Export-Source'))
-      : await new Response(init?.body).text();
-    return new Response(null, { status: 204 });
+    uploaded = new Headers(init?.headers).get('X-OpenChatCut-Export-Source')
+      ?? await new Response(init?.body).text();
+    keepExisting = new Headers(init?.headers).get('X-OpenChatCut-Export-Keep-Existing');
+    return new Response(null, { status: 204, headers: { 'X-OpenChatCut-Export-Filename': encodeURIComponent(writtenName) } });
   }) as typeof fetch;
   const destination: ExportDestination = { type: 'desktop-directory', ...grant };
-  await writeUrlToDestination(destination, 'clip.mp4', '/media/uploads/source.mp4');
+  assert.equal(await writeUrlToDestination(destination, 'clip.mp4', '/media/uploads/source.mp4'), 'clip (2).mp4');
+  assert.equal(keepExisting, '1', 'a folder export must not replace a file the user was not asked about');
   assert.deepEqual(requests, [
     `/api/export-destinations/${grant.grantId}/clip.mp4`,
   ]);
   assert.equal(uploaded, '/media/uploads/source.mp4');
   requests.length = 0;
   const fileDestination: ExportDestination = { type: 'desktop-file', ...fileGrant };
+  writtenName = 'chosen.fcpxml';
   await writeBlobToDestination(fileDestination, 'project.fcpxml', new Blob(['xml']));
+  assert.equal(keepExisting, null, 'the native Save dialog already confirmed replacing the chosen file');
   assert.deepEqual(
     requests,
     [`/api/export-destinations/${grant.grantId}/chosen.fcpxml`],
@@ -396,6 +418,7 @@ try {
   verifyDestinationCompatibility();
   await verifyBrowserStreamCancellationAbortsWritable();
   await verifyEmptyOutputIsRejected();
+  await verifyDestinationIsRequiredBeforeRendering();
   await verifyDesktopRestoreAndStreaming();
   console.log('export destination verification passed');
 } finally {

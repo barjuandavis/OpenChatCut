@@ -122,7 +122,7 @@ export default {
   'Export History': 'ประวัติการส่งออก',
   'Close': 'ปิด',
   'No exports yet': 'ยังไม่มีการส่งออก',
-  'Open Folder': 'เปิดโฟลเดอร์',
+  'Show in Folder': 'แสดงในโฟลเดอร์',
   'Clear History': 'ล้างประวัติ',
   'Version History': 'ประวัติเวอร์ชัน',
   'No versions saved yet': 'ยังไม่บันทึกเวอร์ชัน',

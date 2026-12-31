@@ -116,6 +116,35 @@ try {
     (name) => name === 'source.mp4' ? source : null,
   );
   assert.equal(await readFile(join(directory, localizedName), 'utf8'), 'server-side export copy');
+  // Folder exports keep existing files: the copy gets a free name, which the client is told.
+  const names: string[] = [];
+  const namedResponse = (): ServerResponse => ({
+    ...response(),
+    setHeader: (key: string, value: string) => {
+      if (key === 'X-OpenChatCut-Export-Filename') names.push(decodeURIComponent(value));
+    },
+  }) as unknown as ServerResponse;
+  const keepRequest = (stream: IncomingMessage): IncomingMessage => {
+    stream.headers['x-openchatcut-export-keep-existing'] = '1';
+    return stream;
+  };
+  const localizedRoute = `/${grant.grantId}/${encodeURIComponent(localizedName)}`;
+  await handleExportDestinationPut(keepRequest(request(localizedRoute, 'second export')), namedResponse());
+  const streaming = keepRequest(streamingRequest(localizedRoute)) as PassThrough & IncomingMessage;
+  const slow = handleExportDestinationPut(streaming, namedResponse());
+  await new Promise<void>((resolve) => { setTimeout(resolve, 50); });
+  await handleExportDestinationPut(keepRequest(request(localizedRoute, 'fourth export')), namedResponse());
+  streaming.end('third export');
+  await slow;
+  assert.deepEqual(names, ['狗零食嘎嘎棒mini (2).mp4', '狗零食嘎嘎棒mini (4).mp4', '狗零食嘎嘎棒mini (3).mp4']);
+  assert.equal(await readFile(join(directory, localizedName), 'utf8'), 'server-side export copy',
+    'a second export must not replace the first');
+  assert.equal(await readFile(join(directory, names[2]!), 'utf8'), 'third export');
+  await assert.rejects(
+    () => handleExportDestinationPut(keepRequest(request(`/${grant.grantId}/..%2Fevil.mp4`, 'bad')), response()),
+    /invalid export filename/,
+  );
+
   const emptySource = join(directory, 'empty-source.mp4');
   await writeFile(emptySource, '');
   await assert.rejects(

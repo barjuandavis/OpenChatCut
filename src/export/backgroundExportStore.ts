@@ -1,4 +1,5 @@
 import type {
+  ExportDelivery,
   ExportEngineInfo,
   ExportEngineReason,
   ExportProgress,
@@ -20,6 +21,7 @@ export interface BackgroundExportJob {
   updatedAt: number;
   busy: string | null;
   clock: number;
+  delivery: ExportDelivery | null;
   engineInfo: ExportEngineInfo | null;
   engineReason: ExportEngineReason;
   error: string | null;
@@ -36,6 +38,7 @@ export interface BackgroundExportSnapshot {
 export interface BackgroundExportJobSetters {
   setBusy: StateSetter<string | null>;
   setClock: StateSetter<number>;
+  setDelivery: StateSetter<ExportDelivery | null>;
   setEngineInfo: StateSetter<ExportEngineInfo | null>;
   setEngineReason: StateSetter<ExportEngineReason>;
   setError: StateSetter<string | null>;
@@ -150,6 +153,7 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
     },
     setBusy: (value) => update(jobId, (job) => ({ ...job, busy: nextValue(job.busy, value) })),
     setClock: (value) => update(jobId, (job) => ({ ...job, clock: nextValue(job.clock, value) })),
+    setDelivery: (value) => update(jobId, (job) => ({ ...job, delivery: nextValue(job.delivery, value) })),
     setEngineInfo: (value) => update(jobId, (job) => ({ ...job, engineInfo: nextValue(job.engineInfo, value) })),
     setEngineReason: (value) => update(jobId, (job) => ({ ...job, engineReason: nextValue(job.engineReason, value) })),
     setError: (value) => update(jobId, (job) => ({ ...job, error: nextValue(job.error, value) })),
@@ -196,6 +200,7 @@ export function createExportJobStore(now: () => number = Date.now): ExportJobSto
       updatedAt: startedAt,
       busy: 'Waiting to export…',
       clock: startedAt,
+      delivery: null,
       engineInfo: null,
       engineReason: null,
       error: null,
